@@ -1,0 +1,2 @@
+tests/check/ownerview_fail.gx:17:2: error: store stores data of 'it' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/ownerview_fail.gx:16:10: note: 'it' isn't keep: declare it `keep it &It` if store may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)

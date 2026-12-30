@@ -1,0 +1,135 @@
+// A !T holds what its T holds (hole 7): a result a call made behind a !, got
+// by ?, or, a local, a field, an element, a method, a loop, an argument, a
+// literal, a push, a function value, an interface, a generic, a built-in or a
+// channel, is that call's data, so storing it through a parameter asks for
+// into (and returning a pointer of it from a pool is refused). One setter per
+// shape, each refused; gxc 0.34.0 accepted every one in this file, and each
+// read freed memory.
+struct T {
+	n int
+	s string
+}
+struct S {
+	name string
+	t ?&T
+	l list[string]
+	items list[&T]
+	b Box
+	f fn() string
+}
+struct Box {
+	s string
+}
+fn nothing() string {
+	return ""
+}
+fn mk(n int) !string {
+	if n < 0 {
+		return error("negative ${n}")
+	}
+	return "made string number ${n}"
+}
+fn mkp(n int) !&T {
+	return &T{n: n, s: "made ${n}"}
+}
+fn mkb(n int) !Box {
+	return Box{s: "made box ${n}"}
+}
+fn mkl(n int) ![]string {
+	return ["made element ${n}", "two"]
+}
+fn bad(n int) !int {
+	return error("made error message ${n}")
+}
+fn mko(n int) !?string {
+	return "made optional ${n}"
+}
+
+fn set_or(mut s &S) {
+	s.name = mk(42) or { "" }
+}
+
+fn set_try(mut s &S) ! {
+	s.name = mk(42)?
+}
+
+fn set_local(mut s &S) {
+	x := mk(42) or { "" }
+	s.name = x
+}
+
+fn set_mutlocal(mut s &S) ! {
+	mut x := ""
+	x = mk(42)?
+	s.name = x
+}
+
+fn set_field(mut s &S) ! {
+	s.name = mkb(42)?.s
+}
+
+fn set_index(mut s &S) ! {
+	s.name = mkl(42)?[0]
+}
+
+fn set_method(mut s &S) ! {
+	s.name = mk(42)?[1..]
+}
+
+fn set_for(mut s &S) ! {
+	for x in mkl(42)? {
+		s.name = x
+		break
+	}
+}
+
+fn put_keeparg(mut s &S, keep x string) {
+	s.name = x
+}
+fn set_keeparg(mut s &S) {
+	put_keeparg(s, mk(42) or { "" })
+}
+
+fn fill_intoarg(into s &S) ! {
+	s.name = mk(42)?
+}
+fn set_intoarg(mut s &S) ! {
+	fill_intoarg(s)?
+}
+
+fn set_slit(mut s &S) ! {
+	s.b = Box{s: mk(42)?}
+}
+
+fn set_push(mut s &S) ! {
+	s.l.push(mk(42)?)
+}
+
+fn set_pushptr(mut s &S) ! {
+	s.items.push(mkp(42)?)
+}
+
+fn set_extend(mut s &S) ! {
+	s.l.extend(mkl(42)?)
+}
+
+fn set_ptr(mut s &S) {
+	s.t = mkp(42) or { return }
+}
+
+fn set_optres(mut s &S) ! {
+	s.name = mko(42)? or { "" }
+}
+
+fn get_retpool() !&T {
+	pool {
+		return mkp(42)
+	}
+	return mkp(1)
+}
+fn set_retpool(into s &S) ! {
+	s.t = get_retpool()?
+}
+
+fn main() {
+}

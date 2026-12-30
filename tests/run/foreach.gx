@@ -1,0 +1,54 @@
+const WIDTH = 3
+const SEP = ", "
+const LIMIT u64 = 1 << 40
+
+struct P {
+	name string
+	n int
+}
+
+fn main() {
+	xs := [10, 20, 30]
+	mut sum := 0
+	for x in xs {
+		sum += x
+	}
+	println("sum=${sum}")
+	mut out := ""
+	for i, x in xs {
+		if i > 0 {
+			out += SEP
+		}
+		out += "${i}:${x}"
+	}
+	println(out)
+	mut vowels := 0
+	for c in "glang language" {
+		if c == 'a' || c == 'e' || c == 'u' {
+			vowels++
+		}
+	}
+	println("vowels=${vowels}")
+	ps := [P{name: "a", n: 1}, P{name: "b", n: 2}]
+	for p in ps {
+		println("${p.name}=${p.n * WIDTH}")
+	}
+	mut grow := list[int]{1}
+	mut more := list[int]{} // a loop over a list doesn't change it (sentence 4): after the loop
+	for x in grow {
+		more.push(x + 1)
+	}
+	grow.extend(more)
+	println("grow=${grow.len}")
+	big := u64(1) + LIMIT
+	println("big=${big}")
+	for i, x in xs {
+		if x == 20 {
+			continue
+		}
+		if i == 2 {
+			break
+		}
+		println("loop ${i}")
+	}
+}

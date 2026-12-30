@@ -1,0 +1,14 @@
+// what is made in the pool still can't go through the pointer
+fn fill(mut out &[]u8, n int) {
+	pool {
+		mut fresh := list[u8]{}
+		fresh.extend("made ${n}")
+		*out = fresh.clone()
+	}
+}
+
+fn main() {
+	mut b := []u8{}
+	fill(&b, 1)
+	println(string(b))
+}

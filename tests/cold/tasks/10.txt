@@ -1,0 +1,3 @@
+Write fn apply(f, xs) that calls a function value f on every element of a list of ints, where f can change the element it is given (a callback taking a pointer or a marked parameter, your choice of how G wants that spelled). main passes a callback that doubles the element to apply over [1,2,3] and prints the elements space-separated.
+Expected output:
+2 4 6

@@ -1,0 +1,4 @@
+fn main() {
+	mut o := ?int(1)
+	o = "s"
+}

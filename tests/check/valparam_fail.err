@@ -1,0 +1,2 @@
+tests/check/valparam_fail.gx:22:12: error: mut on 'n' (int): it is copied into bad, so what it writes is its own and no caller sees it; drop mut (a parameter of this type may always be changed), or take a pointer (mut n &int) to change the caller's (gx fix drops it) [E1397]
+tests/check/valparam_fail.gx:26:9: error: mut on 'c' (P): it is copied into bad_recv, so what it writes is its own and no caller sees it; drop mut (a parameter of this type may always be changed), or take a pointer (mut c &P) to change the caller's (gx fix drops it) [E1397]

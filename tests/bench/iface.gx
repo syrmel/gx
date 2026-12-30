@@ -1,0 +1,197 @@
+// iface: the comparator of a merge sort of 5M ints, as gxc compiles it:
+// through an interface value (pointer and table), through a constraint
+// ([L: Less], one copy per type: a direct call), and through a bound
+// function value. The numbers are in the project's notes (the prediction, in C:
+// tests/bench/fnvalues.c). gx run -O tests/bench/iface.gx
+#include <time.h>
+
+C {
+	static int64_t gxbench_ms(void)
+	{
+		struct timespec t;
+
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+	}
+}
+
+fn C.gxbench_ms() i64
+
+interface Less {
+	fn less(a int, b int) bool
+}
+
+struct Asc {
+	calls int
+}
+
+fn (o &Asc) less(a int, b int) bool {
+	return a < b
+}
+
+// a comparator held inside the interface value (a T, not a &T)
+struct Ord {
+	desc bool
+}
+
+fn (o Ord) less(a int, b int) bool {
+	return if o.desc { a > b } else { a < b }
+}
+
+fn by(o &Asc, a int, b int) bool {
+	return a < b
+}
+
+fn sort_i(mut a []int, mut b []int, lo int, hi int, l Less) {
+	if hi - lo < 2 {
+		return
+	}
+	mid := lo + (hi - lo) / 2
+	sort_i(a, b, lo, mid, l)
+	sort_i(a, b, mid, hi, l)
+	mut i := lo
+	mut j := mid
+	mut k := lo
+	for i < mid && j < hi {
+		if l.less(a[j], a[i]) {
+			b[k] = a[j]
+			j++
+		} else {
+			b[k] = a[i]
+			i++
+		}
+		k++
+	}
+	for i < mid {
+		b[k] = a[i]
+		i++
+		k++
+	}
+	for j < hi {
+		b[k] = a[j]
+		j++
+		k++
+	}
+	for x in lo .. hi {
+		a[x] = b[x]
+	}
+}
+
+fn sort_c[L: Less](mut a []int, mut b []int, lo int, hi int, l &L) {
+	if hi - lo < 2 {
+		return
+	}
+	mid := lo + (hi - lo) / 2
+	sort_c(a, b, lo, mid, l)
+	sort_c(a, b, mid, hi, l)
+	mut i := lo
+	mut j := mid
+	mut k := lo
+	for i < mid && j < hi {
+		if l.less(a[j], a[i]) {
+			b[k] = a[j]
+			j++
+		} else {
+			b[k] = a[i]
+			i++
+		}
+		k++
+	}
+	for i < mid {
+		b[k] = a[i]
+		i++
+		k++
+	}
+	for j < hi {
+		b[k] = a[j]
+		j++
+		k++
+	}
+	for x in lo .. hi {
+		a[x] = b[x]
+	}
+}
+
+fn sort_f(mut a []int, mut b []int, lo int, hi int, f fn(int, int) bool) {
+	if hi - lo < 2 {
+		return
+	}
+	mid := lo + (hi - lo) / 2
+	sort_f(a, b, lo, mid, f)
+	sort_f(a, b, mid, hi, f)
+	mut i := lo
+	mut j := mid
+	mut k := lo
+	for i < mid && j < hi {
+		if f(a[j], a[i]) {
+			b[k] = a[j]
+			j++
+		} else {
+			b[k] = a[i]
+			i++
+		}
+		k++
+	}
+	for i < mid {
+		b[k] = a[i]
+		i++
+		k++
+	}
+	for j < hi {
+		b[k] = a[j]
+		j++
+		k++
+	}
+	for x in lo .. hi {
+		a[x] = b[x]
+	}
+}
+
+fn data(n int) []int {
+	mut xs := list[int]{}
+	mut s := 12345
+	for i in 0 .. n {
+		s = (s * 1103515245 + 12345) % 2147483648
+		xs.push(s)
+	}
+	return xs.take()
+}
+
+fn sorted(xs []int) bool {
+	for i in 1 .. xs.len {
+		if xs[i - 1] > xs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+fn main() {
+	n := 5000000
+	asc := &Asc{calls: 0}
+	mut best := [i64(1) << 40, i64(1) << 40, i64(1) << 40, i64(1) << 40]
+	for run in 0 .. 3 {
+		for way in 0 .. 4 {
+			pool {
+				mut xs := data(n)
+				mut buf := data(n)
+				t := C.gxbench_ms()
+				match way {
+					0 { sort_i(xs, buf, 0, n, asc) }
+					1 { sort_c(xs, buf, 0, n, asc) }
+					3 { sort_i(xs, buf, 0, n, Ord{desc: false}) }
+					else { sort_f(xs, buf, 0, n, bind(by, asc)) }
+				}
+				ms := C.gxbench_ms() - t
+				assert(sorted(xs))
+				if ms < best[way] {
+					best[way] = ms
+				}
+			}
+		}
+	}
+	println("interface value  ${best[0]} ms")
+	println("constraint       ${best[1]} ms")
+	println("function value   ${best[2]} ms")
+	println("value inside     ${best[3]} ms")
+}

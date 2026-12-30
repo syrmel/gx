@@ -1,0 +1,21 @@
+method: true http: a bad method
+method space: true http: a bad method
+method empty: true http: a bad method
+path: true http: a bad path
+path space: true http: a bad path
+path empty: true http: a bad path
+host: true http: a bad host
+connect: true connect: a control character in the host name
+hello: 200 11 - [hello a b c]
+echo: 201 9 9 [some body]
+missing: 404 8 - [no /nope]
+silent: 500 24 - [no reply to GET /silent
+]
+head: 200 12 - []
+badname: x-ok,content-length [a  X-Evil: 5]
+get: 200 11 - [hello again]
+/badname: 1
+/echo: 1
+/hello: 3
+/nope: 1
+/silent: 1

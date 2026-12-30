@@ -1,0 +1,83 @@
+// index and contains against a search written out in G: every needle of up to
+// 4 bytes in every text of up to 6, over an alphabet with a NUL and a byte
+// above ASCII, so a first byte that repeats, a partial match before a full
+// one, a match at either end, and needles empty or longer than the text all
+// come up.
+
+import "lib/strings.gx"
+
+fn naive(s string, sub string) int {
+	for i in 0..s.len - sub.len + 1 {
+		mut same := true
+		for k in 0..sub.len {
+			if s[i + k] != sub[k] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return i
+		}
+	}
+	return -1
+}
+
+// the n-th string of length len over the alphabet
+fn word(alphabet string, n int, len int) string {
+	mut b := []u8.zero(len)
+	mut rest := n
+	for i in 0..len {
+		b[i] = alphabet[rest % alphabet.len]
+		rest /= alphabet.len
+	}
+	return string(b)
+}
+
+// every string of up to max bytes
+fn words(alphabet string, max int) []string {
+	mut all := list[string]{}
+	mut count := 1
+	for len in 0..max + 1 {
+		for n in 0..count {
+			all.push(word(alphabet, n, len))
+		}
+		count *= alphabet.len
+	}
+	return all.clone()
+}
+
+fn main() int {
+	alphabet := "ab\0\xc3"
+	texts := words(alphabet, 6)
+	needles := words(alphabet, 4)
+	mut n := 0
+	mut found := 0
+	for s in texts {
+		for sub in needles {
+			want := naive(s, sub)
+			got := s.index(sub) or { -1 }
+			if got != want || s.contains(sub) != (want >= 0) {
+				println("text ${s.len} needle ${sub.len}: index ${got}, want ${want}")
+				return 1
+			}
+			// the same from a view that starts inside the text
+			if s.len > 0 {
+				tail := s[1..]
+				t := tail.index(sub) or { -1 }
+				if t != naive(tail, sub) {
+					println("tail of ${s.len}: needle ${sub.len}: index ${t}")
+					return 1
+				}
+			}
+			n++
+			if want >= 0 {
+				found++
+			}
+		}
+	}
+	// far into a long text, past a run of near matches
+	long := strings.repeat("a", 100000) + "ab" + strings.repeat("a", 10)
+	println("${long.index("b") or { -1 }} ${long.index("ab") or { -1 }} ${long.index("aaab") or { -1 }} ${long.index("bb") or { -1 }}")
+	println("${n} searches, ${found} found")
+	return 0
+}

@@ -1,0 +1,239 @@
+// the driver of tests/corpus/microtar.sh for the port
+// (tests/corpus/ref/microtar_dump.c does the same with the original).
+//
+//   dump SCRIPT      the operations of SCRIPT, what each shows
+//
+// A script's line is an operation and its arguments, separated by tabs:
+// open PATH MODE, close, header, next, find NAME, rewind, seek POS, read N,
+// wheader MODE OWNER SIZE MTIME TYPE NAME LINKNAME, wfile NAME SIZE,
+// wdir NAME, wdata HEX, finalize. Each prints its name, the result's code and
+// message and the archive's position, remaining data and last header.
+import "tar.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+const HEX = "0123456789abcdef"
+
+fn hex(b []u8) string {
+	mut out := list[u8]{}
+	for c in b {
+		out.push(HEX[c >> 4])
+		out.push(HEX[c & 15])
+	}
+	return string(out)
+}
+
+fn digit(c u8) u8 {
+	return if c <= '9' { c - '0' } else { c - 'a' + 10 }
+}
+
+fn unhex(s string) string {
+	mut out := []u8.zero(s.len / 2)
+	for i in 0..out.len {
+		out[i] = digit(s[2 * i]) << 4 | digit(s[2 * i + 1])
+	}
+	return string(out)
+}
+
+fn num(s string) !u32 {
+	return u32(s.parse_int()?)
+}
+
+fn show_header(h tar.Header) {
+	println("h ${h.mode} ${h.owner} ${h.size} ${h.mtime} ${h.kind} ${hex(h.name.bytes())} ${hex(h.linkname.bytes())}")
+}
+
+// the operation's result; a header or data it gave follows
+struct Out {
+	has_header bool
+	h tar.Header
+	data ?string
+}
+
+fn operate(mut t &tar.Tar, f []string, into out &Out) ! {
+	match f[0] {
+		"close" {
+			tar.close(t)?
+		}
+		"header" {
+			mut h := tar.header()
+			tar.read_header(t, &h)?
+			out.h = h
+			out.has_header = true
+		}
+		"next" {
+			tar.next(t)?
+		}
+		"find" {
+			mut h := tar.header()
+			tar.find(t, f[1], &h)?
+			out.h = h
+			out.has_header = true
+		}
+		"rewind" {
+			tar.rewind(t)?
+		}
+		"seek" {
+			tar.seek(t, num(f[1])?)?
+		}
+		"read" {
+			mut b := []u8.zero(f[1].parse_int()?)
+			tar.read_data(t, b)?
+			out.data = hex(b)
+		}
+		"wheader" {
+			h := tar.Header{mode: num(f[1])?, owner: num(f[2])?, size: num(f[3])?, mtime: num(f[4])?, kind: num(f[5])?, name: f[6], linkname: f[7]}
+			tar.write_header(t, &h)?
+		}
+		"wfile" {
+			tar.write_file_header(t, f[1], num(f[2])?)?
+		}
+		"wdir" {
+			tar.write_dir_header(t, f[1])?
+		}
+		"wdata" {
+			tar.write_data(t, unhex(f[1]))?
+		}
+		"finalize" {
+			tar.finalize(t)?
+		}
+		else {
+			return error("unknown operation ${f[0]}")
+		}
+	}
+}
+
+fn script(path string) ! {
+	text := io.read_file(path)?
+	mut t := ?&tar.Tar(none)
+	for line in text.split("\n") {
+		if line == "" {
+			continue
+		}
+		f := line.split("\t")
+		if f[0] == "open" {
+			if old := t {
+				tar.close(old)?
+				t = none
+			}
+			mut opened := tar.open(f[1], f[2]) or {
+				println("open ${err.code} ${tar.strerror(err.code)}")
+				continue
+			}
+			t = opened
+			println("open 0 success")
+			continue
+		}
+		mut open := t or {
+			println("${f[0]} closed")
+			continue
+		}
+		mut out := &Out{has_header: false, h: tar.header(), data: none}
+		mut code := 0
+		operate(open, f, out) or {
+			if err.kind != ErrorKind.Custom {
+				return error(err)
+			}
+			code = err.code
+		}
+		println("${f[0]} ${code} ${tar.strerror(code)} ${open.pos} ${open.remaining_data} ${open.last_header}")
+		if out.has_header {
+			show_header(out.h)
+		}
+		if d := out.data {
+			println("d ${d}")
+		}
+		if f[0] == "close" {
+			t = none
+		}
+	}
+	if left := t {
+		tar.close(left)?
+	}
+}
+
+// bench write PATH N: an archive of N files of 100 bytes;
+// bench list PATH ROUNDS: ROUNDS times, every file's header and data read
+fn bench_write(path string, n int) ! {
+	mut t := tar.open(path, "w")?
+	for i in 0..n {
+		pool {
+			mut data := list[u8]{}
+			for j in 0..100 {
+				data.push(u8%(i * 7 + j))
+			}
+			tar.write_file_header(t, "file${i}", 100)?
+			tar.write_data(t, string(data))?
+		}
+	}
+	tar.finalize(t)?
+	println("files ${n} pos ${t.pos}")
+	tar.close(t)?
+}
+
+fn bench_list(path string, rounds int) ! {
+	mut files := 0
+	mut bytes := 0
+	mut sum := 0
+	for _ in 0..rounds {
+		files = 0
+		bytes = 0
+		sum = 0
+		mut t := tar.open(path, "r")?
+		mut data := []u8.zero(100)
+		for {
+			pool {
+				mut h := tar.header()
+				tar.read_header(t, &h) or {
+					if err.code == tar.ENULLRECORD {
+						break
+					}
+					return error(err)
+				}
+				mut part := data[..int(h.size)]
+				tar.read_data(t, part)?
+				tar.next(t)?
+				files++
+				bytes += int(h.size)
+				sum += h.name.len
+				for c in part {
+					sum += int(c)
+				}
+			}
+		}
+		tar.close(t)?
+	}
+	println("files ${files} bytes ${bytes} sum ${sum}")
+}
+
+fn bench(argv []string) ! {
+	if argv.len != 5 || (argv[2] != "write" && argv[2] != "list") {
+		return error("usage: dump bench write PATH N | bench list PATH ROUNDS")
+	}
+	n := argv[4].parse_int()?
+	if argv[2] == "write" {
+		bench_write(argv[3], n)?
+	} else {
+		bench_list(argv[3], n)?
+	}
+}
+
+fn main() int {
+	argv := os.args()
+	if argv.len > 2 && argv[1] == "bench" {
+		bench(argv) or {
+			eprintln("dump: ${err.msg}")
+			return 2
+		}
+		return 0
+	}
+	if argv.len != 2 {
+		eprintln("usage: dump SCRIPT | dump bench ...")
+		return 2
+	}
+	script(argv[1]) or {
+		eprintln("dump: ${err.msg}")
+		return 2
+	}
+	return 0
+}

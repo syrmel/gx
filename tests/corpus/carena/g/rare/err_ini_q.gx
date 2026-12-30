@@ -1,0 +1,49 @@
+// ini2 through `?`: the view comes out of a propagated result
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Config {
+	values list[string]
+}
+
+fn check(value string) !string {
+	if value == "" {
+		return error("empty")
+	}
+	return value
+}
+
+fn handle(into cfg &Config, keep value string) ! {
+	cfg.values.push(check(value)?)
+}
+
+fn lines() []string {
+	text := io.read_file(os.args()[1]) or { panic(err.msg) }
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		return all[..all.len - 1]
+	}
+	return all
+}
+
+fn main() {
+	mut cfg := &Config{values: list[string]{}}
+	mut section := ""
+	for raw in lines() {
+		if raw.starts_with("[") {
+			section = raw[1..raw.len - 1]
+			continue
+		}
+		pool {
+			line := "${raw}"
+			eq := line.index("=") or { continue }
+			value := line[eq + 1..]
+			if section == "include" {
+				handle(cfg, value) or { println(err.msg) } // BUG
+			}
+		}
+	}
+	for v in cfg.values {
+		println(v)
+	}
+}

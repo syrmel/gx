@@ -1,0 +1,27 @@
+k0=r0/2/0 k1=r1/2/1 k2=r2/2/2 k3=r3/2/3 k4=r4/2/4
+k0: r0 r0-a r0-b 0
+k1: r1 r1-a r1-b 1
+k2: r2 r2-a r2-b 2
+k3: r3 r3-a r3-b 3
+k4: r4 r4-a r4-b 4
+k0=r0x/2/0 k1=r1x/2/10 k2=r2x/2/20 k3=r3x/2/30 k4=r4x/2/40
+k0,r0x-b,k1,r1x-b,k2,r2x-b,k4,r4x-b
+left: 0
+n0 n0 n0-a
+n1 n1 n1-a
+n2 n2 n2-a
+n0=n0!/2/0 n1=n1!/2/1 n2=n2!/2/2
+n0=b/2/0 n1=b/2/0 n2=b/2/0
+n0=again/2/6 n1=b/2/0 n2=b/2/0
+zz
+none
+n0,again,n1,b,n2,b,z,zz
+4 again-b 0
+2 4 path-b at 9
+path
+other/other-a
+zero zero-b zero-a 0 churn99
+t0 t0-a
+u2 2
+k1 churn99-a churn99
+0

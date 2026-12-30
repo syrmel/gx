@@ -1,0 +1,19 @@
+// c34: rule 13: a value made in a pool inside the taskgroup is given to a task: the task could outlive it
+// expect: refused E2027
+struct N {
+	g ?&N
+	x int
+}
+
+fn work(p &N) {
+	println(p.x)
+}
+
+fn main() {
+	taskgroup {
+		pool {
+			c := &N{g: none, x: 3}
+			spawn work(c)
+		}
+	}
+}

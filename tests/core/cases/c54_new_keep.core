@@ -1,0 +1,19 @@
+# a literal holding a parameter: the result of a call carries a slot's address inside an object, and a load takes
+# it for an arena's (gxc: E2026, tests/core/g/c54_new_keep)
+# expect: refused
+# fault-under: new-keep
+fn mk(p &Leaf) &N {
+    return new N{l=p}
+}
+fn g(into o &N) {
+    let y = Leaf{x=7}
+    let n = mk(&y)
+    let l = n.l
+    o.l = l
+}
+fn main() {
+    let a = new N{}
+    g(a)
+    let b = a.l
+    let c = b.x
+}

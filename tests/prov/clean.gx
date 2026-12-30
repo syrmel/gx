@@ -1,0 +1,33 @@
+// gxc -P: what the checker accepts runs clean (here with GX_POOL_DEBUG=1)
+struct Box {
+	s string
+	next ?&Box
+}
+
+fn id(b &Box) &Box { // a pointer parameter returned: as local as the argument
+	return b
+}
+
+fn main() {
+	local := Box{s: "local", next: none}
+	println(id(&local).s)
+	mut outer := &Box{s: "outer", next: none}
+	mut names := list[string]{}
+	mut last := ""
+	mut best := cell("")
+	for i in 0..3 {
+		pool {
+			s := "name ${i}"
+			names.push(lift(s))
+			last = lift(s)
+			best[] = s
+			pool {
+				inner := &Box{s: "inner ${i}", next: outer}
+				println(inner.s)
+			}
+		}
+	}
+	println(names.join(","))
+	println(last)
+	println(best[])
+}

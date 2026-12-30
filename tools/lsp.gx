@@ -1,0 +1,852 @@
+// gx lsp: a language server for G (LSP 3.17 over stdin/stdout), built on gxc.
+//
+//   gx lsp [-v]        -v logs each message on stderr
+//
+// Features: diagnostics (on open and every change), formatting (gxc -f),
+// hover (types and signatures), go to definition, the document outline,
+// completion (names in scope; members after '.') and semantic tokens (the
+// names that can be written through: variable, modifier mutable), from gxc -i. Each change writes the buffer to a temporary file and runs
+// gxc -n PATH on it, so imports resolve next to the real file. gxc is
+// $GXC, else gxc next to this program's directory's parent (tools/../gxc), else
+// gxc on PATH.
+//
+// Memory: one pool per message; documents, and the last good index of each
+// (as JSON text: a parsed index is a pointer graph, which can't outlive the
+// pool it was parsed in), live in maps, which own them.
+import "lib/io.gx"
+import "lib/json.gx"
+import "lib/os.gx"
+import "lib/strings.gx"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+C {
+	/* exactly n bytes of stdin, NUL-terminated, malloc'd; NULL at EOF */
+	static char *hl_read(size_t n)
+	{
+		char *p = malloc(n + 1);
+
+		if (!p)
+			return NULL;
+		if (fread(p, 1, n, stdin) != n) {
+			free(p);
+			return NULL;
+		}
+		p[n] = '\0';
+		return p;
+	}
+
+	static int hl_send(const char *s, size_t n)
+	{
+		if (printf("Content-Length: %zu\r\n\r\n", n) < 0 || fwrite(s, 1, n, stdout) != n)
+			return -1;
+		return fflush(stdout);
+	}
+
+	/* the output of a shell command (malloc'd, NUL-terminated); *status: its exit status */
+	static char *hl_run(const char *cmd, int *status)
+	{
+		FILE *f = popen(cmd, "r");
+		size_t n = 0, cap = 1 << 16, r;
+		char *buf = malloc(cap), *b;
+
+		*status = -1;
+		if (!f || !buf) {
+			if (f)
+				pclose(f);
+			free(buf);
+			return NULL;
+		}
+		while ((r = fread(buf + n, 1, cap - n - 1, f)) > 0) {
+			n += r;
+			if (cap - n - 1 == 0) {
+				b = realloc(buf, cap * 2);
+				if (!b)
+					break;
+				buf = b;
+				cap *= 2;
+			}
+		}
+		buf[n] = '\0';
+		*status = pclose(f);
+		return buf;
+	}
+
+	static int hl_write_file(const char *path, const char *s, size_t n)
+	{
+		FILE *f = fopen(path, "wb");
+		int ok;
+
+		if (!f)
+			return -1;
+		ok = fwrite(s, 1, n, f) == n;
+		return fclose(f) == 0 && ok ? 0 : -1;
+	}
+
+	/* a private directory for the buffers handed to gxc */
+	static const char *hl_tmpdir(void)
+	{
+		static char dir[] = "/tmp/gx-lsp-XXXXXX";
+		static int made;
+
+		if (!made && !mkdtemp(dir))
+			return NULL;
+		made = 1;
+		return dir;
+	}
+
+	static void hl_free(char *p) { free(p); }
+
+	/* the working directory, which gxc's relative paths start from */
+	static const char *hl_cwd(void)
+	{
+		static char dir[4096];
+
+		return getcwd(dir, sizeof dir) ? dir : NULL;
+	}
+}
+
+fn C.hl_read(n usize) ?&C.char
+fn C.hl_send(s &C.char, n usize) i32
+fn C.hl_run(cmd &C.char, status &i32) ?&C.char
+fn C.hl_write_file(path &C.char, s &C.char, n usize) i32
+fn C.hl_tmpdir() ?&C.char
+fn C.hl_free(p &C.char)
+fn C.hl_cwd() ?&C.char
+fn C.access(path &C.char, mode i32) i32
+
+struct Server {
+	gxc string
+	tmp string // directory for buffers
+	verbose bool
+	docs map[string]string   // uri -> text
+	index map[string]string  // uri -> the last gxc -i output that parsed
+	reported map[string]bool // uris of imported files we published diagnostics for
+	shutdown bool
+}
+
+// ---- the wire ----
+
+// the next message's body, or none at the end of input
+fn read_message() ?string {
+	mut n := 0
+	for {
+		line := io.read_line()?
+		h := line.trim()
+		if h.len == 0 {
+			break
+		}
+		if h.starts_with("Content-Length:") {
+			n = h[15..].trim().parse_int() or { 0 }
+		}
+	}
+	p := C.hl_read(usize(n))?
+	defer C.hl_free(p)
+	return string(p, n)
+}
+
+fn send(s &Server, body string) {
+	if s.verbose {
+		eprintln("gx lsp <- ${body}")
+	}
+	C.hl_send(body.cstr(), usize(body.len))
+}
+
+fn reply(s &Server, id string, result string) {
+	send(s, "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${result}}")
+}
+
+fn notify(s &Server, method string, params string) {
+	send(s, "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params}}")
+}
+
+// ---- small helpers ----
+
+fn sh_quote(s string) string {
+	return "'" + s.split("'").join("'\\''") + "'"
+}
+
+// file:///a/b%20c.gx -> /a/b c.gx
+fn uri_path(uri string) string {
+	s := if uri.starts_with("file://") { uri[7..] } else { uri }
+	mut b := list[u8]{}
+	mut i := 0
+	for i < s.len {
+		if s[i] == '%' && i + 2 < s.len && strings.hex_value(s[i + 1]) >= 0 && strings.hex_value(s[i + 2]) >= 0 {
+			b.push(u8(strings.hex_value(s[i + 1]) * 16 + strings.hex_value(s[i + 2])))
+			i += 3
+		} else {
+			b.push(s[i])
+			i++
+		}
+	}
+	return string(b)
+}
+
+fn path_uri(rel string) string {
+	hex := "0123456789ABCDEF"
+	cwd := C.hl_cwd() or { return "file://${rel}" }
+	path := if rel.starts_with("/") { rel } else { "${string(cwd)}/${rel}" }
+	mut b := list[u8]{}
+	b.extend("file://")
+	for c in path {
+		plain := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '/' || c == '.' || c == '_' || c == '-' || c == '~'
+		if plain {
+			b.push(c)
+		} else {
+			b.push('%')
+			b.push(hex[c >> 4])
+			b.push(hex[c & 15])
+		}
+	}
+	return string(b)
+}
+
+fn jint(mut v &json.Json, key string) int {
+	x := json.get(v, key) or { return 0 }
+	return int(json.num(x) or { 0.0 })
+}
+
+fn jstr(mut v &json.Json, key string) string {
+	x := json.get(v, key) or { return "" }
+	return json.str(x) or { "" }
+}
+
+fn at(mut root &json.Json, path []string) ?&json.Json {
+	mut cur := root
+	for k in path {
+		cur = json.get(cur, k)?
+	}
+	return cur
+}
+
+// LSP positions count UTF-16 units; gxc's columns count bytes (1-based)
+fn utf16_col(line string, bcol int) int {
+	mut n := 0
+	for i, c in line {
+		if i >= bcol - 1 {
+			break
+		}
+		if (c & 0xc0) != 0x80 {
+			n += if c >= 0xf0 { 2 } else { 1 }
+		}
+	}
+	return n
+}
+
+fn byte_col(line string, utf16 int) int {
+	mut n := 0
+	for i, c in line {
+		if (c & 0xc0) != 0x80 {
+			if n >= utf16 {
+				return i + 1
+			}
+			n += if c >= 0xf0 { 2 } else { 1 }
+		}
+	}
+	return line.len + 1
+}
+
+fn line_of(lines []string, l int) string {
+	return if l >= 1 && l <= lines.len { lines[l - 1] } else { "" }
+}
+
+// {"line": l-1, "character": ...} for gxc's line l, byte column col
+fn pos(lines []string, l int, col int) string {
+	return "{\"line\":${if l > 0 { l - 1 } else { 0 }},\"character\":${utf16_col(line_of(lines, l), col)}}"
+}
+
+fn range(lines []string, l int, col int, len int) string {
+	return "{\"start\":${pos(lines, l, col)},\"end\":${pos(lines, l, col + len)}}"
+}
+
+fn is_word(c u8) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+// ---- running gxc ----
+
+struct Run {
+	out string
+	err string
+	ok bool
+}
+
+// gxc FLAG on uri's text, as if it were the file at uri
+fn gxc(s &Server, uri string, flag string) Run {
+	text := s.docs.get(uri) or { "" }
+	tmp := "${s.tmp}/buffer.gx"
+	errs := "${s.tmp}/errors"
+	if C.hl_write_file(tmp.cstr(), text.cstr(), usize(text.len)) != 0 {
+		return Run{out: "", err: "", ok: false}
+	}
+	cmd := "${sh_quote(s.gxc)} -n ${sh_quote(uri_path(uri))} ${flag} ${sh_quote(tmp)} 2>${sh_quote(errs)}"
+	mut st := i32(0)
+	p := C.hl_run(cmd.cstr(), &st) or { return Run{out: "", err: "", ok: false} }
+	defer C.hl_free(p)
+	out := string(p, C.strlen(p))
+	err := io.read_file(errs) or { "" }
+	return Run{out: out, err: err, ok: st == 0}
+}
+
+fn C.strlen(s &C.char) usize
+
+struct Diag {
+	path string
+	line int
+	col int
+	msg string
+}
+
+// "path:line:col: error: msg" lines; the "path:line:col: note: msg" lines
+// after one go into its message
+fn parse_errors(stderr string) []Diag {
+	mut ds := list[Diag]{}
+	for l in stderr.split("\n") {
+		k := l.index(": error: ") or {
+			j := l.index(": note: ") or { continue }
+			if ds.len > 0 {
+				ds[ds.len - 1].msg += "\n${note_place(l[..j])}: ${l[j + 8..]}"
+			}
+			continue
+		}
+		head := l[..k] // path:line:col
+		c2 := head.last_index(":") or { continue }
+		col := head[c2 + 1..].parse_int() or { continue }
+		rest := head[..c2]
+		c1 := rest.last_index(":") or { continue }
+		line := rest[c1 + 1..].parse_int() or { continue }
+		ds.push(Diag{path: rest[..c1], line: line, col: col, msg: l[k + 9..]})
+	}
+	return ds.take()
+}
+
+// "path:line:col" -> "name.gx:line"
+fn note_place(head string) string {
+	c2 := head.last_index(":") or { return head }
+	rest := head[..c2]
+	slash := rest.last_index("/") or { -1 }
+	return rest[slash + 1..]
+}
+
+fn diagnostic(lines []string, d Diag) string {
+	text := line_of(lines, d.line)
+	mut end := d.col
+	for end - 1 < text.len && is_word(text[end - 1]) {
+		end++
+	}
+	if end == d.col {
+		end++
+	}
+	return "{\"range\":${range(lines, d.line, d.col, end - d.col)},\"severity\":1,\"source\":\"gxc\",\"message\":${json.quote(d.msg)}}"
+}
+
+// re-check uri: publish its diagnostics (and those of imported files), keep the index
+fn analyze(mut s &Server, uri string) {
+	r := gxc(s, uri, "-i")
+	if r.out.starts_with("{") {
+		s.index[uri] = r.out
+	}
+	path := uri_path(uri)
+	text := s.docs.get(uri) or { "" }
+	lines := text.split("\n")
+	mut by := map[string][]string{} // uri -> diagnostics
+	by[uri] = []string{}
+	for d in parse_errors(r.err) {
+		if d.path == path {
+			mut ds := list(by[uri])
+			ds.push(diagnostic(lines, d))
+			by[uri] = ds.clone()
+		} else {
+			other := io.read_file(d.path) or { "" }
+			u := path_uri(d.path)
+			mut ds := list(by.get(u) or { []string{} })
+			ds.push(diagnostic(other.split("\n"), d))
+			by[u] = ds.clone()
+		}
+	}
+	mut fixed := list[string]{} // clear what is fixed now (after the loop: it reads s.reported in place)
+	for u, _ in s.reported {
+		if !by.has(u) {
+			fixed.push(u)
+		}
+	}
+	for u in fixed {
+		by[u] = []string{}
+		s.reported.remove(u)
+	}
+	for u, ds in by {
+		if u != uri && ds.len > 0 {
+			s.reported[u] = true
+		}
+		notify(s, "textDocument/publishDiagnostics", "{\"uri\":${json.quote(u)},\"diagnostics\":[${ds.join(",")}]}")
+	}
+}
+
+// ---- requests ----
+
+fn initialize_result() string {
+	return "{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":false}," +
+		"\"documentFormattingProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true," +
+		"\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}," +
+		"\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"variable\",\"function\"],\"tokenModifiers\":[\"mutable\",\"pure\"]},\"full\":true}},\"serverInfo\":{\"name\":\"gx-lsp\",\"version\":\"0.1\"}}"
+}
+
+fn formatting(s &Server, uri string) string {
+	r := gxc(s, uri, "-f")
+	text := s.docs.get(uri) or { "" }
+	if !r.ok || r.out == text {
+		return "[]"
+	}
+	lines := text.split("\n")
+	end := "{\"line\":${lines.len},\"character\":0}" // past the last line: the whole document
+	return "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":${end}},\"newText\":${json.quote(r.out)}}]"
+}
+
+// the index entry under the cursor, if any
+fn ref_at(s &Server, uri string, mut params &json.Json) ?&json.Json {
+	src := s.index.get(uri)?
+	mut idx := json.parse(src) or { return none }
+	text := s.docs.get(uri) or { "" }
+	mut p := json.get(params, "position")?
+	l := jint(p, "line") + 1
+	c := byte_col(line_of(text.split("\n"), l), jint(p, "character"))
+	for mut r in json.elements(json.get(idx, "refs")?)? {
+		rc := jint(r, "col")
+		if jint(r, "line") == l && c >= rc && c < rc + jint(r, "len") {
+			return r
+		}
+	}
+	return none
+}
+
+fn hover(s &Server, uri string, mut params &json.Json) string {
+	mut r := ref_at(s, uri, params) or { return "null" }
+	text := s.docs.get(uri) or { "" }
+	md := "```gx\n${jstr(r, "hover")}\n```"
+	return "{\"contents\":{\"kind\":\"markdown\",\"value\":${json.quote(md)}},\"range\":${range(text.split("\n"), jint(r, "line"), jint(r, "col"), jint(r, "len"))}}"
+}
+
+fn definition(s &Server, uri string, mut params &json.Json) string {
+	mut r := ref_at(s, uri, params) or { return "null" }
+	def := json.elements(json.get(r, "def") or { return "null" }) or { return "null" }
+	mut idx := json.parse(s.index.get(uri) or { return "null" }) or { return "null" }
+	files := json.elements(json.get(idx, "files") or { return "null" }) or { return "null" }
+	f := int(json.num(def[0]) or { 0.0 })
+	l := int(json.num(def[1]) or { 1.0 })
+	c := int(json.num(def[2]) or { 1.0 })
+	if f >= files.len {
+		return "null"
+	}
+	path := json.str(files[f]) or { return "null" }
+	text := if f == 0 { s.docs.get(uri) or { "" } } else { io.read_file(path) or { "" } }
+	target := if f == 0 { uri } else { path_uri(path) }
+	return "{\"uri\":${json.quote(target)},\"range\":${range(text.split("\n"), l, c, 0)}}"
+}
+
+fn symbol_json(lines []string, mut v &json.Json) string {
+	l := jint(v, "line")
+	end := jint(v, "end")
+	sel := range(lines, l, jint(v, "col"), 0)
+	whole := "{\"start\":${pos(lines, l, 1)},\"end\":${pos(lines, end, line_of(lines, end).len + 1)}}"
+	mut kids := list[string]{}
+	if ks := json.get(v, "children") {
+		for mut k in json.elements(ks) or { []&json.Json{} } {
+			kids.push(symbol_json(lines, k))
+		}
+	}
+	return "{\"name\":${json.quote(jstr(v, "name"))},\"detail\":${json.quote(jstr(v, "detail"))}," +
+		"\"kind\":${jint(v, "kind")},\"range\":${whole},\"selectionRange\":${sel},\"children\":[${kids.join(",")}]}"
+}
+
+fn symbols(s &Server, uri string) string {
+	mut idx := json.parse(s.index.get(uri) or { return "[]" }) or { return "[]" }
+	text := s.docs.get(uri) or { "" }
+	lines := text.split("\n")
+	mut out := list[string]{}
+	for mut v in json.elements(json.get(idx, "symbols") or { return "[]" }) or { []&json.Json{} } {
+		out.push(symbol_json(lines, v))
+	}
+	return "[${out.join(",")}]"
+}
+
+// a name that can be written through, where it is (0-based line, UTF-16 columns)
+struct Tok {
+	line int
+	col int
+	end int
+	kind int // legend index: 0 variable, 1 function
+	mods int // bit 0 mutable, bit 1 pure
+}
+
+// a true boolean field (absent: false)
+fn jflag(mut r &json.Json, key string) bool {
+	v := json.get(r, key) or { return false }
+	return json.boolean(v) or { false }
+}
+
+fn tok_less(a Tok, b Tok) bool {
+	return a.line < b.line || (a.line == b.line && a.col < b.col)
+}
+
+// the names gxc -i marks writable ("w"), as LSP semantic tokens: each
+// relative to the one before (line, then column on the same line), all of
+// type variable (0) with modifier mutable (bit 0); and the functions gxc -i
+// marks pure ("p"), as type function (1) with modifier pure (bit 1)
+fn semantic_tokens(s &Server, uri string) string {
+	mut idx := json.parse(s.index.get(uri) or { return "{\"data\":[]}" }) or { return "{\"data\":[]}" }
+	text := s.docs.get(uri) or { "" }
+	lines := text.split("\n")
+	mut toks := list[Tok]{}
+	for mut r in json.elements(json.get(idx, "refs") or { return "{\"data\":[]}" }) or { []&json.Json{} } {
+		mut kind := 0
+		mut mods := 0
+		if jflag(r, "w") {
+			mods = 1
+		} else if jflag(r, "p") {
+			kind = 1
+			mods = 2
+		} else {
+			continue
+		}
+		l := jint(r, "line")
+		line := line_of(lines, l)
+		toks.push(Tok{line: l - 1, col: utf16_col(line, jint(r, "col")), end: utf16_col(line, jint(r, "col") + jint(r, "len")), kind: kind, mods: mods})
+	}
+	toks.sort(tok_less)
+	mut data := list[string]{}
+	mut pl := 0
+	mut pc := 0
+	mut last := Tok{line: -1, col: -1, end: 0, kind: 0, mods: 0}
+	for t in toks {
+		if t.line == last.line && t.col == last.col {
+			continue // one name, indexed twice
+		}
+		dl := t.line - pl
+		dc := if dl == 0 { t.col - pc } else { t.col }
+		data.push("${dl},${dc},${t.end - t.col},${t.kind},${t.mods}")
+		pl = t.line
+		pc = t.col
+		last = t
+	}
+	return "{\"data\":[${data.join(",")}]}"
+}
+
+// ---- completion ----
+
+const CK_METHOD = 2
+const CK_FUNCTION = 3
+const CK_FIELD = 5
+const CK_VARIABLE = 6
+const CK_KEYWORD = 14
+const CK_STRUCT = 22
+
+fn citem(label string, kind int, detail string) string {
+	return "{\"label\":${json.quote(label)},\"kind\":${kind},\"detail\":${json.quote(detail)}}"
+}
+
+// each name once (a generic function is listed with its instances)
+fn items_of(mut v ?&json.Json, into out list[string]) {
+	mut x := v or { return }
+	mut seen := map[string]bool{}
+	for mut it in json.elements(x) or { []&json.Json{} } {
+		name := jstr(it, "name")
+		if !seen.has(name) {
+			seen[name] = true
+			out.push(citem(name, jint(it, "kind"), jstr(it, "detail")))
+		}
+	}
+}
+
+// the built-in methods of strings, slices and maps
+fn builtin_members(t string, into out list[string]) {
+	if t == "string" {
+		for m in ["len", "trim", "fields", "split", "index", "last_index", "contains", "starts_with", "ends_with",
+			"replace", "parse_int", "parse_float", "cstr"] {
+			out.push(citem(m, if m == "len" { CK_FIELD } else { CK_METHOD }, "string"))
+		}
+	} else if t.starts_with("[]") {
+		for m in ["len", "get", "push", "extend", "sort"] {
+			out.push(citem(m, if m == "len" { CK_FIELD } else { CK_METHOD }, t))
+		}
+		if t == "[]string" {
+			out.push(citem("join", CK_METHOD, t))
+		}
+		if t == "[]u8" {
+			out.push(citem("cptr", CK_METHOD, t))
+		}
+	} else if t.starts_with("map[") {
+		for m in ["len", "get", "has", "remove", "keys"] {
+			out.push(citem(m, if m == "len" { CK_FIELD } else { CK_METHOD }, t))
+		}
+	} else if t.starts_with("slab[") {
+		for m in ["len", "add", "get", "has", "remove"] {
+			out.push(citem(m, if m == "len" { CK_FIELD } else { CK_METHOD }, t))
+		}
+	}
+}
+
+// &T, ?&T, ?T -> T
+fn base_type(b string) string {
+	for b.starts_with("&") || b.starts_with("?") {
+		b = b[1..]
+	}
+	return b
+}
+
+// the element type of []T or map[K]V
+fn elem_type(t string) string {
+	if t.starts_with("[]") {
+		return t[2..]
+	}
+	if t.starts_with("map[") {
+		mut depth := 0
+		for i, c in t {
+			if c == '[' {
+				depth++
+			} else if c == ']' {
+				depth--
+				if depth == 0 {
+					return t[i + 1..]
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// the receiver before the '.' ending prefix: "a.b[i].c" -> ["a", "b[]", "c"]
+fn receiver(prefix string) []string {
+	mut i := prefix.len
+	mut depth := 0
+	for i > 0 {
+		c := prefix[i - 1]
+		if c == ']' {
+			depth++
+		} else if c == '[' && depth > 0 {
+			depth--
+		} else if depth == 0 && !is_word(c) && c != '.' {
+			break
+		}
+		i--
+	}
+	mut segs := list[string]{}
+	mut cur := list[u8]{}
+	depth = 0
+	for c in prefix[i..] {
+		if c == '[' {
+			if depth == 0 {
+				cur.extend("[]")
+			}
+			depth++
+		} else if c == ']' {
+			depth--
+		} else if depth == 0 && c == '.' {
+			segs.push(string(cur))
+			cur = list[u8]{}
+		} else if depth == 0 {
+			cur.push(c)
+		}
+	}
+	segs.push(string(cur))
+	return segs.take()
+}
+
+// the type of local name visible on line l, or ""
+fn local_type(mut idx &json.Json, name string, l int) string {
+	mut t := ""
+	for mut sc in json.elements(json.get(idx, "scopes") or { idx }) or { []&json.Json{} } {
+		if l < jint(sc, "line") || l > jint(sc, "end") {
+			continue
+		}
+		for mut v in json.elements(json.get(sc, "locals") or { sc }) or { []&json.Json{} } {
+			if jstr(v, "name") == name && jint(v, "line") <= l {
+				t = jstr(v, "type")
+			}
+		}
+	}
+	return t
+}
+
+fn members(mut idx &json.Json, segs []string, l int, into out list[string]) {
+	mut types := json.get(idx, "types") or { return }
+	first := segs[0]
+	if segs.len == 1 && first == "C" {
+		items_of(json.get(idx, "cnames"), out)
+		return
+	}
+	if segs.len == 1 {
+		mut mods := json.get(idx, "modules") or { idx }
+		if json.get(mods, first) != none {
+			items_of(json.get(mods, first), out)
+			return
+		}
+	}
+	mut t := local_type(idx, if first.ends_with("[]") { first[..first.len - 2] } else { first }, l)
+	if t.len == 0 {
+		mut tt := json.get(types, first) or { return } // Enum.Variant
+		items_of(json.get(tt, "variants"), out)
+		return
+	}
+	if first.ends_with("[]") {
+		t = elem_type(base_type(t))
+	}
+	for seg in segs[1..] {
+		name := if seg.ends_with("[]") { seg[..seg.len - 2] } else { seg }
+		mut tt := json.get(types, base_type(t)) or { return }
+		mut found := ""
+		for mut f in json.elements(json.get(tt, "fields") or { tt }) or { []&json.Json{} } {
+			if jstr(f, "name") == name {
+				found = jstr(f, "detail")
+			}
+		}
+		if found.len == 0 {
+			return
+		}
+		t = if seg.ends_with("[]") { elem_type(base_type(found)) } else { found }
+	}
+	b := base_type(t)
+	builtin_members(b, out)
+	mut tt := json.get(types, b) or { return }
+	items_of(json.get(tt, "fields"), out)
+	items_of(json.get(tt, "methods"), out)
+}
+
+fn completion(s &Server, uri string, mut params &json.Json) string {
+	mut idx := json.parse(s.index.get(uri) or { return "[]" }) or { return "[]" }
+	text := s.docs.get(uri) or { "" }
+	mut p := json.get(params, "position") or { return "[]" }
+	l := jint(p, "line") + 1
+	line := line_of(text.split("\n"), l)
+	bc := byte_col(line, jint(p, "character"))
+	prefix := line[..bc - 1]
+	mut i := prefix.len
+	for i > 0 && is_word(prefix[i - 1]) {
+		i--
+	}
+	mut out := list[string]{}
+	if i > 0 && prefix[i - 1] == '.' {
+		members(idx, receiver(prefix[..i - 1]), l, out)
+	} else {
+		mut seen := map[string]bool{}
+		for mut sc in json.elements(json.get(idx, "scopes") or { idx }) or { []&json.Json{} } {
+			if l < jint(sc, "line") || l > jint(sc, "end") {
+				continue
+			}
+			for mut v in json.elements(json.get(sc, "locals") or { sc }) or { []&json.Json{} } {
+				name := jstr(v, "name")
+				if jint(v, "line") <= l && !seen.has(name) {
+					seen[name] = true
+					out.push(citem(name, CK_VARIABLE, jstr(v, "type")))
+				}
+			}
+		}
+		items_of(json.get(idx, "globals"), out)
+		for b in ["print", "println", "eprint", "eprintln", "flush", "panic", "exit", "lift",
+			"bind", "error", "cview", "parallel", "assert", "assert_eq"] {
+			out.push(citem(b, CK_FUNCTION, "builtin"))
+		}
+		for t in ["int", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f32", "f64", "bool", "string"] {
+			out.push(citem(t, CK_STRUCT, "type"))
+		}
+		for k in ["break", "chan", "const", "continue", "defer", "else", "enum", "false", "fn", "for", "if",
+			"import", "in", "interface", "map", "match", "mut", "none", "nowait", "or", "pool", "pub", "return", "select", "spawn", "struct", "taskgroup", "true",
+			"type"] {
+			out.push(citem(k, CK_KEYWORD, ""))
+		}
+	}
+	return "{\"isIncomplete\":false,\"items\":[${out.join(",")}]}"
+}
+
+fn handle(mut s &Server, body string) {
+	if s.verbose {
+		eprintln("gx lsp -> ${body}")
+	}
+	mut msg := json.parse(body) or {
+		eprintln("gx lsp: bad message: ${err.msg}")
+		return
+	}
+	method := jstr(msg, "method")
+	mut idv := json.get(msg, "id")
+	id := if idv != none { json.encode(idv or { msg }, false) } else { "" }
+	mut params := json.get(msg, "params") or { msg }
+	uri := jstr(at(params, ["textDocument"]) or { params }, "uri")
+	match method {
+		"initialize" { reply(s, id, initialize_result()) }
+		"initialized" {}
+		"shutdown" {
+			s.shutdown = true
+			reply(s, id, "null")
+		}
+		"exit" { exit(if s.shutdown { 0 } else { 1 }) }
+		"textDocument/didOpen" {
+			s.docs[uri] = jstr(at(params, ["textDocument"]) or { params }, "text")
+			analyze(s, uri)
+		}
+		"textDocument/didChange" {
+			mut changes := json.elements(json.get(params, "contentChanges") or { return }) or { return }
+			if changes.len > 0 {
+				s.docs[uri] = jstr(changes[changes.len - 1], "text") // full sync: the whole text
+				analyze(s, uri)
+			}
+		}
+		"textDocument/didClose" {
+			s.docs.remove(uri)
+			s.index.remove(uri)
+			notify(s, "textDocument/publishDiagnostics", "{\"uri\":${json.quote(uri)},\"diagnostics\":[]}")
+		}
+		"textDocument/formatting" { reply(s, id, formatting(s, uri)) }
+		"textDocument/hover" { reply(s, id, hover(s, uri, params)) }
+		"textDocument/definition" { reply(s, id, definition(s, uri, params)) }
+		"textDocument/documentSymbol" { reply(s, id, symbols(s, uri)) }
+		"textDocument/completion" { reply(s, id, completion(s, uri, params)) }
+		"textDocument/semanticTokens/full" { reply(s, id, semantic_tokens(s, uri)) }
+		else {
+			if id.len > 0 { // an unknown request (notifications are ignored)
+				send(s, "{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32601,\"message\":\"unsupported: ${method}\"}}")
+			}
+		}
+	}
+}
+
+fn find_gxc() string {
+	if env := os.getenv("GXC") {
+		return env
+	}
+	self := os.args()[0]
+	slash := self.last_index("/") or { return "gxc" }
+	beside := self[..slash] + "/../gxc"
+	return if C.access(beside.cstr(), 1) == 0 { beside } else { "gxc" }
+}
+
+fn main() int {
+	a := os.args()
+	tmp := C.hl_tmpdir() or {
+		eprintln("gx lsp: cannot make a temporary directory")
+		return 1
+	}
+	mut s := &Server{
+		gxc: find_gxc(),
+		tmp: string(tmp),
+		verbose: a.len > 1 && a[1] == "-v",
+		docs: map[string]string{},
+		index: map[string]string{},
+		reported: map[string]bool{},
+		shutdown: false,
+	}
+	defer {
+		os.unlink("${s.tmp}/buffer.gx") or {}
+		os.unlink("${s.tmp}/errors") or {}
+		os.rmdir(s.tmp) or {}
+	}
+	for {
+		pool {
+			body := read_message() or { break }
+			handle(s, body)
+		}
+	}
+	return if s.shutdown { 0 } else { 1 }
+}

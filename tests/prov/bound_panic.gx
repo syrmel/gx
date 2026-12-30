@@ -1,0 +1,31 @@
+// gxc -P: C writes a pool string through &held, past the checker; a call through a function value bound to
+// outer memory stores it there: the store in the callee panics
+C {
+	static void put_str(void *slot, const char *p, long n)
+	{
+		gxr_str *d = slot;
+		d->ptr = p;
+		d->len = (size_t)n;
+	}
+}
+fn C.put_str(slot &void, p &C.char, n i64)
+
+struct Log {
+	last string
+}
+
+fn put(mut l &Log, keep s string) {
+	l.last = s
+}
+
+fn main() {
+	mut lg := &Log{last: ""}
+	f := bind(put, lg)
+	mut held := "static"
+	pool {
+		s := "pool ${lg.last.len}"
+		C.put_str(&held, s.cstr(), i64(s.len))
+		f(held)
+	}
+	println(lg.last)
+}

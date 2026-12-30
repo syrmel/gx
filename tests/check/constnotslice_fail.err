@@ -1,0 +1,1 @@
+tests/check/constnotslice_fail.gx:2:8: error: 'const' is gone from types: a parameter or binding without mut is read-only already; drop it (gx fix does) [E0021]

@@ -1,0 +1,15 @@
+// a pointer to a loop local given to a task: the next iteration (or the
+// end of the loop) ends v while the task may still use it
+fn touch(mut p &int) {
+	*p = *p + 1
+}
+
+fn main() {
+	taskgroup {
+		for i in 0..100 {
+			mut v := i
+			p := &v
+			spawn touch(p)
+		}
+	}
+}

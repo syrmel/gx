@@ -1,0 +1,9 @@
+(root
+  (noalloc fn f ((x int)) int (block
+    (return (+ x 1))))
+  (pub noalloc fn g () void (block))
+  (noalloc nowait fn h () void (block))
+  (pub noalloc nowait fn k () void (block))
+  (fn m () void (block
+    (let noalloc 1)
+    (let nowait noalloc))))

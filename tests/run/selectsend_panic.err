@@ -1,0 +1,1 @@
+tests/run/selectsend_panic.gx:5: panic: send on a closed channel

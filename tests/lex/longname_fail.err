@@ -1,0 +1,1 @@
+tests/lex/longname_fail.gx:2:2: error: name is longer than 255 bytes [E0086]

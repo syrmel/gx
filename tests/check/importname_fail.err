@@ -1,0 +1,1 @@
+tests/check/importname_fail.gx:2:1: error: a module named 'dup' is already imported (at 1:1); name this one: import other "other/dup.gx" [E1404]

@@ -1,0 +1,59 @@
+// errors carry a kind and a code: err.kind, err.code, err.msg; System with
+// an errno picks the kind from it (an errno none fits stays System)
+import "lib/os.gx"
+import "lib/io.gx"
+
+fn open(path string) !string {
+	return io.read_file(path)
+}
+
+fn parse(s string) !int {
+	n := s.parse_int() or { return error(err.kind, err.code, "parse: ${err.msg}") }
+	if n < 0 {
+		return error(ErrorKind.Custom, 7, "negative")
+	}
+	if n == 0 {
+		return error(ErrorKind.System, 28, "pretend ENOSPC")
+	}
+	if n == 1 {
+		return error(ErrorKind.System, 2, "pretend ENOENT")
+	}
+	return n
+}
+
+fn main() {
+	open("/nonexistent") or {
+		println("${err.msg} kind=${err.kind == ErrorKind.NotFound} code=${err.code}")
+	}
+	for s in ["x", "99999999999999999999", "-1", "0", "1", "5"] {
+		v := parse(s) or {
+			match err.kind {
+				Invalid { println("invalid: ${err.msg}") }
+				TooLarge { println("too large: ${err.msg}") }
+				Custom { println("custom ${err.code}: ${err.msg}") }
+				System { println("system ${err.code}: ${err.msg}") }
+				NotFound { println("not found ${err.code}: ${err.msg}") }
+				else { println("other") }
+			}
+			continue
+		}
+		println("ok ${v}")
+	}
+	dirs()
+	in_pool() or { println("from a pool: ${err.msg} ${err.kind == ErrorKind.Invalid}") }
+}
+
+fn in_pool() !int {
+	pool {
+		v := parse("x" + "y")?
+		return v
+	}
+	return 0
+}
+
+// the os library's errors: kinds from the system
+fn dirs() {
+	os.mkdir("/proc/nope/x", 0o755) or { println("mkdir: ${err.kind == ErrorKind.NotFound} ${err.code}") }
+	os.rmdir("/") or { println("rmdir /: ${err.kind == ErrorKind.Denied || err.kind == ErrorKind.System}") }
+	os.read_dir("/dev/null") or { println("read_dir of a file: ${err.kind == ErrorKind.NotDir}") }
+}

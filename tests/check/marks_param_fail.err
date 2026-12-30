@@ -1,0 +1,1 @@
+tests/check/marks_param_fail.gx:7:2: error: 'n' is a parameter: reassigned, its caller doesn't see it (mut on it means the caller sees what is written through it); copy it into a local to change it: mut n2 := n [E1269]

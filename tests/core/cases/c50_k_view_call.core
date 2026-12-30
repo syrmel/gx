@@ -1,0 +1,14 @@
+# the list given to a callee that may change it moves the storage under a view that is used after: the element
+# the list then changes is not the one the view shows
+# expect: refused
+# fault-under: k-view
+fn grow(into l &L_N) {
+    l.add(new N{})
+}
+fn main() {
+    let c = new L_N{e=new N{}}
+    let v = view(c)
+    grow(c)
+    c.e = new N{}
+    let z = v.e
+}

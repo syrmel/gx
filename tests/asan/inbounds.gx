@@ -1,0 +1,35 @@
+// what stays inside its objects runs clean under AddressSanitizer with the
+// arena redzones: every byte of a buffer, strings, a pool reused, print's
+// scratch arena reused line after line, maps and slabs
+#include <string.h>
+
+C {
+	static void fill(char *p, int c, int n) { memset(p, c, n); }
+}
+fn C.fill(p &C.char, c i32, n i32)
+
+struct E {
+	name string
+	n int
+}
+
+fn main() {
+	mut a := []u8.zero(16)
+	b := []u8.zero(16)
+	C.fill(a.cptr(), 1, 16)
+	mut total := 0
+	for i in 0..1000 {
+		pool {
+			s := "line ${i} ${i * i} " + "x${i}"
+			total += s.len
+			println("${i}: ${s.len}")
+		}
+	}
+	mut m := map[string]int{}
+	mut sl := slab[E]()
+	for i in 0..200 {
+		m["k${i}"] = i
+		sl.add(E{name: "e${i}", n: i})
+	}
+	println("${a[15]} ${b[0]} ${total} ${m.len} ${sl.len}")
+}

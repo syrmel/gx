@@ -1,0 +1,1 @@
+tests/check/modvalue_fail.gx:4:9: error: module io used as a value: name something in it, as io.name [E1406]

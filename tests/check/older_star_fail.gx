@@ -1,0 +1,43 @@
+// rule 23, finer: a local made in the pool turns older by star
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+fn deep(into w &Wrap, i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn set(mut w &Wrap, keep mut n &Node) {
+	w.n = n
+}
+
+fn (mut w &Wrap) put(keep mut n &Node) {
+	w.n = n
+}
+
+fn get(w &Wrap) &Node {
+	return w.n
+}
+
+fn pick(c bool, keep mut a &Node, keep mut b &Node) &Node {
+	if c { return a }
+	return b
+}
+
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	mut other := &Wrap{n: node}
+	for i in 0..3 {
+		pool {
+			mut w := &Wrap{n: &Node{name: "b", kids: list[string]{}}}
+			*w = *other
+			deep(w, i)
+		}
+	}
+	println(node.name)
+}

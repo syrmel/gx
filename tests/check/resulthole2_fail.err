@@ -1,0 +1,14 @@
+tests/check/resulthole2_fail.gx:49:2: error: set_fnvalue stores data it makes through 's' here: that data lives in its caller's current arena, and what 's' reaches may be older (sentence 2) [E2025]
+tests/check/resulthole2_fail.gx:48:20: note: 's' isn't into: declare it `into s &S` if set_fnvalue may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)
+tests/check/resulthole2_fail.gx:62:2: error: set_iface stores data it makes through 's' here: that data lives in its caller's current arena, and what 's' reaches may be older (sentence 2) [E2025]
+tests/check/resulthole2_fail.gx:61:18: note: 's' isn't into: declare it `into s &S` if set_iface may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)
+tests/check/resulthole2_fail.gx:69:2: error: set_generic stores data it makes through 's' here: that data lives in its caller's current arena, and what 's' reaches may be older (sentence 2) [E2025]
+tests/check/resulthole2_fail.gx:68:20: note: 's' isn't into: declare it `into s &S` if set_generic may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)
+tests/check/resulthole2_fail.gx:73:2: error: set_readfile stores data it makes through 's' here: that data lives in its caller's current arena, and what 's' reaches may be older (sentence 2) [E2025]
+tests/check/resulthole2_fail.gx:72:21: note: 's' isn't into: declare it `into s &S` if set_readfile may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)
+tests/check/resulthole2_fail.gx:77:2: error: set_recv stores data it makes through 's' here: that data lives in its caller's current arena, and what 's' reaches may be older (sentence 2) [E2025]
+tests/check/resulthole2_fail.gx:76:17: note: 's' isn't into: declare it `into s &S` if set_recv may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)
+tests/check/resulthole2_fail.gx:84:2: error: set_bind stores data it makes through 's' here: that data lives in its caller's current arena, and what 's' reaches may be older (sentence 2) [E2025]
+tests/check/resulthole2_fail.gx:83:17: note: 's' isn't into: declare it `into s &S` if set_bind may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)
+tests/check/resulthole2_fail.gx:88:2: error: set_or_value stores data it makes through 's' here: that data lives in its caller's current arena, and what 's' reaches may be older (sentence 2) [E2025]
+tests/check/resulthole2_fail.gx:87:21: note: 's' isn't into: declare it `into s &S` if set_or_value may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)

@@ -1,0 +1,12 @@
+the=3 cat=1 and=2 dog=1 bird=1 (5 words)
+the=13 cat=2 has dog: true has fox: false
+keys 5: the .. and
+b=1 c=100 len=103 g99=99
+the:3@0 cat:1@1 and:2@2 dog:1@4 bird:1@7 
+sq len 10 first 19990 check 0
+yes no
+x -> 7 -> 3 tags
+ms 3
+shared 100
+seen 2 len 4
+kept in pool

@@ -1,0 +1,1 @@
+tests/check/constaddr_fail.gx:5:4: error: can't take an element's address in read-only []u8 [E1058]

@@ -1,0 +1,10 @@
+// an arm of a match expression holds one expression, not statements
+fn f(n int) int {
+	return match n {
+		1 {
+			x := 2
+			x
+		}
+		else { 0 }
+	}
+}

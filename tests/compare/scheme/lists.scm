@@ -1,0 +1,5 @@
+; make compare scheme: lists built and walked (map, filter, fold over 1,000, 300 times)
+(define (iota n) (let loop ((i n) (acc '())) (if (= i 0) acc (loop (- i 1) (cons i acc)))))
+(define (go k acc) (if (= k 0) acc (go (- k 1) (+ acc (fold-left + 0 (map (lambda (x) (* x 2)) (filter odd? (iota 1000))))))))
+(define (odd? n) (= (remainder n 2) 1))
+(display (go 300 0)) (newline)

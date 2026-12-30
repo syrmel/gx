@@ -1,0 +1,25 @@
+struct S { n int }
+type C.cb fn(&void) i32
+type C.bad fn(&void) string
+fn C.take(f C.cb)
+fn C.get() ?&void
+fn C.f(s string) i32 {
+	return 1
+}
+fn C.g(x i32) i32 {
+	return x
+}
+fn C.main() {
+}
+fn main() {
+	C.take(C.g)
+	f := C.g
+	mut p := &S{n: 1}
+	q := &S(p)
+	mut x := 1
+	v := &void(&x)
+	w := &S(C.get())
+	mut b := list[u8]{}
+	b.extend(3)
+	s := string(p, 3)
+}

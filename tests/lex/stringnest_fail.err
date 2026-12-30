@@ -1,0 +1,1 @@
+tests/lex/stringnest_fail.gx:2:314: error: strings nested in ${ } more than 100 deep [E0085]

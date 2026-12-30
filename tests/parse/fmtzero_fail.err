@@ -1,0 +1,1 @@
+tests/parse/fmtzero_fail.gx:2:16: error: zero padding needs a width, e.g. :05 [E0024]

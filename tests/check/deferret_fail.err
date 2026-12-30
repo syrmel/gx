@@ -1,0 +1,1 @@
+tests/check/deferret_fail.gx:3:3: error: cannot return from a deferred statement [E1325]

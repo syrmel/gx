@@ -1,0 +1,18 @@
+(root
+  (struct Node (val int) (next (? (& Node))))
+  (cfn getenv ((name (& C.char))) (? (& C.char)))
+  (fn find ((mut (n (& Node))) (want int)) (? (& Node)) (block
+    (let mut cur n:?&Node)
+    (while (!= cur:?&Node none:?&Node):bool (block
+      (let mut c (or cur:?&Node (block
+        (break))):&Node)
+      (if (== (. c:&Node val):int want:int):bool (block
+        (return c:&Node)) nil)
+      (= cur:?&Node (. c:&Node next):?&Node)))
+    (return none:none)))
+  (fn main () void (block
+    (let mut last (& (lit Node (val 2:int) (next none:none)):Node):&Node)
+    (let mut head (& (lit Node (val 1:int) (next last:&Node)):Node):&Node)
+    (let hit (call find head:&Node 2:int):?&Node)
+    (let home (call string (or (call (. C getenv) "HOME":&C.char):?&C.char (block
+      (call (. "/":string cstr)):&C.char)):&C.char):string))))

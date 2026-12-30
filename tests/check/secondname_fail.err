@@ -1,0 +1,2 @@
+tests/check/secondname_fail.gx:7:7: error: cannot use read-only []int as []int in argument to zero [E1087]
+tests/check/secondname_fail.gx:5:6: note: 'xs' isn't mut, so it is read-only: declare it `mut xs []int` to write through it or hand it to a writer (gx fix writes it)

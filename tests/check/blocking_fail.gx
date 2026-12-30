@@ -1,0 +1,15 @@
+// blocks: no callbacks (the call runs on another thread)
+C {
+	typedef int (*cb_fn)(int);
+	static int slow(int ms) { return ms; }
+	static int slow_cb(int ms, cb_fn f) { return f(ms); }
+}
+
+type C.cb_fn fn(i32) i32
+
+blocks fn C.slow(ms i32) i32
+
+blocks fn C.slow_cb(ms i32, f C.cb_fn) i32
+
+fn main() {
+}

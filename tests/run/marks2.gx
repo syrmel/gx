@@ -1,0 +1,27 @@
+// stage C and the kinds the marks leave as they are, at run time
+struct Box { n int; xs []int }
+struct Acc { total int }
+
+fn (mut a &Acc) add(v int) { a.total += v }
+
+// a channel, a function value: not read-only for want of mut
+fn feed(c chan[int], f fn(int) int) {
+	c.send(f(2)) or {}
+}
+
+fn double(v int) int { return v * 2 }
+
+fn grow(mut xs list[int], v int) { xs.push(v) }
+
+fn main() {
+	c := chan[int](1)
+	feed(c, double)
+	got := c.recv() or { 0 } or { 0 }
+	mut acc := Acc{total: 0}        // a &T method on a value: acc's own mut
+	acc.add(got)
+	mut xs := list[int]{1}
+	grow(xs, 5)                    // &xs to a writer: xs's own mut
+	b := &Box{n: 1, xs: [7]}        // a new value, read only
+	name := b                       // a name for it: b's view
+	println("${acc.total} ${xs.len} ${name.n} ${b.xs[0]}")
+}

@@ -1,0 +1,6 @@
+// keep(x) was renamed lift(x) in 0.18.0
+fn main() {
+	s := "a"
+	t := keep(s)
+	println(t)
+}

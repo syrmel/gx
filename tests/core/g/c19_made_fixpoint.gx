@@ -1,0 +1,30 @@
+// c19: a function that returns what another makes is made too, wherever the other is written.
+// The core accepts this. gxc refuses it: its "older" flags are set during the same passes that find the made
+// functions and never reset, so a use seen before g is known to be made stays older (c19b: f first, accepted).
+// expect: refused E2037
+struct N {
+	g ?&N
+	x int
+}
+
+fn g() &N {
+	return f()
+}
+
+fn f() &N {
+	return &N{g: &N{g: none, x: 1}, x: 2}
+}
+
+fn note(into p &N) {
+	if q := p.g {
+		q.g = &N{g: none, x: 7}
+	}
+}
+
+fn main() {
+	pool {
+		mut x := g()
+		note(x)
+		println("${x.x}")
+	}
+}

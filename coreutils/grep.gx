@@ -1,0 +1,646 @@
+// grep: print lines that match patterns (GNU grep's options, C locale).
+//   grep [OPTION]... PATTERNS [FILE]...
+//   grep [OPTION]... -e PATTERNS ... [FILE]...
+//   grep [OPTION]... -f FILE ... [FILE]...
+// Patterns: -G basic (the default), -E extended, -F fixed strings; -i -w -x.
+// Output: -c -l -L -o -q -s -v -m NUM -b -H -h -n -Z --label -z. A file with a
+// NUL in its first 32 KiB is binary: -a reads it as text, -I skips it, else
+// the first selected line is replaced by "binary file matches".
+// Not here: -P, -r, context lines (-A -B -C), colors.
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "lib/regex.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Opts {
+	invert bool
+	count bool
+	list bool   // -l
+	nolist bool // -L
+	only bool   // -o
+	quiet bool
+	nomsg bool // -s
+	lineno bool
+	offset bool  // -b
+	null bool    // -Z
+	text bool    // -a: binary files are read as text
+	skipbin bool // -I: binary files don't match
+	eol u8
+	max int   // -m: -1 for no limit
+	after int // -A: -1 when no context was asked for (0 still separates groups)
+	before int
+	gsep ?string // between groups of lines
+}
+
+// what one file gave
+struct Result {
+	selected int // lines selected
+	failed bool  // an error was reported (or would have been, with -s)
+}
+
+// whether the long option name (without --) takes an argument as the next word
+fn takes_argument(name string) bool {
+	return name == "regexp" || name == "file" || name == "max-count" || name == "label" || name == "binary-files" ||
+		name == "group-separator" || name == "context" || name == "after-context" || name == "before-context"
+}
+
+// a context length: digits, as -A -B -C and -NUM take them
+fn context_length(v string) ?int {
+	mut ok := v.len > 0
+	for c in v {
+		if c < '0' || c > '9' {
+			ok = false
+		}
+	}
+	if !ok {
+		common.warn("${v}: invalid context length argument")
+		return none
+	}
+	return v.parse_int() or { 4611686018427387904 }
+}
+
+fn usage_error(msg string) int {
+	if msg != "" {
+		common.warn(msg)
+	}
+	eprintln("Usage: grep [OPTION]... PATTERNS [FILE]...")
+	eprintln("Try 'grep --help' for more information.")
+	return 2
+}
+
+// the bytes before a file name, line number or offset: name, number, ...
+fn prefix(o &Opts, name string, show bool, lineno int, offset int, sep u8) string {
+	mut b := list[u8]{}
+	if show {
+		b.extend(name)
+		b.push(if o.null { 0 } else { sep })
+	}
+	if o.lineno {
+		b.extend("${lineno}")
+		b.push(sep)
+	}
+	if o.offset {
+		b.extend("${offset}")
+		b.push(sep)
+	}
+	return string(b)
+}
+
+// whether anything has been printed yet, over all the files
+struct Out {
+	any bool
+}
+
+// the lines read and not printed that -B may still want
+struct Ring {
+	bytes list[u8]
+	starts list[int]
+	lens list[int]
+	nos list[int]
+	offs list[int]
+	head int
+}
+
+fn (mut r &Ring) add(cap int, text string, no int, off int) {
+	r.starts.push(r.bytes.len)
+	r.lens.push(text.len)
+	r.nos.push(no)
+	r.offs.push(off)
+	r.bytes.extend(text)
+	if r.starts.len - r.head > cap {
+		r.head++
+	}
+	if r.head >= cap + 16 { // move what is left to the front
+		base := r.starts[r.head]
+		n := r.starts.len - r.head
+		for i in 0..n {
+			r.starts[i] = r.starts[r.head + i] - base
+			r.lens[i] = r.lens[r.head + i]
+			r.nos[i] = r.nos[r.head + i]
+			r.offs[i] = r.offs[r.head + i]
+		}
+		for i in base..r.bytes.len {
+			r.bytes[i - base] = r.bytes[i]
+		}
+		for i in 0..r.head {
+			r.starts.pop() or {}
+			r.lens.pop() or {}
+			r.nos.pop() or {}
+			r.offs.pop() or {}
+		}
+		for i in 0..base {
+			r.bytes.pop() or {}
+		}
+		r.head = 0
+	}
+}
+
+fn (mut r &Ring) clear() {
+	r.bytes.clear()
+	r.starts.clear()
+	r.lens.clear()
+	r.nos.clear()
+	r.offs.clear()
+	r.head = 0
+}
+
+// where one input's scan stands
+struct Scan {
+	binary bool
+	selected int
+	stop bool
+	stopped_binary bool // the first selected line of a binary file: say so, then stop
+	last int            // the number of the last line printed, 0 before any
+	after_left int      // lines of trailing context still to print
+	draining bool       // -m's last line is out: only trailing context is left
+}
+
+// a line was selected (its output, if any, is the caller's): what that means
+// for going on
+fn (mut st &Scan) hit(o &Opts) {
+	st.selected++
+	if o.quiet || o.list || o.nolist {
+		st.stop = true
+	} else if !o.count && st.binary {
+		st.stopped_binary = true
+		st.stop = true
+	}
+	if o.max >= 0 && st.selected >= o.max {
+		if st.after_left > 0 && !st.stop {
+			st.draining = true // GNU goes on to print the trailing context
+		} else {
+			st.stop = true
+		}
+	}
+}
+
+// one line of output: its prefix, with sep ':' for a selected line and '-'
+// for context, then the text
+fn put(o &Opts, name string, show bool, lineno int, offset int, sep u8, text string) {
+	print("${prefix(o, name, show, lineno, offset, sep)}${text}")
+	print(string([o.eol]))
+}
+
+// before the line numbered lineno is printed: the separator, if context was
+// asked for and the line doesn't follow the last one printed (the first
+// of another file never does); then it counts as printed
+fn (mut st &Scan) group(o &Opts, mut out &Out, lineno int) {
+	if sep := o.gsep {
+		if (o.after >= 0 || o.before >= 0) && out.any && (st.last == 0 || lineno != st.last + 1) {
+			print(sep)
+			print("\n")
+		}
+	}
+	st.last = lineno
+	out.any = true
+}
+
+// Reads one input: selected lines are written, or counted, or named. In a
+// binary file a NUL ends a line, as GNU grep makes it (zap_nuls).
+fn scan(mut re &regex.Regex, o &Opts, name string, show bool, mut out &Out, mut r &io.Reader) Result {
+	mut st := Scan{binary: false, selected: 0, stop: false, stopped_binary: false, last: 0, after_left: 0, draining: false}
+	mut ring := Ring{bytes: list[u8]{}, starts: list[int]{}, lens: list[int]{}, nos: list[int]{}, offs: list[int]{}, head: 0}
+	emit := !o.quiet && !o.list && !o.nolist && !o.count
+	if !o.text && o.eol != 0 {
+		for c in r.ahead(32768) {
+			if c == 0 {
+				st.binary = true
+				break
+			}
+		}
+	}
+	if st.binary && o.skipbin {
+		return Result{selected: 0, failed: false}
+	}
+	mut lineno := 0
+	mut offset := 0
+	for !st.stop pool {
+		line := r.until(o.eol) or {
+			st.stop = true
+			break
+		}
+		lineno++
+		mut text := line
+		if text.len > 0 && text[text.len - 1] == o.eol {
+			text = text[..text.len - 1]
+		}
+		if st.draining {
+			if st.after_left > 0 {
+				st.group(o, out, lineno)
+				if !o.only {
+					put(o, name, show, lineno, offset, '-', text)
+				}
+				st.after_left--
+			}
+			if st.after_left == 0 {
+				st.stop = true
+			}
+		} else if st.binary {
+			mut from := 0
+			for from <= text.len && !st.stop {
+				mut to := from
+				for to < text.len && text[to] != 0 {
+					to++
+				}
+				if re.matches(text[from..to]) != o.invert {
+					st.hit(o)
+				}
+				from = to + 1
+			}
+		} else if re.matches(text) != o.invert {
+			if emit {
+				for k in ring.head..ring.starts.len {
+					st.group(o, out, ring.nos[k])
+					if !o.only {
+						put(o, name, show, ring.nos[k], ring.offs[k], '-', string(ring.bytes[ring.starts[k]..ring.starts[k] + ring.lens[k]]))
+					}
+				}
+				ring.clear()
+				st.group(o, out, lineno)
+				st.after_left = if o.after > 0 { o.after } else { 0 }
+				if o.only {
+					if !o.invert {
+						mut from := 0
+						for from <= text.len {
+							m := re.find(text, from) or { break }
+							if m.end > m.start {
+								print("${prefix(o, name, show, lineno, offset + m.start, ':')}${text[m.start..m.end]}")
+								print(string([o.eol]))
+							}
+							from = if m.end > m.start { m.end } else { m.end + 1 }
+						}
+					}
+				} else {
+					put(o, name, show, lineno, offset, ':', text)
+				}
+			}
+			st.hit(o)
+		} else if emit {
+			if st.after_left > 0 {
+				st.group(o, out, lineno)
+				if !o.only {
+					put(o, name, show, lineno, offset, '-', text)
+				}
+				st.after_left--
+			} else if o.before > 0 {
+				ring.add(o.before, text, lineno, offset)
+			}
+		}
+		offset += line.len
+	}
+	if st.stopped_binary {
+		eprintln("${common.prog()}: ${name}: binary file matches")
+	}
+	mut failed := false
+	if e := r.error() {
+		if !o.nomsg {
+			common.warn("${name}: ${e.msg}")
+		}
+		failed = true
+	}
+	return Result{selected: st.selected, failed: failed}
+}
+
+// the patterns of a -f file, one a line, or none for an empty file
+fn pattern_file(keep name string, into out list[string]) bool {
+	f := if name == "-" { io.stdin() } else {
+		io.open(name) or {
+			common.warn("${name}: ${err.msg}")
+			return false
+		}
+	}
+	mut r := io.reader(f)
+	for pool {
+		line := r.line() or { break }
+		out.push(lift(if line.ends_with("\n") { line[..line.len - 1] } else { line }))
+	}
+	if e := r.error() {
+		common.warn("${name}: ${e.msg}")
+		return false
+	}
+	return true
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'E', long: "extended-regexp", arg: flag.NONE},
+		flag.Opt{short: 'F', long: "fixed-strings", arg: flag.NONE},
+		flag.Opt{short: 'G', long: "basic-regexp", arg: flag.NONE},
+		flag.Opt{short: 'P', long: "perl-regexp", arg: flag.NONE},
+		flag.Opt{short: 'e', long: "regexp", arg: flag.REQUIRED},
+		flag.Opt{short: 'f', long: "file", arg: flag.REQUIRED},
+		flag.Opt{short: 'i', long: "ignore-case", arg: flag.NONE},
+		flag.Opt{short: 'y', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "no-ignore-case", arg: flag.NONE},
+		flag.Opt{short: 'w', long: "word-regexp", arg: flag.NONE},
+		flag.Opt{short: 'x', long: "line-regexp", arg: flag.NONE},
+		flag.Opt{short: 'c', long: "count", arg: flag.NONE},
+		flag.Opt{short: 'L', long: "files-without-match", arg: flag.NONE},
+		flag.Opt{short: 'l', long: "files-with-matches", arg: flag.NONE},
+		flag.Opt{short: 'm', long: "max-count", arg: flag.REQUIRED},
+		flag.Opt{short: 'o', long: "only-matching", arg: flag.NONE},
+		flag.Opt{short: 'q', long: "quiet", arg: flag.NONE},
+		flag.Opt{short: 0, long: "silent", arg: flag.NONE},
+		flag.Opt{short: 's', long: "no-messages", arg: flag.NONE},
+		flag.Opt{short: 'v', long: "invert-match", arg: flag.NONE},
+		flag.Opt{short: 'b', long: "byte-offset", arg: flag.NONE},
+		flag.Opt{short: 'H', long: "with-filename", arg: flag.NONE},
+		flag.Opt{short: 'h', long: "no-filename", arg: flag.NONE},
+		flag.Opt{short: 0, long: "label", arg: flag.REQUIRED},
+		flag.Opt{short: 'n', long: "line-number", arg: flag.NONE},
+		flag.Opt{short: 'Z', long: "null", arg: flag.NONE},
+		flag.Opt{short: 'a', long: "text", arg: flag.NONE},
+		flag.Opt{short: 'I', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "binary-files", arg: flag.REQUIRED},
+		flag.Opt{short: 'U', long: "binary", arg: flag.NONE},
+		flag.Opt{short: 'z', long: "null-data", arg: flag.NONE},
+		flag.Opt{short: 'A', long: "after-context", arg: flag.REQUIRED},
+		flag.Opt{short: 'B', long: "before-context", arg: flag.REQUIRED},
+		flag.Opt{short: 'C', long: "context", arg: flag.REQUIRED},
+		flag.Opt{short: 0, long: "group-separator", arg: flag.REQUIRED},
+		flag.Opt{short: 0, long: "no-group-separator", arg: flag.NONE},
+		flag.Opt{short: 0, long: "line-buffered", arg: flag.NONE},
+	]
+	// -NUM is -C NUM, alone or in a cluster of options (-1x, -n2): pulled out
+	// before the options are read, but not from an option's argument (-m -1)
+	mut argv := list[string]{}
+	mut dflt := -1
+	mut dashdash := false
+	mut want := false // the word before takes an argument: this is it
+	for k, a in os.args() {
+		if k == 0 || dashdash || want || a.len < 2 || a[0] != '-' {
+			want = false
+			argv.push(a)
+			continue
+		}
+		if a == "--" {
+			dashdash = true
+			argv.push(a)
+			continue
+		}
+		if a[1] == '-' {
+			want = !a.contains("=") && takes_argument(a[2..])
+			argv.push(a)
+			continue
+		}
+		mut letters := list[u8]{}
+		mut digits := list[u8]{}
+		mut i := 1
+		for i < a.len {
+			c := a[i]
+			if c >= '0' && c <= '9' {
+				digits.push(c)
+			} else {
+				letters.push(c)
+				if c == 'A' || c == 'B' || c == 'C' || c == 'e' || c == 'f' || c == 'm' { // the rest of the word, or the next, is its argument
+					want = i + 1 == a.len
+					for j in i + 1..a.len {
+						letters.push(a[j])
+					}
+					break
+				}
+			}
+			i++
+		}
+		if digits.len > 0 {
+			dflt = context_length(string(digits)) or { return 2 }
+		}
+		if letters.len > 0 {
+			argv.push("-" + string(letters))
+		}
+	}
+	p := flag.parse(specs, argv) or { return usage_error(err.msg) }
+	mut o := Opts{invert: false, count: false, list: false, nolist: false, only: false, quiet: false, nomsg: false,
+		lineno: false, offset: false, null: false, text: false, skipbin: false, eol: '\n', max: -1, after: -1, before: -1, gsep: "--"}
+	mut mode := 'G'
+	mut flags := 0
+	mut pats := list[string]{}
+	mut have_pats := false
+	mut with_name := -1
+	mut label := "(standard input)"
+	for f in p.opts {
+		match f.name {
+			"extended-regexp" {
+				mode = 'E'
+			}
+			"fixed-strings" {
+				mode = 'F'
+			}
+			"basic-regexp" {
+				mode = 'G'
+			}
+			"perl-regexp" {
+				common.warn("Perl matching is not supported")
+				return 2
+			}
+			"regexp" {
+				have_pats = true
+				for s in f.value.split("\n") {
+					pats.push(s)
+				}
+			}
+			"file" {
+				have_pats = true
+				if !pattern_file(f.value, pats) {
+					return 2
+				}
+			}
+			"ignore-case", "y" {
+				flags |= regex.ICASE
+			}
+			"no-ignore-case" {
+				flags &= ~regex.ICASE
+			}
+			"word-regexp" {
+				flags |= regex.WORD
+			}
+			"line-regexp" {
+				flags |= regex.LINE
+			}
+			"count" {
+				o.count = true
+			}
+			"files-without-match" {
+				o.nolist = true
+				o.list = false
+			}
+			"files-with-matches" {
+				o.list = true
+				o.nolist = false
+			}
+			"max-count" {
+				o.max = f.value.parse_int() or {
+					common.warn("invalid max count")
+					return 2
+				}
+				if o.max < 0 {
+					o.max = -1
+				}
+			}
+			"only-matching" {
+				o.only = true
+			}
+			"quiet", "silent" {
+				o.quiet = true
+			}
+			"no-messages" {
+				o.nomsg = true
+			}
+			"invert-match" {
+				o.invert = true
+			}
+			"byte-offset" {
+				o.offset = true
+			}
+			"with-filename" {
+				with_name = 1
+			}
+			"no-filename" {
+				with_name = 0
+			}
+			"label" {
+				label = f.value
+			}
+			"line-number" {
+				o.lineno = true
+			}
+			"null" {
+				o.null = true
+			}
+			"text" {
+				o.text = true
+				o.skipbin = false
+			}
+			"I" {
+				o.skipbin = true
+				o.text = false
+			}
+			"binary-files" {
+				match f.value {
+					"text" {
+						o.text = true
+						o.skipbin = false
+					}
+					"without-match" {
+						o.skipbin = true
+						o.text = false
+					}
+					"binary" {
+						o.text = false
+						o.skipbin = false
+					}
+					else {
+						common.warn("unknown binary-files type")
+						return 2
+					}
+				}
+			}
+			"null-data" {
+				o.eol = 0
+			}
+			"after-context" {
+				o.after = context_length(f.value) or { return 2 }
+			}
+			"before-context" {
+				o.before = context_length(f.value) or { return 2 }
+			}
+			"context" {
+				dflt = context_length(f.value) or { return 2 }
+			}
+			"group-separator" {
+				o.gsep = f.value
+			}
+			"no-group-separator" {
+				o.gsep = none
+			}
+			else {}
+		}
+	}
+	if o.after < 0 {
+		o.after = dflt
+	}
+	if o.before < 0 {
+		o.before = dflt
+	}
+	mut files := p.args
+	if !have_pats {
+		if files.len == 0 {
+			return usage_error("")
+		}
+		for s in files[0].split("\n") {
+			pats.push(s)
+		}
+		files = files[1..]
+	}
+	if flags & regex.LINE != 0 {
+		flags &= ~regex.WORD
+	}
+	mut re := if mode == 'F' {
+		regex.compile_fixed(pats, flags) or {
+			common.warn(err.msg)
+			return 2
+		}
+	} else {
+		regex.compile_many(pats, flags | if mode == 'G' { regex.BRE } else { 0 }) or {
+			common.warn(err.msg)
+			return 2
+		}
+	}
+	for w in re.warnings() {
+		common.warn("warning: ${w}")
+	}
+	if o.max == 0 {
+		return 1
+	}
+	if files.len == 0 {
+		files = ["-"]
+	}
+	show := if with_name >= 0 { with_name == 1 } else { files.len > 1 }
+	mut any := false
+	mut failed := false
+	mut out := Out{any: false}
+	for name in files {
+		pool {
+			disp := if name == "-" { label } else { name }
+			mut res := Result{selected: 0, failed: false}
+			f := if name == "-" { io.stdin() } else {
+				io.open(name) or {
+					if !o.nomsg {
+						common.warn("${name}: ${err.msg}")
+					}
+					failed = true
+					continue
+				}
+			}
+			mut r := io.reader(f)
+			res = scan(&re, &o, disp, show, &out, &r)
+			if name != "-" {
+				f.close() or {}
+			}
+			if res.failed {
+				failed = true
+			}
+			if res.selected > 0 {
+				any = true
+			}
+			if o.count && !o.quiet && !o.list && !o.nolist {
+				if show {
+					print("${disp}${if o.null { "\x00" } else { ":" }}")
+				}
+				print("${res.selected}\n")
+			}
+			if !o.quiet && (o.list && res.selected > 0 || o.nolist && res.selected == 0) {
+				print("${disp}${if o.null { "\x00" } else { "\n" }}")
+			}
+		}
+		if o.quiet && any {
+			return 0
+		}
+	}
+	if failed && !(o.quiet && any) {
+		return 2
+	}
+	return if any { 0 } else { 1 }
+}

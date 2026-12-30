@@ -1,0 +1,8 @@
+2026-11-30T12:00:00Z mymachine.example.com auth.crit su: 'su root' failed for lonvick on /dev/pts/8
+2026-11-30T12:00:00Z mymachine.example.com local4.notice evntslog: An application event log entry...
+2026-11-30T12:00:00Z mymachine auth.crit su: 'su root' failed for lonvick on /dev/pts/8
+2026-11-30T12:00:00Z 10.0.0.99 user.notice -: Use the BFG!
+2026-11-30T12:00:00Z web1 user.notice sshd[812]: Accepted publickey for deploy from 192.0.2.7 port 52114
+2026-11-30T12:00:00Z web1 user.notice cron[77]: (root) CMD (run-parts /etc/cron.hourly)
+2026-11-30T12:00:00Z - user.notice (unparsed): this line has no priority
+2026-11-30T12:00:00Z - user.notice (unparsed): <999>Nov  5 23:10:02 web1 odd: a priority over 191

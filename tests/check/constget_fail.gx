@@ -1,0 +1,9 @@
+// what m.get(k) copies out through a const view is const itself
+struct Hub { rooms map[string][]int }
+
+fn bad(h &Hub, k string) {
+	mut xs := h.rooms.get(k) or { return }
+	xs[0] = 1
+}
+
+fn main() {}

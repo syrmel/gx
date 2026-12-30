@@ -1,0 +1,16 @@
+// make libfuzz: net.addr on any bytes. It may refuse them, never crash or
+// panic; what it accepts, string() writes in a form addr reads back as the
+// same address.
+import "../../lib/net.gx"
+
+fn target(data string) {
+	pool {
+		a := net.addr(data) or { return }
+		b := net.addr(a.string()) or { panic("addr wrote what it refuses: ${a.string()}") }
+		assert(a.ip == b.ip && a.port == b.port && a.path == b.path)
+	}
+}
+
+fn main() {
+	target("1.2.3.4:53")
+}

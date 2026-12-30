@@ -1,0 +1,7 @@
+tests/check/shadow_kinds_fail.gx:13:14: error: 'fields' would hide the function declared at 11:1 (no shadowing in G: rename one) [E1009]
+tests/check/shadow_kinds_fail.gx:16:2: error: 'MAX' would hide the constant declared at 5:1 (no shadowing in G: rename one) [E1009]
+tests/check/shadow_kinds_fail.gx:20:2: error: 'width' would hide the type declared at 7:1 (no shadowing in G: rename one) [E1009]
+tests/check/shadow_kinds_fail.gx:24:2: error: 'io' would hide the module declared at 3:1 (no shadowing in G: rename one) [E1009]
+tests/check/shadow_kinds_fail.gx:28:2: error: 'n' would hide the parameter declared at 27:11 (no shadowing in G: rename one) [E1009]
+tests/check/shadow_kinds_fail.gx:34:3: error: 'x' would hide the variable declared at 32:2 (no shadowing in G: rename one) [E1009]
+tests/check/shadow_kinds_fail.gx:40:2: error: 'y' redeclared (previous declaration at 39:2) [E1010]

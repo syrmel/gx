@@ -1,0 +1,1 @@
+tests/parse/cblockbody_fail.gx:3:2: error: a C { } block goes at the top level, not in a function: put the C in a top-level block and declare the function with fn C. [E0082]

@@ -1,0 +1,209 @@
+// gscheme's values and heap. A value is small and copied (Val); what a
+// Scheme program can share or change (pairs, procedures, environments)
+// lives in slabs and is named by handles, so the collector (gc.gx) can
+// free what nothing reaches.
+//
+// The heap's mutators are nowait: a pair, a frame or a collection is never
+// half done where another task could look, were the interpreter run in tasks.
+
+import "prim.gx"
+
+pub enum Val {
+	Nil  // the empty list
+	Void // what define, set! and display give back
+	Bool { b bool }
+	Int { n int }
+	Str { s string }
+	Sym { n int } // an index into Interp.names
+	Pair { h id[Cons] }
+	Proc { h id[Lambda] }
+	Prim { op prim.Op }
+}
+
+pub struct Cons {
+	car Val
+	cdr Val
+	mark u32
+}
+
+// a procedure: the code of its body (compile.gx), run in a frame of nslots
+// slots: the parameters (then the rest list), then what the body defines
+pub struct Lambda {
+	nparams int
+	rest bool // a last parameter collects further arguments
+	nslots int
+	code id[Code]  // the body: a chain of expressions
+	env ?id[Frame] // none: the global environment
+	name int       // a symbol, or -1
+	mark u32
+}
+
+// a frame's slots are named by position (compile.gx works out which)
+pub struct Frame {
+	parent ?id[Frame] // none: the global environment
+	vals []Val
+	mark u32
+}
+
+// what an expression compiles to (compile.gx), evaluated by eval.gx
+pub enum Form {
+	Const     // v
+	Local     // n: frames up, m: slot
+	Global    // n: the symbol
+	Lambda    // n: parameters, m: slots, flag: a rest parameter, x: name, a: body
+	PrimCall  // op applied to the chain a (n of them): every operand simple
+	If        // a: test, b: then, c: else; flag: unless
+	Seq       // a: the chain of expressions
+	Or        // a: the chain of expressions
+	Call      // a: the chain (operator, operands), n of them
+	Let       // a: the inits (m of them), b: body chain; a frame of n slots
+	Scope     // a: chain, in a new frame of n slots (let*, letrec)
+	DefLocal  // m: slot (in this frame), x: its symbol, a: value
+	DefGlobal // n: symbol, a: value
+	SetLocal  // n: frames up, m: slot, a: value
+	SetGlobal // n: symbol, a: value
+}
+
+// An expression: a node of a tree whose children are named by handles. Code
+// is never collected (it is as big as the program), and never changes.
+pub struct Code {
+	form Form
+	simple bool // can be evaluated at once, without a continuation (eval.gx ev)
+	flag bool
+	op prim.Op
+	n int
+	m int
+	x int
+	a ?id[Code]
+	b ?id[Code]
+	c ?id[Code]
+	next ?id[Code] // the next in the chain it is in
+	v Val
+}
+
+pub fn code(form Form) Code {
+	return Code{form: form, simple: false, flag: false, op: prim.Op.Add, n: 0, m: 0, x: -1, a: none, b: none, c: none, next: none, v: Val.Nil}
+}
+
+// what to do with the next value (eval.gx deliver): a continuation frame,
+// in the heap, so a Scheme call takes no C stack
+pub enum K {
+	If   // code: the If
+	Seq  // code: the expression to go on with
+	Args // code: the Call or Let, cur: the operand being evaluated, v: the values before it, last first
+	Def  // code: the define or set!
+	Or   // code: the expression to go on with
+}
+
+pub struct Kont {
+	kind K
+	env ?id[Frame] // the environment to go on in
+	code ?id[Code]
+	cur ?id[Code]
+	v Val
+	next ?id[Kont]
+	mark u32
+}
+
+// the machine's registers: an expression to evaluate in env (ret false), or
+// a value to give the continuation k (ret true, the value in x)
+pub struct Regs {
+	ret bool
+	x Val
+	code ?id[Code]
+	env ?id[Frame]
+	k ?id[Kont]
+}
+
+pub struct Heap {
+	cons slab[Cons]
+	lambdas slab[Lambda]
+	frames slab[Frame]
+	konts slab[Kont]
+	epoch u32 // the collector's current mark
+	made int  // entries added since the last collection
+	live int  // entries left by the last collection
+}
+
+pub struct Interp {
+	heap Heap
+	code slab[Code]
+	user map[int]bool    // symbols the program defines or sets: never a PrimCall
+	inlined map[int]bool // symbols compiled as a PrimCall
+	names map[int]string // symbol names, by number
+	ids map[string]int
+	globals map[int]Val
+}
+
+// symbols the evaluator knows, interned first in this order (new)
+pub const S_QUOTE = 0
+pub const S_IF = 1
+pub const S_DEFINE = 2
+pub const S_SET = 3
+pub const S_LAMBDA = 4
+pub const S_BEGIN = 5
+pub const S_LET = 6
+pub const S_LETSTAR = 7
+pub const S_LETREC = 8
+pub const S_COND = 9
+pub const S_ELSE = 10
+pub const S_AND = 11
+pub const S_OR = 12
+pub const S_WHEN = 13
+pub const S_UNLESS = 14
+pub const S_DOT = 15
+
+const KNOWN = ["quote", "if", "define", "set!", "lambda", "begin", "let", "let*", "letrec", "cond", "else", "and", "or", "when", "unless", "."]
+
+pub fn new() &Interp {
+	mut it := &Interp{
+		heap: Heap{cons: slab[Cons](), lambdas: slab[Lambda](), frames: slab[Frame](), konts: slab[Kont](), epoch: 0, made: 0, live: 0},
+		code: slab[Code](),
+		user: map[int]bool{},
+		inlined: map[int]bool{},
+		names: map[int]string{},
+		ids: map[string]int{},
+		globals: map[int]Val{},
+	}
+	for name in KNOWN {
+		intern(it, name)
+	}
+	return it
+}
+
+pub nowait fn intern(mut it &Interp, name string) int {
+	if n := it.ids.get(name) {
+		return n
+	}
+	n := it.names.len
+	it.names[n] = name
+	it.ids[name] = n
+	return n
+}
+
+pub nowait fn cons(mut it &Interp, car Val, cdr Val) Val {
+	it.heap.made++
+	return Val.Pair{h: it.heap.cons.add(Cons{car: car, cdr: cdr, mark: 0})}
+}
+
+// a list of xs, ending in tail
+pub nowait fn list_of(mut it &Interp, xs []Val, tail Val) Val {
+	mut l := tail
+	mut i := xs.len
+	for i > 0 {
+		i--
+		l = cons(it, xs[i], l)
+	}
+	return l
+}
+
+pub fn sym(n int) Val {
+	return Val.Sym{n: n}
+}
+
+pub fn truthy(v Val) bool {
+	return match v {
+		Bool(b) { b.b }
+		else { true }
+	}
+}

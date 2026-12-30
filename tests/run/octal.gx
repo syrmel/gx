@@ -1,0 +1,8 @@
+// octal literals: 0o755 (C's 0755; a leading zero alone is an error)
+const MODE u32 = 0o755
+
+fn main() {
+	m := 0o644
+	println("${MODE} ${m} ${0o0} ${0O17} ${u8(0o377)} ${MODE & 0o777 == 0o755}")
+	println("${m:o} ${-0o10}")
+}

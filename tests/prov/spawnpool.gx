@@ -1,0 +1,32 @@
+// gxc -P, inside a task, no panic: what the spawner's pool and older memory
+// hold may be stored into the task's memory, a pool of the task's, and the
+// spawner's pool
+struct Box {
+	s string
+}
+
+fn work(mut same list[string], keep s string, keep old &Box) {
+	mut mine := list[string]{s, old.s}
+	mine.push(same[0])
+	pool {
+		mut inner := list[string]{}
+		inner.push(s)
+		inner.push(mine[0])
+		println(inner.join(","))
+	}
+	same.push(s)
+	same.push(old.s)
+	println(mine.join(","))
+}
+
+fn main() {
+	old := &Box{s: "old"}
+	pool {
+		n := 1
+		mut xs := list[string]{"in ${n}"}
+		taskgroup {
+			spawn work(xs, "made ${n}", old)
+		}
+		println(xs.join(","))
+	}
+}

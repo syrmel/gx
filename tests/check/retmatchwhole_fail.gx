@@ -1,0 +1,16 @@
+enum Json {
+	Obj { fields map[string]int }
+	Arr { items []int }
+	Nil
+}
+fn whole(v &Json) int {
+	m := match *v {
+		Obj(o) { o.fields }
+		else { map[string]int{} }
+	}
+	return m.len
+}
+fn main() {
+	j := Json.Nil
+	println("${whole(&j)}")
+}

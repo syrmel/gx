@@ -1,0 +1,1 @@
+tests/parse/blocksnowait_fail.gx:1:8: error: nowait and noalloc are promises about a G function's body: not on a fn C. [E0079]

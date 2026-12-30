@@ -1,0 +1,23 @@
+// c53: a literal argument and an older keep one: the callee reaches the older memory through the literal (hole 6)
+// expect: refused E2011
+struct N {
+	g ?&N
+	x int
+}
+
+fn f(into p0 &N, keep into p1 &N) {
+	p0.g = p1
+	if z := p0.g {
+		z.g = &N{g: none, x: 7}
+	}
+}
+
+fn main() {
+	mut a := &N{g: none, x: 0}
+	pool {
+		f(&N{g: none, x: 1}, a)
+	}
+	if n := a.g {
+		println("${n.x}")
+	}
+}

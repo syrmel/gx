@@ -1,0 +1,5 @@
+tests/check/assert_fail.gx:4:9: error: assert needs a bool, not int [E1149]
+tests/check/assert_fail.gx:8:15: error: assert's message is a string, not int [E1150]
+tests/check/assert_fail.gx:12:12: error: assert_eq compares numbers, bools, strings and decimals, not []int (use assert(a == b)) [E1152]
+tests/check/assert_fail.gx:17:15: error: assert_eq: got is u8, but want is string [E1153]
+tests/check/assert_fail.gx:21:2: error: assert takes a condition and, if you like, a message: assert(ok, msg); got 0 [E1148]

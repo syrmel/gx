@@ -1,0 +1,1 @@
+tests/check/matchint_fail.gx:2:2: error: match on int needs an else arm [E1295]

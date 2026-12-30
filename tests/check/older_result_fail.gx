@@ -1,0 +1,27 @@
+// rule 23, finer: a local made by a call (its result may hold the argument) is older
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+fn deep(into w &Wrap, i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn wrap(keep mut n &Node) &Wrap {
+	return &Wrap{n: n}
+}
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	for i in 0..3 {
+		pool {
+			mut w := wrap(node)
+			deep(w, i)
+		}
+	}
+	println(node.name)
+}

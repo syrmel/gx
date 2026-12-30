@@ -1,0 +1,46 @@
+// gx test on tests that pass and tests that fail in every way:
+// assert_eq, assert with a message, an error returned, a panic.
+import "lib/collections.gx"
+
+fn add(a int, b int) int {
+	return a + b
+}
+
+fn parse(s string) !int {
+	return s.parse_int()?
+}
+
+test "adds" {
+	assert(add(1, 2) == 3)
+	assert_eq(add(2, 2), 4)
+}
+
+test "fails an assert_eq" {
+	assert_eq("ab" + "c", "abd")
+}
+
+test "fails an assert with a message" {
+	n := add(1, 1)
+	assert(n == 3, "1 + 1 is ${n}")
+}
+
+test "returns an error" {
+	n := parse("12x")?
+	assert_eq(n, 12)
+}
+
+test "panics" {
+	xs := [1, 2]
+	println("${xs[5]}")
+}
+
+test "prints, then passes" {
+	println("only shown with -v")
+	assert_eq(collections.max(3, 9), 9)
+	assert_eq(decimal(0.1) + 0.2, decimal(0.3))
+	assert_eq(1.5 + 1.0, 2.5)
+}
+
+fn main() {
+	println("main: ${add(1, 2)}")
+}

@@ -1,0 +1,304 @@
+// cut: selected parts of lines (GNU coreutils' options, C locale).
+//   cut -b LIST | -c LIST | -f LIST [-d DELIM] [-s] [--complement]
+//       [--output-delimiter=STR] [-nz] [FILE]...
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Range {
+	lo u64
+	hi u64 // inclusive; MAX for "to the end"
+}
+
+const MAX u64 = 0xFFFFFFFFFFFFFFFF
+
+struct Cut {
+	fields bool
+	ranges []Range
+	delim u8
+	out_delim string
+	has_out_delim bool
+	only_delimited bool
+	eol u8
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'b', long: "bytes", arg: flag.REQUIRED},
+		flag.Opt{short: 'c', long: "characters", arg: flag.REQUIRED},
+		flag.Opt{short: 'd', long: "delimiter", arg: flag.REQUIRED},
+		flag.Opt{short: 'f', long: "fields", arg: flag.REQUIRED},
+		flag.Opt{short: 'n', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "complement", arg: flag.NONE},
+		flag.Opt{short: 's', long: "only-delimited", arg: flag.NONE},
+		flag.Opt{short: 0, long: "output-delimiter", arg: flag.REQUIRED},
+		flag.Opt{short: 'z', long: "zero-terminated", arg: flag.NONE},
+	]
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut c := Cut{fields: false, ranges: []Range{}, delim: '\t', out_delim: "", has_out_delim: false, only_delimited: false, eol: '\n'}
+	mut list := ""
+	mut mode := ""
+	mut has_delim := false
+	mut complement := false
+	for o in p.opts {
+		match o.name {
+			"bytes", "characters", "fields" {
+				if mode != "" {
+					return common.usage("only one list may be specified")
+				}
+				mode = o.name
+				list = o.value
+			}
+			"delimiter" {
+				if o.value.len > 1 {
+					return common.usage("the delimiter must be a single character")
+				}
+				c.delim = if o.value.len == 0 { u8(0) } else { o.value[0] }
+				has_delim = true
+			}
+			"output-delimiter" {
+				c.out_delim = o.value
+				c.has_out_delim = true
+			}
+			"only-delimited" {
+				c.only_delimited = true
+			}
+			"complement" {
+				complement = true
+			}
+			"zero-terminated" {
+				c.eol = 0
+			}
+			else {}
+		}
+	}
+	if mode == "" {
+		return common.usage("you must specify a list of bytes, characters, or fields")
+	}
+	c.fields = mode == "fields"
+	if has_delim && !c.fields {
+		return common.usage("an input delimiter may be specified only when operating on fields")
+	}
+	if c.only_delimited && !c.fields {
+		return common.usage("suppressing non-delimited lines makes sense\n\tonly when operating on fields")
+	}
+	mut ranges := parse_list(list, c.fields) or { return common.usage(err.msg) }
+	if complement {
+		ranges = invert(ranges)
+	}
+	c.ranges = ranges
+	if c.fields && !c.has_out_delim {
+		c.out_delim = string(c.delim)
+	}
+	mut files := p.args
+	if files.len == 0 {
+		files = ["-"]
+	}
+	mut status := 0
+	for name in files pool { // each file's reader and names freed with it: many operands stay flat
+		file := if name == "-" { io.stdin() } else {
+			io.open(name) or {
+				common.warn("${common.qf(name)}: ${err.msg}")
+				status = 1
+				continue
+			}
+		}
+		mut r := io.reader(file)
+		mut more := true
+		for more pool {
+			mut out := list[u8]{}
+			for _ in 0..256 {
+				line := r.until(c.eol) or {
+					more = false
+					break
+				}
+				if c.fields {
+					by_fields(line, c, out)
+				} else {
+					by_bytes(line, c, out)
+				}
+			}
+			print(out)
+		}
+		if msg := r.error() {
+			common.warn("${common.qf(name)}: ${msg.msg}")
+			status = 1
+		}
+		if name != "-" {
+			file.close() or {}
+		}
+	}
+	return status
+}
+
+// GNU's set_fields: N, N-M, N-, -M, separated by commas or blanks; sorted
+// and with overlaps merged
+fn parse_list(s string, fields bool) ![]Range {
+	from1 := if fields { "fields are numbered from 1" } else { "byte/character positions are numbered from 1" }
+	mut ranges := list[Range]{}
+	mut value := u64(0)
+	mut initial := u64(0)
+	mut lhs := false
+	mut rhs := false
+	mut dash := false
+	mut num_start := 0
+	mut in_digits := false
+	mut i := 0
+	for {
+		ch := if i < s.len { s[i] } else { u8(0) }
+		if ch == '-' && i < s.len {
+			in_digits = false
+			if dash {
+				return error(if fields { "invalid field range" } else { "invalid byte or character range" })
+			}
+			dash = true
+			if lhs && value == 0 {
+				return error(from1)
+			}
+			initial = if lhs { value } else { u64(1) }
+			value = 0
+		} else if ch == ',' || ch == ' ' || ch == '\t' || i >= s.len {
+			in_digits = false
+			if dash {
+				dash = false
+				if !lhs && !rhs {
+					return error("invalid range with no endpoint: -")
+				}
+				if !rhs {
+					ranges.push(Range{lo: initial, hi: MAX})
+				} else {
+					if value < initial {
+						return error("invalid decreasing range")
+					}
+					ranges.push(Range{lo: initial, hi: value})
+				}
+			} else {
+				if value == 0 {
+					return error(from1)
+				}
+				ranges.push(Range{lo: value, hi: value})
+			}
+			value = 0
+			if i >= s.len {
+				break
+			}
+			lhs = false
+			rhs = false
+		} else if ch >= '0' && ch <= '9' {
+			if !in_digits {
+				num_start = i
+			}
+			in_digits = true
+			if dash {
+				rhs = true
+			} else {
+				lhs = true
+			}
+			d := u64(ch - '0')
+			if value > (MAX - d) / 10 || value * 10 + d == MAX {
+				mut e := num_start
+				for e < s.len && s[e] >= '0' && s[e] <= '9' {
+					e++
+				}
+				bad := common.q(s[num_start..e])
+				return error(if fields { "field number ${bad} is too large" } else { "byte/character offset ${bad} is too large" })
+			}
+			value = value * 10 + d
+		} else {
+			bad := common.q(s[i..])
+			return error(if fields { "invalid field value ${bad}" } else { "invalid byte/character position ${bad}" })
+		}
+		i++
+	}
+	ranges.sort(fn_less)
+	mut merged := list[Range]{}
+	for rg in ranges {
+		if merged.len > 0 && rg.lo <= merged[merged.len - 1].hi {
+			if rg.hi > merged[merged.len - 1].hi {
+				merged[merged.len - 1].hi = rg.hi
+			}
+			continue
+		}
+		merged.push(rg)
+	}
+	return merged.take()
+}
+
+fn fn_less(a Range, b Range) bool {
+	return a.lo < b.lo
+}
+
+// --complement: what the ranges leave out
+fn invert(rs []Range) []Range {
+	mut out := list[Range]{}
+	mut next := u64(1)
+	for rg in rs {
+		if rg.lo > next {
+			out.push(Range{lo: next, hi: rg.lo - 1})
+		}
+		if rg.hi == MAX {
+			return out.take()
+		}
+		next = rg.hi + 1
+	}
+	out.push(Range{lo: next, hi: MAX})
+	return out.take()
+}
+
+fn by_bytes(line string, c Cut, mut out list[u8]) {
+	has_eol := line.len > 0 && line[line.len - 1] == c.eol
+	body := if has_eol { line[..line.len - 1] } else { line }
+	n := u64(body.len)
+	mut first := true
+	for rg in c.ranges {
+		if rg.lo > n {
+			break
+		}
+		hi := if rg.hi > n { n } else { rg.hi }
+		if !first && c.has_out_delim {
+			out.extend(c.out_delim)
+		}
+		first = false
+		out.extend(body[rg.lo - 1..hi])
+	}
+	out.push(c.eol)
+}
+
+fn by_fields(line string, c Cut, mut out list[u8]) {
+	has_eol := line.len > 0 && line[line.len - 1] == c.eol
+	body := if has_eol { line[..line.len - 1] } else { line }
+	if body.index(string(c.delim)) == none {
+		if !c.only_delimited {
+			out.extend(body)
+			out.push(c.eol)
+		}
+		return
+	}
+	mut k := u64(1) // the field number
+	mut start := 0
+	mut ri := 0
+	mut first := true
+	for i in 0..body.len + 1 {
+		if i < body.len && body[i] != c.delim {
+			continue
+		}
+		for ri < c.ranges.len && c.ranges[ri].hi < k {
+			ri++
+		}
+		if ri >= c.ranges.len {
+			break
+		}
+		if k >= c.ranges[ri].lo {
+			if !first {
+				out.extend(c.out_delim)
+			}
+			first = false
+			out.extend(body[start..i])
+		}
+		k++
+		start = i + 1
+	}
+	out.push(c.eol)
+}

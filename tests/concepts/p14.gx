@@ -1,0 +1,14 @@
+struct Log { lines list[string] }
+fn add(mut l &Log, keep s string) {
+	l.lines.push(s)
+}
+fn main() {
+	mut log := &Log{lines: list[string]{}}
+	for i in 0..3 {
+		pool {
+			s := "step ${i}"
+			add(log, lift(s))
+		}
+	}
+	println("${log.lines.len}")
+}

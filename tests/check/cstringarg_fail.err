@@ -1,0 +1,1 @@
+tests/check/cstringarg_fail.gx:1:8: error: C function f can't take string (parameter s); use &C.char [E1349]

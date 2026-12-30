@@ -1,0 +1,21 @@
+fn C.puts(s &C.char) i32
+
+fn name() string {
+	return "glang"
+}
+
+fn main() {
+	n := 42
+	println("n=${n} n+1=${n + 1}")
+	println("min=${i64(-9223372036854775808)} max=${u64(18446744073709551615)}")
+	println("u8=${u8(255)} i8=${i8(-128)}")
+	println("f=${0.1} third=${1.0 / 3.0} three=${3.0} big=${1e20}")
+	println("f32=${f32(0.1)}")
+	println("neg=${-2.5} zero=${0.0}")
+	println("bool=${n > 40} ${n < 40}")
+	println("nested=${name() + "!"} ${"lit"}")
+	println("brace=${'}'} dollar=\$ \${not}")
+	C.puts("cstr=${n}".cstr())
+	s := "x=${n}"
+	println(s + " len=${s.len}")
+}

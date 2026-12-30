@@ -1,0 +1,6 @@
+tests/check/marks_loop_fail.gx:9:3: error: cannot write through read-only &P [E1270]
+tests/check/marks_loop_fail.gx:8:6: note: 'r' isn't mut, as a loop's element (read-only): loop with `for mut r in ...` to change it in place (gx fix writes it)
+tests/check/marks_loop_fail.gx:14:3: error: cannot write through read-only []int; copy it with .clone() to change it [E1271]
+tests/check/marks_loop_fail.gx:13:6: note: 'r' isn't mut, as a loop's element (read-only): loop with `for mut r in ...` to change it in place (gx fix writes it)
+tests/check/marks_loop_fail.gx:38:3: error: cannot write through read-only []Row; copy it with .clone() to change it [E1271]
+tests/check/marks_loop_fail.gx:36:12: note: 'rows' isn't mut, so it is read-only: declare it `mut rows []Row` to write through it or hand it to a writer (gx fix writes it)

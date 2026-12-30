@@ -1,0 +1,7 @@
+tests/check/bind_fail.gx:25:12: error: bind's first argument is the name of a function, not a function value; bind(f, x) fixes f's first parameter [E1107]
+tests/check/bind_fail.gx:26:12: error: none_taken takes no parameters, so there is nothing to bind [E1108]
+tests/check/bind_fail.gx:27:19: error: cannot use string as int in argument to bind [E1087]
+tests/check/bind_fail.gx:28:7: error: bind takes a function and the value of its first parameter: bind(f, x) [E1106]
+tests/check/bind_fail.gx:30:7: error: method Counter.add takes &Counter; declare 'c' with mut [E1090]
+tests/check/bind_fail.gx:32:23: error: &cs[i] can only be passed to a call: kept, it could be left at the old elements once a push moves them [E1064]
+tests/check/bind_fail.gx:33:12: error: lift can't copy a function value (fn(int, string) bool): it may be bound to memory of the pool; make it outside the pool [E1179]

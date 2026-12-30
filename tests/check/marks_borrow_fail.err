@@ -1,0 +1,5 @@
+tests/check/marks_borrow_fail.gx:13:2: error: closure stores data of 'n' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/marks_borrow_fail.gx:12:25: note: 'n' isn't keep: declare it `keep n &Node` if closure may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/marks_borrow_fail.gx:16:2: error: iface stores data of 'n' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/marks_borrow_fail.gx:15:24: note: 'n' isn't keep: declare it `keep n &Node` if iface may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/marks_borrow_fail.gx:23:8: error: cannot assign a pointer to a local variable ('x'): it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2033]

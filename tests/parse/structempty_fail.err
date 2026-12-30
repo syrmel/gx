@@ -1,0 +1,1 @@
+tests/parse/structempty_fail.gx:1:1: error: struct Empty needs at least one field [E0031]

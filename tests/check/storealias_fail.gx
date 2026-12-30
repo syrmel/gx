@@ -1,0 +1,453 @@
+// hole 10 (0.39.0): a parameter stored in a local, then data stored (the caller gives pool text) through it
+// (part 1); gxc 0.38.0 accepted every function here
+struct U {
+	name string
+	items list[int]
+}
+
+struct S {
+	t &U
+}
+
+struct O {
+	s &S
+}
+
+fn set(mut s &S, keep mut p &U) {
+	s.t = p
+}
+
+interface Setter {
+	fn (mut) put(keep mut p &U)
+}
+
+fn (mut s &S) put(keep mut p &U) {
+	s.t = p
+}
+
+struct W {
+	s &S
+}
+
+enum Box {
+	No
+	Has { s &S }
+}
+
+fn setw(mut w W, keep mut p &U) {
+	w.s.t = p
+}
+
+fn put0(mut a []&U, keep mut p &U) {
+	a[0] = p
+}
+
+fn put1(mut m map[int]&U, keep mut p &U) {
+	m[1] = p
+}
+
+fn same(keep mut s &S) &S {
+	return s
+}
+
+fn inner(keep mut o &O) &S {
+	return o.s
+}
+
+
+fn w_field(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	s.t = p
+	s.t.name = q
+}
+
+fn call_field() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_field(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_field_val(keep mut p &U, keep q string) {
+	mut s := S{t: &U{name: "", items: list[int]{}}}
+	s.t = p
+	s.t.name = q
+}
+
+fn call_field_val() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_field_val(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_index(keep mut p &U, keep q string) {
+	mut a := [&U{name: "", items: list[int]{}}]
+	a[0] = p
+	a[0].name = q
+}
+
+fn call_index() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_index(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_mapval(keep mut p &U, keep q string) {
+	mut m := map[int]&U{}
+	m[1] = p
+	mut x := m[1]
+	x.name = q
+}
+
+fn call_mapval() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_mapval(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_mapkey(keep mut p &U, keep q string) {
+	mut m := map[&U]int{}
+	m[p] = 1
+	for k, n in m {
+	k.name = q
+		println("${n}")
+	}
+}
+
+fn call_mapkey() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_mapkey(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_push(keep mut p &U, keep q string) {
+	mut l := list[&U]{}
+	l.push(p)
+	l[0].name = q
+}
+
+fn call_push() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_push(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_insert(keep mut p &U, keep q string) {
+	mut l := list[&U]{}
+	l.insert(0, p)
+	l[0].name = q
+}
+
+fn call_insert() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_insert(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_extend(keep mut p &U, keep q string) {
+	mut l := list[&U]{}
+	l.extend([p])
+	l[0].name = q
+}
+
+fn call_extend() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_extend(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_slab(keep mut p &U, keep q string) {
+	mut sl := slab[S]()
+	id := sl.add(S{t: p})
+	sl[id].t.name = q
+}
+
+fn call_slab() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_slab(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_callee(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	set(s, p)
+	s.t.name = q
+}
+
+fn call_callee() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_callee(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_callee_value(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	g := set
+	g(s, p)
+	s.t.name = q
+}
+
+fn call_callee_value() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_callee_value(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_alias_ptr(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut y := s
+	y.t = p
+	s.t.name = q
+}
+
+fn call_alias_ptr() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_alias_ptr(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_alias_ptr_rev(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut y := s
+	s.t = p
+	y.t.name = q
+}
+
+fn call_alias_ptr_rev() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_alias_ptr_rev(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_alias_slice(keep mut p &U, keep q string) {
+	mut a := [&U{name: "", items: list[int]{}}]
+	mut b := a
+	b[0] = p
+	a[0].name = q
+}
+
+fn call_alias_slice() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_alias_slice(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_alias_view(keep mut p &U, keep q string) {
+	mut a := [&U{name: "", items: list[int]{}}, &U{name: "", items: list[int]{}}]
+	mut b := a[0..1]
+	b[0] = p
+	a[0].name = q
+}
+
+fn call_alias_view() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_alias_view(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_alias_list(keep mut p &U, keep q string) {
+	mut l := list[&U]{}
+	mut l2 := l
+	l2.push(p)
+	l[0].name = q
+}
+
+fn call_alias_list() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_alias_list(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_alias_map(keep mut p &U, keep q string) {
+	mut m := map[int]&U{}
+	mut m2 := m
+	m2[1] = p
+	mut x := m[1]
+	x.name = q
+}
+
+fn call_alias_map() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_alias_map(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_nested_out(keep mut p &U, keep q string) {
+	mut o := &O{s: &S{t: &U{name: "", items: list[int]{}}}}
+	mut s := o.s
+	s.t = p
+	o.s.t.name = q
+}
+
+fn call_nested_out() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_nested_out(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_nested_in(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut o := &O{s: s}
+	o.s.t = p
+	s.t.name = q
+}
+
+fn call_nested_in() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_nested_in(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn main() {
+	call_field()
+	call_field_val()
+	call_index()
+	call_mapval()
+	call_mapkey()
+	call_push()
+	call_insert()
+	call_extend()
+	call_slab()
+	call_callee()
+	call_callee_value()
+	call_alias_ptr()
+	call_alias_ptr_rev()
+	call_alias_slice()
+	call_alias_view()
+	call_alias_list()
+	call_alias_map()
+	call_nested_out()
+	call_nested_in()
+}

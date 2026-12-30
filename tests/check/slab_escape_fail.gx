@@ -1,0 +1,47 @@
+// A slab owns its entries as a map does: strings and slices are copied in,
+// pointers kept as they are, so a pointer into a pool can't go into a slab
+// that outlives it; what is taken out inside a pool is the pool's.
+
+struct Box {
+	n int
+}
+
+fn pointer(mut s slab[&Box]) {
+	pool {
+		mut b := &Box{n: 1}
+		s.add(b)
+	}
+}
+
+fn taken(s slab[string], h id[string]) string {
+	mut out := ""
+	pool {
+		out = s[h]
+	}
+	return out
+}
+
+fn local(mut s slab[&Box]) {
+	mut b := Box{n: 2}
+	s.add(&b)
+}
+
+fn fine(mut s slab[string]) {
+	pool {
+		s.add("made ${s.len}") // copied in: no keep needed
+	}
+}
+
+// with the checks off (tests/mutate.sh), each is a use after free
+fn main() {
+	mut boxes := slab[&Box]()
+	pointer(boxes)
+	local(boxes)
+	for _, b in boxes {
+		println("${b.n}")
+	}
+	mut names := slab[string]()
+	fine(names)
+	h := names.add("x")
+	println(taken(names, h))
+}

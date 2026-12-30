@@ -1,0 +1,1 @@
+tests/check/typename_fail.gx:2:2: error: 'int' is a type name and cannot be redeclared [E1008]

@@ -1,0 +1,1 @@
+tests/check/optassign_fail.gx:3:6: error: cannot assign string to ?int [E1321]

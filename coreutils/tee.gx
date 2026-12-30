@@ -1,0 +1,81 @@
+// tee: copy standard input to standard output and files (GNU coreutils' options).
+//   tee [-aip] [--output-error[=MODE]] [FILE]...
+// Every chunk read is written at once (no buffering), as GNU's tee does.
+#stdout none
+#include <signal.h>
+import "lib/io.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+C {
+	static void tee_ignore_int(void)
+	{
+		signal(SIGINT, SIG_IGN);
+	}
+}
+
+fn C.tee_ignore_int()
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'a', long: "append", arg: flag.NONE},
+		flag.Opt{short: 'i', long: "ignore-interrupts", arg: flag.NONE},
+		flag.Opt{short: 'p', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "output-error", arg: flag.OPTIONAL},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut append := false
+	for o in p.opts {
+		match o.name {
+			"append" {
+				append = true
+			}
+			"ignore-interrupts" {
+				C.tee_ignore_int()
+			}
+			else {}
+		}
+	}
+	mut status := 0
+	mut files := list[io.File]{}
+	mut names := list[string]{}
+	for name in p.args {
+		f := (if append { io.append(name) } else { io.create(name) }) or {
+			common.warn("${common.qf(name)}: ${err.msg}")
+			status = 1
+			continue
+		}
+		files.push(f)
+		names.push(name)
+	}
+	mut live := []bool.zero(files.len)
+	for mut l in live {
+		l = true
+	}
+	mut r := io.reader(io.stdin())
+	for pool {
+		s := r.chunk() or { break }
+		print(s)
+		for i, f in files {
+			if live[i] {
+				f.write(s) or {
+					common.warn("${common.qf(names[i])}: ${err.msg}")
+					live[i] = false
+					status = 1
+				}
+			}
+		}
+	}
+	if msg := r.error() {
+		common.warn("read error: ${msg.msg}")
+		status = 1
+	}
+	for i, f in files {
+		f.close() or {
+			common.warn("${common.qf(names[i])}: ${err.msg}")
+			status = 1
+		}
+	}
+	return status
+}

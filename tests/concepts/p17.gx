@@ -1,0 +1,14 @@
+fn worker(name string, n int) {
+	for i in 0..n {
+		println("${name}${i}")
+		yield()
+	}
+}
+fn main() {
+	taskgroup {
+		spawn worker("a", 2)
+		spawn worker("b", 2)
+		println("body")
+	}
+	println("done")
+}

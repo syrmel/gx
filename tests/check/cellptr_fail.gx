@@ -1,0 +1,11 @@
+struct N {
+	v int
+}
+
+fn main() {
+	mut c := cell[?&N](none)
+	pool {
+		mut n := &N{v: 1}
+		c[] = n
+	}
+}

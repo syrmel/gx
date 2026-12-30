@@ -1,0 +1,1 @@
+tests/check/tablevar_fail.gx:5:15: error: a constant table holds constants: literals, named constants, T(literal), E.V, S{...} and [...] of them [E1389]

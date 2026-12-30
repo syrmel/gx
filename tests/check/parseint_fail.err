@@ -1,0 +1,1 @@
+tests/check/parseint_fail.gx:2:7: error: unhandled result from parse_int: use or { } or ? [E1237]

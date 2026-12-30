@@ -1,0 +1,6 @@
+(root
+  (fn f () void (block
+    (let a (slice s 1 3))
+    (let b (slice s nil 2))
+    (let c (slice s 1 nil))
+    (let d (index s i)))))

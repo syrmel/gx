@@ -1,0 +1,11 @@
+http 8080 true 0.5 -2y add
+ssh 22 false 1 0 sub
+sub
+add
+1
+ 1p
+2
+ 2q
+ 3r
+0
+ssh 2

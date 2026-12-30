@@ -1,0 +1,14 @@
+// Arms that leave give no value: an if or match expression still needs one
+// arm with a value
+fn f(k int) int {
+	a := if k > 0 { return 1 } else { return 2 }
+	b := match k {
+		1 { return 1 }
+		else { panic("no") }
+	}
+	return a + b
+}
+
+fn main() {
+	println("${f(1)}")
+}

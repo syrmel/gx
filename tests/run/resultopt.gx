@@ -1,0 +1,26 @@
+// !?T: none, an option and a value are all success values; error(...) fails
+fn get(i int) !?string {
+	if i < 0 {
+		return error("negative")
+	}
+	if i == 0 {
+		return none
+	}
+	if i == 1 {
+		return ?string(none)
+	}
+	if i == 2 {
+		o := ?string("two")
+		return o
+	}
+	return "many"
+}
+fn main() {
+	for i in -1..4 {
+		v := get(i) or {
+			println("error: ${err.msg}")
+			continue
+		}
+		println(v or { "(none)" })
+	}
+}

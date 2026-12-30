@@ -1,0 +1,409 @@
+.\" gx(1): the reference for gx and gxc. tests/manpage.sh checks that every
+.\" flag, subcommand and variable in `gxc -h` and tools/gx's usage is here.
+.\" Options are introduced by ".B \-x ..." lines: the test looks for them.
+.TH GX 1 "2026-11-27" "G" "G Programmer's Manual"
+.SH NAME
+gx, gxc \- the G compiler and its tools
+.SH SYNOPSIS
+.B gx
+[\fBbuild\fR] [\fB\-g\fR|\fB\-q\fR]
+[\fB\-static\fR|\fB\-san\fR] [\fB\-o\fR \fIout\fR] \fIprog.gx\fR
+.br
+.B gx run
+[\fB\-g\fR|\fB\-O\fR] [\fB\-m\fR] [\fB\-san\fR] \fIprog.gx\fR [\fIarg\fR...]
+.br
+.B gx test
+[\fB\-v\fR] [\fB\-r\fR \fITEXT\fR] [\fB\-t\fR \fISECONDS\fR]
+[\fB\-san\fR] [\fIFILE\fR|\fIDIR\fR...]
+.br
+.B gx fmt
+[\fB\-l\fR|\fB\-d\fR] \fIFILE\fR...
+.br
+.B gx fix
+[\fB\-u\fR] \fIprog.gx\fR...
+.br
+.B gx vet
+\fIFILE\fR|\fIDIR\fR...
+.br
+.B gx check
+\fIprog.gx\fR...
+.br
+.B gx allocs
+\fIprog.gx\fR
+.br
+.B gx cboundary
+\fIprog.gx\fR
+.br
+.B gx explain
+\fICODE\fR
+.br
+.B gx version
+.br
+.B gx lsp
+.br
+.B gx bind
+[\fB\-l\fR \fILIB\fR] [\fICFLAG\fR...] \fIHEADER\fR \fINAME\fR...
+.br
+.B gx bind \-\-check
+\fIFILE\fR [\fB\-l\fR \fILIB\fR] [\fICFLAG\fR...]
+.PP
+.B gxc
+[\fB\-s\fR] [\fB\-T\fR] [\fB\-P\fR]
+[\fB\-n\fR \fINAME\fR] [\fB\-o\fR \fIOUT\fR] \fIFILE\fR
+.br
+.B gxc
+\fB\-V\fR | \fB\-h\fR
+.br
+.B gxc
+(\fB\-t\fR|\fB\-p\fR|\fB\-c\fR|\fB\-f\fR|\fB\-i\fR|\fB\-a\fR|\fB\-u\fR|\fB\-w\fR|\fB\-e\fR|\fB\-j\fR|\fB\-v\fR) \fIFILE\fR
+.SH DESCRIPTION
+G is a compiled language whose compiler,
+.BR gxc ,
+writes one C11 file.
+.B gx
+is the front end: it runs
+.BR gxc ,
+compiles the C with the system C compiler, caches the result, and carries
+the tools around the compiler (tests, formatter, language server, C
+bindings).
+.B gx
+is a POSIX shell script and
+.B gxc
+is written in C; there is no other runtime.
+.PP
+The language is described in SPEC.md, the tutorial is GUIDE.md (both in the
+G source's docs/ directory).
+This page lists every command, option and variable.
+.SH GX COMMANDS
+.TP
+.BR "gx " [ build ] " \fIprog.gx\fR"
+Compile to an executable, optimized (default output: \fIprog\fR).
+The libraries a program's \fB#link\fR lines name are added automatically.
+.TP
+.B gx run \fIprog.gx\fR [\fIarg\fR...]
+Build into the cache and run.
+Options after the file are the program's.
+The default build is the fastest compile: \fBtcc\fR when it is installed
+and the program uses no threads, else \fB\-g\fR.
+.TP
+.B gx test [\fIFILE\fR|\fIDIR\fR...]
+Run the tests (\fBtest "name" { }\fR) in the files, and in the \fB.gx\fR
+files under the directories (default: \fB.\fR).
+Each test runs in a process of its own, so a panic fails only that test.
+Exits 1 if any failed.
+.TP
+.B gx fmt \fIFILE\fR...
+Format files in place (\fBgxc \-f\fR).
+.TP
+.B gx fix [\fB\-u\fR] \fIprog.gx\fR...
+Write in the marks (\fBmut\fR, \fBinto\fR, \fBkeep\fR) that
+.B gxc
+asks for in its notes, at the declarations they name, until it asks for
+none.
+.TP
+.B gx vet \fIFILE\fR|\fIDIR\fR...
+Style findings (\fBgxc \-v\fR) in the files and in the \fB.gx\fR files
+under the directories: shapes of code the language has since gained a
+better way to say, one line each, \fIFILE:LINE:COL: vet RULE: advice\fR.
+The rules are listed in GUIDE.md.  Exits 1 if there are any.
+.TP
+.B gx check \fIprog.gx\fR...
+Compile without writing anything: \fBgxc\fR's errors, and the status (1 if any
+file fails).  Faster than a build, and what an editor or a hook wants.
+.TP
+.B gx allocs \fIprog.gx\fR
+Where each function allocates in its caller's arena (\fBgxc \-a\fR).
+.TP
+.B gx cboundary \fIprog.gx\fR
+Every crossing into C, the program's and its modules' (\fBgxc \-u\fR).
+.TP
+.B gx explain \fICODE\fR
+What an error or warning means: its entry in ERRORS.md (the message, an
+example and, for some codes so far, what causes it and how to fix it).  The code is the \fB[E1042]\fR at the end of its line.
+.TP
+.B gx version
+G's version (\fBgxc \-V\fR).
+.TP
+.B gx lsp
+The language server, LSP on standard input and output: diagnostics,
+formatting, hover, definition, outline, completion.
+Built on first use from \fBlsp.gx\fR.
+.TP
+.B gx bind [\fB\-l\fR \fILIB\fR] [\fICFLAG\fR...] \fIHEADER\fR \fINAME\fR...
+Print G declarations for C names, read from the header by
+.BR clang .
+A \fINAME\fR may end in \fB*\fR (a prefix):
+.RS
+.nf
+gx bind '<time.h>' tm gmtime strftime
+gx bind \-l sqlite3 sqlite3.h 'sqlite3_*' 'SQLITE_*' > sqlite.gx
+.fi
+.RE
+.TP
+.B gx bind \-\-check \fIFILE\fR [\fB\-l\fR \fILIB\fR] [\fICFLAG\fR...]
+Check \fIFILE\fR's \fBfn C.\fR declarations against the headers it includes.
+.SH GX OPTIONS
+.TP
+.B \-g
+build, run: a debug build, \fBcc \-O0 \-g\fR, with nowait's backstop
+(\fBGXR_CHECK_NOWAIT\fR).
+.TP
+.B \-q
+build: the fastest compile, as \fBrun\fR does by default.
+.TP
+.B \-O
+run: an optimized build.
+.TP
+.B \-m
+run: report memory at exit on standard error (same as \fBGX_STATS=1\fR):
+the peak the arenas and owners held, what they hold at exit, and peak RSS.
+.TP
+.B \-static
+build: a statically linked binary (\fBcc \-static\fR; stripped unless
+\fB\-g\fR), e.g. for a distroless container.
+Not with \fBrun\fR.
+With glibc, the user, group and host name lookups of \fBlib/os.gx\fR and
+\fBlib/net.gx\fR (\fBgetpwuid\fR, \fBgetgrgid\fR, \fBgetaddrinfo\fR) still
+need glibc's shared libraries at run time;
+.B gx
+warns when a program uses them.
+Build with musl (\fBCC=musl\-gcc\fR, or in Alpine) for a binary that stands
+alone.
+.TP
+.B \-san
+build, run, test: AddressSanitizer and UBSan
+(\fB\-fsanitize=address,undefined\fR; the first report ends the program),
+for C blocks and C libraries.
+Needs gcc (with libasan and libubsan) or clang: \fBCC\fR, else \fBcc\fR, else
+\fBclang\fR, the first that builds with them; not tcc.
+Refused with \fB\-static\fR, and with \fB\-static\fR in \fBCC\fR,
+\fBCFLAGS\fR or \fBLDLIBS\fR (status 2): ASan has no static runtime.
+.TP
+.B \-o \fIout\fR
+build: the output file.
+.TP
+.B \-v
+test: also show passing tests and their output.
+.TP
+.B \-r \fITEXT\fR
+test: run only the tests whose names contain \fITEXT\fR.
+.TP
+.B \-t \fISECONDS\fR
+test: fail a test that runs longer (default 60; 0: no limit).
+.TP
+.B \-l
+fmt: only list the files whose formatting differs (exit 1 if any).
+bind: \fB\-l\fR \fILIB\fR names the library the declarations need.
+.TP
+.B \-d
+fmt: only show the differences (exit 1 if any).
+.TP
+.B \-u
+fix: also drop the marks that \fBgxc\fR says are not needed.
+.TP
+.B \-\-check
+bind: check a file's C declarations instead of writing new ones.
+.SH GXC
+.B gxc
+reads one \fIFILE\fR (\fB\-\fR: standard input) and does one thing.
+Without a mode it compiles to C on standard output: line 1 is
+.B /* gx\-link: \-lNAME ... */
+(the libraries to link), line 2 names gx's version.
+At most one mode may be given.
+.SS Modes
+.TP
+.B \-V
+Print gxc's version.
+.TP
+.B \-h
+Print the usage.
+.TP
+.B \-t
+Dump the tokens.
+.TP
+.B \-p
+Dump the AST.
+.TP
+.B \-c
+Dump the typed AST (how every expression was typed).
+.TP
+.B \-f
+Print \fIFILE\fR formatted (\fBgx fmt\fR rewrites files).
+.TP
+.B \-i
+Print an index of \fIFILE\fR's declarations and names, as JSON (outline,
+names with types, scopes, members), also for programs with errors.
+.TP
+.B \-a
+Print where each function allocates in its caller's arena (what
+.B noalloc fn
+promises it won't).
+.TP
+.B \-u
+List every crossing into C: the program's claims
+.B gxc
+cannot check.
+.TP
+.B \-w
+Print whether each function may wait (let other tasks run), and why (what
+.B nowait fn
+promises it won't).
+.TP
+.B \-e
+Print whether each function is pure (no I/O, C call, wait or write through a
+.B mut
+parameter, itself or in what it calls), or the chain to its first effect.
+.TP
+.B \-j
+List the stores of \fIFILE\fR that the checker sees, one a line, for testing
+the checker:
+.IR FILE : LINE : "COL HOW PLACE HI LO TARGETS VERDICT" .
+\fIPLACE\fR is the local stored into or through (\fB*\fR none,
+\fB\-\fR no place), \fIHI\fR how deep the value's data may live, \fILO\fR
+how long the place does (\-1 unknown), \fITARGETS\fR the parameters the
+place reaches, and \fIVERDICT\fR \fBok\fR, \fBup\fR (judged by the
+callers), \fBrefused\fR or \fB\-\fR (nothing judged).  The format may
+change.
+.TP
+.B \-v
+Print style findings in \fIFILE\fR alone (not its imports), from the
+parsed program: no type check, so it also works on a program that does not
+compile.  Exit 1 if there are any.
+.SS Options
+.TP
+.B \-s
+Strict ISO C: no POSIX feature macro.
+.TP
+.B \-T
+A test runner: \fBmain\fR lists \fIFILE\fR's tests, or runs test \fIN\fR
+(this is what \fBgx test\fR builds).
+.TP
+.B \-P
+Provenance checks, for debugging: a store that outlives a pool panics.
+Slow.
+.TP
+.B \-n \fINAME\fR
+Read \fIFILE\fR, but name it \fINAME\fR in errors and for imports.
+.TP
+.B \-o \fIOUT\fR
+Write the C to \fIOUT\fR; its \fB#line\fR directives name it after C blocks.
+.SH ENVIRONMENT
+.SS gx
+.TP
+.B GXC
+The compiler.
+Default: \fBgxc\fR in a checkout (next to \fBtools/\fR), or next to the
+\fBgx\fR script (installed), else \fBgxc\fR on \fBPATH\fR.
+.TP
+.B GXCFLAGS
+Extra options for \fBgxc\fR, e.g. \fB\-s\fR.
+.TP
+.B CC
+The C compiler (default \fBcc\fR, or \fBtcc\fR for a quick run).
+.TP
+.B CFLAGS
+C compiler flags (default: strict flags for the mode).
+.TP
+.B LDLIBS
+Extra libraries.
+.TP
+.B GX_CACHE
+The build cache (default \fB$XDG_CACHE_HOME/gx\fR or \fB~/.cache/gx\fR).
+Builds are keyed by a hash of the generated C, the compiler, flags and
+libraries, so an unchanged program is not compiled again; the newest 64 are
+kept.
+.TP
+.B GX_LSP_BIN
+.TQ
+.B GX_BIND_BIN
+Where \fBlsp\fR and \fBbind\fR keep their binaries (default: the cache).
+.SS gxc
+.TP
+.B GX_ROOT
+G's library directory.
+Else the one next to \fBgxc\fR, else the one compiled in by \fBmake
+install\fR.
+.TP
+.B GX_PATH
+Colon-separated directories searched for modules of your own.
+.SS Programs
+Read by the programs G builds.
+.TP
+.B GX_ABORT
+\fB1\fR: a panic calls \fBabort\fR(3) instead of exiting with status 2, for
+a core dump.
+.TP
+.B GX_MAX_MEMORY
+\fIn\fR bytes, or a number and \fBK\fR, \fBM\fR or \fBG\fR: panic at the
+allocating line (\fBmemory limit exceeded\fR) when the arenas and owners would
+hold more: all arenas and threads together, with what maps, slabs, cells and
+channels own, their tables included; not C memory.
+.TP
+.B GX_STATS
+\fB1\fR: print memory use at exit on standard error (\fBgx run \-m\fR):
+\fBgx: memory: peak\fR \fIP\fR \fBin arenas and owners,\fR \fIQ\fR \fBat exit; peak RSS\fR
+\fIR\fR (the most the arenas and owners held, what \fBGX_MAX_MEMORY\fR counts,
+what they hold at the end, and the peak resident memory where the system
+reports it), and a line saying how many maps switched to SipHash, if any did.
+.TP
+.B GX_POOL_DEBUG
+\fB1\fR: poison freed pool memory and never reuse it, so use after free
+shows.
+.TP
+.B GX_BORROW_TRAP
+\fB1\fR: stop the program when a map changes while a loop reads it in
+place.
+For testing.
+.TP
+.B GX_HASH_SEED
+\fIn\fR: fix the maps' hash key, random per process otherwise, so that
+counts of instructions repeat from run to run.
+For measuring, not for a server.
+.TP
+.B GX_SCHED_SEED
+\fIn\fR: run tasks in a random but repeatable order and switch at random
+after a send, a receive or a spawn.
+.TP
+.B GX_BLOCKING_THREADS
+Threads in the pool for \fBblocks\fR C calls (default 4).
+.SH FILES
+.TP
+.I $GX_CACHE
+Cached builds.
+.TP
+.I PREFIX/share/gx/lib
+G's library (\fBlib/*.gx\fR), when installed.
+.TP
+.I PREFIX/share/gx/tools
+The sources of \fBgx lsp\fR and \fBgx bind\fR, when installed.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+\fBgxc\fR: a compile error, or bad usage.
+\fBgx test\fR: a test failed.
+\fBgx fmt \-l\fR, \fBgx fmt \-d\fR: a file differs.
+\fBgx vet\fR, \fBgxc \-v\fR: a finding.
+.TP
+.B 2
+\fBgx\fR: bad usage, or an option combination it refuses.
+A G program: a panic.
+.PP
+A G program whose write to standard output failed says
+\fIPROG\fB: write error: \fIREASON\fR at exit and has status 1.
+.PP
+\fBgx run\fR gives the program's own exit status.
+.SH EXAMPLES
+.nf
+gx run hello.gx
+gx build \-o hello hello.gx
+gx build \-static \-o gcron examples/gcron.gx
+gx test \-v \-r sizes lib/
+gx run \-san prog.gx
+GX_MAX_MEMORY=64M ./prog
+gxc \-i prog.gx
+.fi
+.SH SEE ALSO
+GUIDE.md and SPEC.md (section 14, Tools), in the G source's docs/ directory.

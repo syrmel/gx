@@ -1,0 +1,23 @@
+// an unmarked function type only reads and keeps nothing, and a function fits a type
+// only if it does no more: a keep mut function can't reach rule 22 as an unmarked
+// value (the type check, E1087, comes first)
+struct Box {
+	s string
+	xs list[string]
+}
+
+fn bcopy(mut a &Box, keep mut b &Box) {
+	a.xs = b.xs
+}
+
+fn run(f fn(&Box, &Box), mut a &Box, mut b &Box) {
+	f(a, b)
+}
+
+fn main() {
+	mut outer := &Box{s: "o", xs: list[string]{}}
+	pool {
+		mut inner := &Box{s: "p", xs: list[string]{}}
+		run(bcopy, inner, outer)
+	}
+}

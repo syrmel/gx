@@ -1,0 +1,108 @@
+// generic functions and structs: inference from arguments, the fixed
+// constraints, instances per type (each escape-analysed and emitted on its own)
+import "lib/gen.gx"
+
+struct Node[T] {
+	v T
+	next ?&Node[T]
+}
+
+struct Pair[K: key, V] {
+	k K
+	v V
+}
+
+fn push_front[T](keep mut head ?&Node[T], keep v T) &Node[T] {
+	return &Node[T]{v: v, next: head}
+}
+
+fn count[T](n ?&Node[T]) int {
+	mut k := 0
+	mut cur := n
+	for cur != none {
+		x := cur or { break }
+		k++
+		cur = x.next
+	}
+	return k
+}
+
+fn sum[T: number](xs []T) T {
+	mut t := xs[0]
+	for x in xs[1..] {
+		t += x
+	}
+	return t
+}
+
+fn contains[T: comparable](xs []T, x T) bool {
+	for y in xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+fn largest3[T: ordered](a T, b T, c T) T {
+	return gen.max(gen.max(a, b), c) // a generic calling a generic with its own T
+}
+
+fn sorted[T: ordered](keep mut xs []T) []T {
+	mut ys := list[T]{}
+	ys.extend(xs)
+	ys.sort()
+	return ys.take()
+}
+
+fn index_by[K: key, V](ps []Pair[K, V]) map[K]V {
+	mut m := map[K]V{}
+	for p in ps {
+		m[p.k] = p.v
+	}
+	return m
+}
+
+fn apply[T, U](xs []T, f fn(T) U) []U {
+	mut out := list[U]{}
+	for x in xs {
+		out.push(f(x))
+	}
+	return out.take()
+}
+
+fn first_or[T](xs []T, d T) T {
+	return if xs.len > 0 { xs[0] } else { d }
+}
+
+fn shout(s string) string {
+	return s + "!"
+}
+
+fn double(n int) i64 {
+	return i64(n) * 2
+}
+
+fn main() {
+	mut s := gen.Stack[string]{items: list[string]{}}
+	s.push("a")
+	s.push("b")
+	top := s.pop() or { "?" }
+	ints := gen.of(5)
+	println("${top} ${s.size()} ${ints.size()} ${gen.max(3, 7)} ${gen.max("x", "abc")} ${gen.max(i64(2), 9)}")
+	println("${sum([1.5, 2.5])} ${sum([1, 2, 3])} ${sum([u8(200), 50])} ${contains(["a", "b"], "b")} ${contains([1, 2], 5)}")
+	println("${largest3(4, 9, 2)} ${sorted(["pear", "apple", "fig"]).join(",")}")
+	m := index_by([Pair[string, int]{k: "one", v: 1}, Pair[string, int]{k: "two", v: 2}])
+	println("${m["two"]} ${m.len}")
+	println("${apply(["x", "y"], shout).join("")} ${apply([1, 2, 3], double)[2]}")
+	mut list := push_front(none, "c")
+	list = push_front(list, "b")
+	mut nums := push_front(push_front(none, 1.5), 2.5)
+	println("${count(list)} ${count(nums)} ${list.v} ${first_or([]int{}, 7)} ${first_or(["z"], "d")}")
+	mut kept := Pair[string, []string]{k: "", v: []string{}}
+	pool {
+		mut p := Pair[string, []string]{k: "made ${m.len}", v: ["in", "pool"]}
+		kept = lift(p) // instances of generic structs copy like any struct
+	}
+	println("${kept.k} ${kept.v.join(" ")}")
+}

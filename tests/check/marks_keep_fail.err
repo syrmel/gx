@@ -1,0 +1,14 @@
+tests/check/marks_keep_fail.gx:8:2: error: push stores data of 'n' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/marks_keep_fail.gx:7:26: note: 'n' isn't keep: declare it `keep mut n &Node` if push may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/marks_keep_fail.gx:11:2: error: name stores data of 's' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/marks_keep_fail.gx:10:22: note: 's' isn't keep: declare it `keep s string` if name may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/marks_keep_fail.gx:17:2: error: passes stores data of 'n' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/marks_keep_fail.gx:16:28: note: 'n' isn't keep: declare it `keep mut n &Node` if passes may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/marks_keep_fail.gx:20:4: error: index stores data of 'n' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/marks_keep_fail.gx:19:35: note: 'n' isn't keep: declare it `keep mut n &Node` if index may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/marks_keep_fail.gx:22:13: error: wrap keeps 'n' past the call: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/marks_keep_fail.gx:22:13: note: 'n' isn't keep: declare it `keep mut n &Node` if wrap may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/marks_keep_fail.gx:31:12: error: hold keeps this argument, so it can't be a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/marks_keep_fail.gx:36:12: error: hold keeps n, so a slice element's address can't be passed for it (it could outlive the call) (sentence 3: borrows don't outlive the call or scope that made them) [E2020]
+tests/check/marks_keep_fail.gx:41:10: error: add may store n through l (keep), and 'l' outlives this pool, so this pointer's memory must too: allocate it outside the pool (sentence 2: nothing points at a home that dies sooner) [E2012]
+tests/check/marks_keep_fail.gx:41:10: note: the value is in this pool (level 1), the place it is stored in is in memory that may be older than any pool here: a place must live at least as long as what is stored in it

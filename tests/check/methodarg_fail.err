@@ -1,0 +1,1 @@
+tests/check/methodarg_fail.gx:5:13: error: cannot use string as int in argument to P.add [E1087]

@@ -1,0 +1,14 @@
+// &xs[0] returned by the call outlives the pool that holds xs
+fn id(p &int) &int { return p }
+
+fn main() {
+	mut x := 0
+	mut q := &x
+	pool {
+		mut xs := list[int]{1, 2, 3}
+		xs.push(4)
+		q = id(&xs[0])
+	}
+	*q = 5
+	println("{*q}")
+}

@@ -1,0 +1,5 @@
+(root
+  (fn f ((n int)) string (block
+    (return (match n
+      (arm 1 2 "small")
+      (else "big"))))))

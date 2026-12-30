@@ -1,0 +1,53 @@
+// Map entries read in place (SPEC 9.4): a path through m[k], or through a
+// loop's v, copies only what it ends at, so reading numbers and lengths
+// allocates nothing; x := m[k] (immutable) names the entry and copies
+// nothing either. Taking a string or slice out does, and counts: into a mut
+// binding, as an argument, into a slice.
+
+struct Row {
+	name string
+	tags []string
+	n    int
+}
+
+fn width(r Row) int {
+	return r.name.len
+}
+
+fn main() {
+	mut m := map[string]Row{}
+	m["a"] = Row{name: "a", tags: ["x"], n: 1}
+	mut t := 0
+	for t < 100 { // no warning: numbers and lengths, read in place
+		t += m["a"].n + m["a"].tags.len + m["a"].name.len + int(m["a"].name[0])
+		for k, v in m {
+			t += k.len + v.n + v.tags.len + v.tags[0].len
+		}
+	}
+	for t < 150 { // no warning: immutable names of entries and their parts
+		r := m["a"]
+		s := m["a"].name
+		for _, v in m {
+			tags := v.tags
+			whole := v
+			t += r.n + s.len + tags.len + whole.n
+		}
+	}
+	for t < 200 { // warns: a mut binding is a copy
+		mut s := m["a"].name
+		t += s.len
+	}
+	for t < 300 { // warns: so is an argument
+		for _, v in m {
+			t += width(v)
+		}
+	}
+	for t < 400 { // warns: with a call in the index, the slice is copied first
+		t += m["a"].tags[t % 1].len + m["a"].tags[zero(t)].len
+	}
+	println("${t}")
+}
+
+fn zero(n int) int {
+	return n - n
+}

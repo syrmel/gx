@@ -1,0 +1,67 @@
+// Tasks that may fail: spawn f(args) where f returns !. The first failure
+// cancels the rest of its taskgroup (the tasks, the groups they opened, and
+// the group's own body), and once they have ended the taskgroup fails with
+// that error: taskgroup { } or { }, or e { }, or ? after it. Later failures
+// are dropped. A message made in the failing task's pool outlives the task.
+
+fn worker(n int, delay i64) ! {
+	defer println("  worker ${n} ends")
+	sleep(delay)?
+	if n % 2 == 1 {
+		pool {
+			msg := "worker ${n} failed after ${delay} ms" // made in the task's pool
+			return error(ErrorKind.Invalid, msg)
+		}
+	}
+	println("  worker ${n} did its work")
+}
+
+// the body waits on a channel nobody will feed once a task fails
+fn body_cancelled() ! {
+	c := chan[int](0)
+	taskgroup {
+		spawn worker(1, 5)
+		v := c.recv() or {
+			println("  body: recv ${if err.kind == ErrorKind.Cancelled { "cancelled" } else { "?" }}")
+			-1
+		} or { 0 }
+		if v >= 0 {
+			println("  body got ${v} (wrong)")
+		}
+	}? // falling off the end: the group's failure
+}
+
+// a failure in a group a task opened fails that group; the task passes it on
+fn inner(n int) ! {
+	taskgroup {
+		spawn worker(n, 1)
+		spawn worker(n + 1, 20) // odd: fails
+	}?
+}
+
+fn main() {
+	println("first failure wins, later ones dropped:")
+	taskgroup {
+		spawn worker(1, 30)
+		spawn worker(3, 60)
+		spawn worker(2, 1)
+	} or e {
+		println("group: ${e.msg}")
+	}
+	println("the body is cancelled too:")
+	body_cancelled() or { println("body_cancelled: ${err.msg}") }
+	println("nested:")
+	taskgroup {
+		spawn inner(4)
+		spawn worker(6, 200)
+	} or {
+		println("outer: ${err.msg}")
+	}
+	println("no failure:")
+	taskgroup {
+		spawn worker(8, 1)
+	} or {
+		println("not reached")
+	}
+	println("done")
+}

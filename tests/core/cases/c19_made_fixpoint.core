@@ -1,0 +1,17 @@
+# a function that returns what another makes is made too, wherever the other is written (the iteration of rmade)
+# expect: ok
+fn g() &N {
+    return f()
+}
+fn f() &N {
+    return new N{g=new N{}}
+}
+fn note(into p &N) {
+    p.g.g = new N{}
+}
+fn main() {
+    pool {
+        let x = g()
+        note(x)
+    }
+}

@@ -1,0 +1,1 @@
+tests/check/strindex_fail.gx:3:9: error: a negative index is always out of range [E1034]

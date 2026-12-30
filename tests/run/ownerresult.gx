@@ -1,0 +1,77 @@
+// a result that is a read out of an owner (a slab entry, a map entry)
+// is a copy in the caller's arena: it is no data of the owner's holder,
+// so storing it through a pointer asks for no keep on `it` (gscheme
+// phase 2; gscheme, "results read out of the heap"). It does ask `into r`:
+// the copy is the caller's arena's, and r may be older.
+enum V {
+	N { n int }
+	S { s string }
+}
+
+struct E {
+	v V
+}
+
+struct It {
+	heap slab[E]
+	names map[int]V
+}
+
+struct Regs {
+	acc V
+}
+
+fn look(it &It, h id[E]) V {
+	return it.heap[h].v
+}
+
+fn named(it &It, k int) V {
+	return it.names[k]
+}
+
+// literals and failures made here are nobody's data either
+fn pick(it &It, h id[E], c bool) !V {
+	if c {
+		return V.N{n: 0}
+	}
+	if it.names.len > 5 {
+		return error("too many ${it.names.len}")
+	}
+	return it.heap[h].v
+}
+
+fn store_pick(it &It, into r &Regs, h id[E], c bool) ! {
+	r.acc = pick(it, h, c)?
+}
+
+fn store(it &It, into r &Regs, h id[E]) {
+	r.acc = look(it, h)
+}
+
+fn store_named(it &It, into r &Regs, k int) {
+	r.acc = named(it, k)
+}
+
+fn text(v V) string {
+	return match v {
+		N(x) { "${x.n}" }
+		S(x) { x.s }
+	}
+}
+
+fn main() {
+	mut it := &It{heap: slab[E](), names: map[int]V{}}
+	h := it.heap.add(E{v: V.S{s: "slab"}})
+	it.names[7] = V.S{s: "map"}
+	for i in 0..3 {
+		pool {
+			mut r := &Regs{acc: V.N{n: 1}}
+			store(it, r, h)
+			println("${i} ${text(r.acc)}")
+			store_named(it, r, 7)
+			println("${i} ${text(r.acc)}")
+			store_pick(it, r, h, i == 1) or { panic("pick") }
+			println("${i} ${text(r.acc)}")
+		}
+	}
+}

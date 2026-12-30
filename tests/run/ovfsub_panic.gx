@@ -1,0 +1,6 @@
+fn main() {
+	mut n := u8(3)
+	for i in 0..5 {
+		n -= 1
+	}
+}

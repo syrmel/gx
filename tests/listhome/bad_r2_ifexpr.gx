@@ -1,0 +1,44 @@
+struct State {
+	names list[string]
+	words []string
+	last string
+}
+
+struct Rec {
+	name string
+	tags list[string]
+}
+
+struct Box {
+	rec &Rec
+	all list[&Rec]
+}
+
+fn st_new() &State {
+	return &State{names: list[string]{}, words: []string{}, last: ""}
+}
+
+fn show(st &State) {
+	for x in st.names {
+		println(x)
+	}
+	for x in st.words {
+		println(x)
+	}
+	println(st.last)
+}
+
+fn main() {
+	mut outer := list[string]{}
+	for r in 0..3 {
+		pool {
+			req := "req-${r}"
+			t := "${req}-2"
+			mut rec := if r > 0 { &Rec{name: req, tags: outer} } else { &Rec{name: req, tags: list[string]{}} }
+			rec.tags.push(t) // BUG E2005
+		}
+	}
+	for x in outer {
+		println(x)
+	}
+}

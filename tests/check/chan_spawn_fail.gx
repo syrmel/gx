@@ -1,0 +1,13 @@
+// a channel made in a pool inside the taskgroup could be freed while the task uses it
+fn take(mut c chan[int]) {
+	c.send(1) or {}
+}
+
+fn main() {
+	taskgroup {
+		pool {
+			c := chan[int](1)
+			spawn take(c)
+		}
+	}
+}

@@ -1,0 +1,1 @@
+tests/check/mapdelete_fail.gx:3:2: error: a map has remove(k), which says whether the key was there; delete(k) is gone (0.25.0) [E1195]

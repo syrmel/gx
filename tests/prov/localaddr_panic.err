@@ -1,0 +1,1 @@
+tests/prov/localaddr_panic.gx:26: panic: provenance: a local's address stored outside local variables

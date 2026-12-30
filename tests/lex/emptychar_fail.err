@@ -1,0 +1,1 @@
+tests/lex/emptychar_fail.gx:1:6: error: empty or unterminated char literal [E0007]

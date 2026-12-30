@@ -1,0 +1,24 @@
+// Overwriting map values in a loop reuses no arena memory: the map frees the
+// old copy, and per-iteration garbage dies with its pool.
+fn C.gxr_arena_chunks() i32
+
+fn main() {
+	mut store := map[string]string{}
+	mut base := i32(0)
+	for i in 0..20000 {
+		pool {
+			mut b := list[u8]{}
+			for j in 0..16 {
+				b.extend("req ${i} ")
+			}
+			store["key${i % 100}"] = string(b)
+			if i % 7 == 0 {
+				store.remove("key${(i * 3) % 100}")
+			}
+		}
+		if i == 1000 {
+			base = C.gxr_arena_chunks()
+		}
+	}
+	println("${store.len} keys, arena chunks grew by ${C.gxr_arena_chunks() - base}")
+}

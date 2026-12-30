@@ -1,0 +1,15 @@
+// a variable's name left pointing into one expression's working text
+// (te_bugs.c, BUG=4)
+fn main() {
+	mut name := ""
+	for line in ["x+1", "y*2", "z"] {
+		pool {
+			work := "x y z ${line}"
+			if name.len == 0 {
+				name = work[..1] // BUG
+			}
+			println(work)
+		}
+	}
+	println(name)
+}

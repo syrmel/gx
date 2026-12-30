@@ -1,0 +1,16 @@
+# the body changes an element in place, adds to another collection, and gives an element to a writer: none of
+# these changes c
+# expect: ok
+fn touch(mut n &N) {
+    n.g = nil
+}
+fn main() {
+    let c = new L_N{e=new N{}}
+    let d = new L_N{e=nil}
+    c.add(new N{})
+    for p in c {
+        p.g = nil
+        d.add(p)
+        touch(p)
+    }
+}

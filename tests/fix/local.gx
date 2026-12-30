@@ -1,0 +1,6 @@
+// assigning to what isn't declared mut
+fn main() {
+	n := 1
+	n = 2
+	print("${n}\n")
+}

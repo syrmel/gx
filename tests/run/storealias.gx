@@ -1,0 +1,93 @@
+// the safe neighbours of hole 10 (tests/check/storealias_fail.gx): arguments
+// held, aliased and collected in locals, in a pool, must be accepted
+struct U {
+	name string
+	items list[int]
+}
+
+struct S {
+	t &U
+	n string
+}
+
+struct State {
+	last string
+}
+
+fn holds(mut p &U) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}, n: ""}
+	s.t = p
+	println(s.t.name)
+}
+
+fn reads(p &U) {
+	mut a := [p.name]
+	a[0] = "x-${p.name}"
+	println(a[0])
+}
+
+fn collects(mut us []&U) {
+	mut l := list[&U]{}
+	for mut u in us {
+		l.push(u)
+	}
+	mut s := &S{t: l[0], n: ""}
+	s.n = "n-${l.len}"
+	println(s.n)
+}
+
+fn two(mut p &U, mut q &U) {
+	mut a := list[&U]{}
+	a.push(p)
+	a.push(q)
+	println("${a[0].name} ${a[1].name}")
+}
+
+fn set(mut s &S, keep mut p &U) {
+	s.t = p
+}
+
+fn aliases(keep mut p &U) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}, n: ""}
+	set(s, p)
+	mut y := s
+	y.t = p
+	println(s.t.name)
+}
+
+// more locals in one stored value than the first table of them holds
+fn many(keep mut p &U) {
+	x0 := p
+	x1 := p
+	x2 := p
+	x3 := p
+	x4 := p
+	x5 := p
+	x6 := p
+	x7 := p
+	x8 := p
+	x9 := p
+	x10 := p
+	x11 := p
+	x12 := p
+	x13 := p
+	x14 := p
+	x15 := p
+	x16 := p
+	mut a := list[[]&U]{}
+	a.push([x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16])
+	println(a[0][16].name)
+}
+
+fn main() {
+	mut u := &U{name: "a", items: list[int]{}}
+	mut v := &U{name: "b", items: list[int]{}}
+	pool {
+		holds(u)
+		reads(u)
+		collects([u])
+		two(u, v)
+		aliases(u)
+		many(u)
+	}
+}

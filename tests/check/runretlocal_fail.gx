@@ -1,0 +1,10 @@
+// a pointer to a local variable returned, then read
+fn f() &int {
+	mut x := 1
+	return &x
+}
+
+fn main() {
+	p := f()
+	println("${*p}")
+}

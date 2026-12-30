@@ -1,0 +1,7 @@
+struct N { s string }
+fn main() {
+	pool {
+		mut m := map[&N]int{}
+		k := lift(m)
+	}
+}

@@ -1,0 +1,307 @@
+// gchat: a chat server on tasks. A client sends "JOIN room", then every
+// line it sends goes to everyone in the room (itself included) as
+// "room line". One task per connection; the rooms are a map shared by all
+// of them, without locks (only one task runs at a time).
+//
+//   gchat [-t THREADS] [PORT]    (default 7070; stops when a client sends SHUTDOWN)
+//
+// With -t N, N threads serve (parallel), each with a listener of its own on
+// the port (the kernel spreads connections among them) and its own rooms,
+// holding the members it serves. G has no channels between threads yet, so
+// they talk through pipes, one for each thread to each other one: a line
+// goes to the room's members on its own thread, and to every other thread
+// through its pipe, where a task reading the pipe delivers it to the members
+// there. Each pipe has one writer, a task per pipe that batches what the
+// connections queue for it on a channel.
+//
+// tests/chat.sh runs it against a load client: 3,000 connections in rooms
+// of 100, a message a second each.
+import "lib/flag.gx"
+import "lib/net.gx"
+import "lib/os.gx"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+C {
+	/* a pipe whose ends don't block: fds[0] reads, fds[1] writes */
+	static int gxchat_pipe(int *fds)
+	{
+		int i;
+
+		if (pipe(fds) != 0)
+			return errno;
+		for (i = 0; i < 2; i++)
+			if (fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK) < 0 ||
+			    fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0)
+				return errno;
+		return 0;
+	}
+	/* what one read or write does: the count, or -errno */
+	static int64_t gxchat_read(int64_t fd, char *p, int64_t n)
+	{
+		ssize_t r;
+
+		do
+			r = read((int)fd, p, (size_t)n);
+		while (r < 0 && errno == EINTR);
+		return r < 0 ? -errno : (int64_t)r;
+	}
+	static int64_t gxchat_write(int64_t fd, const char *p, int64_t n)
+	{
+		ssize_t w;
+
+		do
+			w = write((int)fd, p, (size_t)n);
+		while (w < 0 && errno == EINTR);
+		return w < 0 ? -errno : (int64_t)w;
+	}
+}
+
+const C.EAGAIN i32
+
+fn C.gxchat_pipe(fds &i32) i32
+fn C.gxchat_read(fd i64, p &C.char, n i64) i64
+fn C.gxchat_write(fd i64, p &C.char, n i64) i64
+
+const SHUTDOWN = "SHUTDOWN\n"
+
+struct Hub {
+	rooms map[string][]net.Conn
+	ln net.Listener
+	me int             // this thread
+	out []chan[string] // to each other thread's pipe ("": stop)
+	stopped bool
+}
+
+fn leave(mut hub &Hub, room string, c net.Conn) {
+	members := hub.rooms.get(room) or { return }
+	mut rest := list[net.Conn]{}
+	for m in members {
+		if m.fd != c.fd || m.gen != c.gen {
+			rest.push(m)
+		}
+	}
+	if rest.len == 0 {
+		hub.rooms.remove(room)
+	} else {
+		hub.rooms[room] = rest.clone()
+	}
+}
+
+// stop accepting, and tell the other threads (once)
+fn stop(mut hub &Hub) {
+	if hub.stopped {
+		return
+	}
+	hub.stopped = true
+	hub.ln.close() // the accept loop ends
+	for j, mut ch in hub.out {
+		if j != hub.me {
+			ch.send("") or {} // cancelled: stopping anyway
+		}
+	}
+}
+
+fn deliver(hub &Hub, room string, msg string) {
+	members := hub.rooms.get(room) or { []net.Conn{} }
+	for m in members {
+		m.write(msg) or {} // a member gone meanwhile: its own task removes it
+	}
+}
+
+fn serve(c net.Conn, mut hub &Hub) {
+	defer c.close()
+	hello := c.line() or { return }
+	if hello == "SHUTDOWN" {
+		stop(hub)
+		return
+	}
+	if !hello.starts_with("JOIN ") {
+		c.write("expected JOIN room\n") or {}
+		return
+	}
+	room := hello[5..]
+	pool {
+		mut members := list(hub.rooms.get(room) or { []net.Conn{} })
+		members.push(c)
+		hub.rooms[room] = members.clone()
+	}
+	defer leave(hub, room, c)
+	for pool {
+		line := c.line() or { break }
+		msg := "${room} ${line}\n"
+		deliver(hub, room, msg)
+		if !hub.stopped && hub.out.len > 1 {
+			// the room's length first: room names may hold spaces
+			fwd := "${room.len} ${msg}"
+			for j, mut ch in hub.out {
+				if j != hub.me {
+					ch.send(fwd) or { break } // cancelled: the server is stopping
+				}
+			}
+		}
+	}
+}
+
+// all of b into the pipe fd, waiting while it is full
+fn write_all(fd int, mut b []u8) {
+	mut off := 0
+	for off < b.len {
+		n := C.gxchat_write(fd, b[off..].cptr(), b.len - off)
+		if n == -i64(C.EAGAIN) {
+			wait_write(fd) or { return } // cancelled: the server is stopping
+		} else if n < 0 {
+			panic("gchat: writing a pipe: error ${-n}")
+		} else {
+			off += int(n)
+		}
+	}
+}
+
+// the one writer of pipe fd: what ch holds, in batches; SHUTDOWN at the end
+fn forward(ch chan[string], fd int) {
+	mut done := false
+	for !done pool {
+		mut b := list[u8]{}
+		for {
+			s := ch.recv() or { "" } or { "" } // cancelled or closed: shut down
+			if s.len == 0 {
+				b.extend(SHUTDOWN)
+				done = true
+				break
+			}
+			b.extend(s)
+			if ch.len == 0 || b.len >= 65536 {
+				break
+			}
+		}
+		write_all(fd, b)
+	}
+}
+
+// what another thread sends through pipe fd: lines "LEN room text\n",
+// LEN the room's length, delivered here; SHUTDOWN stops this thread too
+fn receive(mut hub &Hub, fd int) {
+	mut buf := list([]u8.zero(65536))
+	mut have := 0
+	for {
+		if have == buf.len {
+			pool {
+				buf.extend([]u8.zero(buf.len)) // a line longer than the buffer
+			}
+		}
+		n := C.gxchat_read(fd, buf[have..].cptr(), buf.len - have)
+		if n == -i64(C.EAGAIN) {
+			wait_read(fd) or { return } // cancelled: the server is stopping
+			continue
+		}
+		if n <= 0 {
+			panic("gchat: reading a pipe: ${if n == 0 { "closed" } else { "error ${-n}" }}")
+		}
+		have += int(n)
+		mut start := 0
+		mut end := false
+		pool {
+			mut i := 0
+			for i < have {
+				if buf[i] != '\n' {
+					i++
+					continue
+				}
+				line := string(buf[start..i + 1])
+				start = i + 1
+				i++
+				if line == SHUTDOWN {
+					end = true
+					break
+				}
+				sp := line.index(" ") or { panic("gchat: a bad line from a pipe") }
+				k := line[..sp].parse_int() or { panic("gchat: a bad line from a pipe") }
+				msg := line[sp + 1..]
+				deliver(hub, msg[..k], msg)
+			}
+		}
+		if end {
+			stop(hub)
+			return
+		}
+		for j in start..have {
+			buf[j - start] = buf[j]
+		}
+		have -= start
+	}
+}
+
+struct Config {
+	port int
+	rd []int // the pipe from thread a to thread b: rd[a * n + b], wr[a * n + b]
+	wr []int
+}
+
+// thread i of n: a listener and rooms of its own, pipes to the others
+fn serve_thread(cfg Config, i int, n int) string {
+	ln := net.listen_shared(cfg.port) or { return "gchat: ${err.msg}" }
+	if i == 0 {
+		eprintln("gchat: listening on port ${ln.port} (${n} threads)")
+	}
+	mut out := list[chan[string]]{}
+	for _ in 0..n {
+		out.push(chan[string](4096))
+	}
+	mut hub := Hub{rooms: map[string][]net.Conn{}, ln: ln, me: i, out: out.clone(), stopped: false}
+	taskgroup {
+		for j in 0..n {
+			if j != i {
+				spawn receive(&hub, cfg.rd[j * n + i])
+				spawn forward(out[j], cfg.wr[i * n + j])
+			}
+		}
+		for {
+			c := ln.accept() or { break }
+			spawn serve(c, &hub)
+		}
+	}
+	return ""
+}
+
+fn usage() int {
+	eprintln("usage: gchat [-t THREADS] [PORT]")
+	return 2
+}
+
+fn main() int {
+	p := flag.parse([flag.Opt{short: 't', long: "", arg: flag.REQUIRED}], os.args()) or { return usage() }
+	mut threads := 1
+	for o in p.opts {
+		threads = o.value.parse_int() or { return usage() }
+	}
+	if p.args.len > 1 || threads < 1 {
+		return usage()
+	}
+	port := if p.args.len == 1 { p.args[0].parse_int() or { return usage() } } else { 7070 }
+	if threads > 1 && port == 0 {
+		return usage()
+	}
+	mut rd := list[int]{}
+	mut wr := list[int]{}
+	for _ in 0..threads * threads pool {
+		mut fds := []i32.zero(2)
+		e := C.gxchat_pipe(fds.cptr())
+		if e != 0 {
+			eprintln("gchat: pipe: error ${e}")
+			return 1
+		}
+		rd.push(int(fds[0]))
+		wr.push(int(fds[1]))
+	}
+	for msg in parallel(threads, bind(serve_thread, Config{port: port, rd: rd.clone(), wr: wr.clone()})) {
+		if msg.len > 0 {
+			eprintln(msg)
+			return 1
+		}
+	}
+	eprintln("gchat: stopped")
+	return 0
+}

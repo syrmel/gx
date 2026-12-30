@@ -1,0 +1,1 @@
+tests/check/cconstassign_fail.gx:3:2: error: cannot assign to the C constant C.N [E1274]

@@ -1,0 +1,1 @@
+tests/lex/char_fail.gx:1:6: error: char literal must be exactly one byte: found 'b' where ' should close it [E0008]

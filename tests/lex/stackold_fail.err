@@ -1,0 +1,1 @@
+tests/lex/stackold_fail.gx:1:1: error: #stack is now #taskstack (it is a task's stack, not the main thread's) [E0073]

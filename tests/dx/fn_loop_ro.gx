@@ -1,0 +1,15 @@
+// dx: nor out of a read-only slice, through a loop's element
+struct S { n int }
+fn (mut s &S) inc() {
+	s.n++
+}
+fn all(fs []fn (mut)()) {
+	for f in fs {
+		f() // want error
+	}
+}
+fn main() {
+	mut s := &S{n: 0}
+	all([s.inc])
+	println("${s.n}")
+}

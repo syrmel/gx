@@ -1,0 +1,9 @@
+# E2009: a loop reads a collection in place, and its body adds to it: the loop would run over storage that moved
+# expect: refused
+# fault-under: k-loop
+fn main() {
+    let c = new L_N{e=new N{}}
+    for p in c {
+        c.add(new N{})
+    }
+}

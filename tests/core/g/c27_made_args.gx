@@ -1,0 +1,28 @@
+// c27: a made call with a reference argument is older: mk makes an F that holds its argument, which
+// is older than the pool, so xc is not clean. Accepted by both; the harm needs the clean rule off
+// expect: ok
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+fn mk(keep mut p &Leaf) &F {
+	return &F{l: p, x: 1}
+}
+
+fn use(mut a &F) {
+	a.x = 2
+}
+
+fn main() {
+	mut v0 := &Leaf{x: 5}
+	pool {
+		mut xc := mk(v0)
+		use(xc)
+		println(xc.x)
+	}
+}

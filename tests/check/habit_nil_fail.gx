@@ -1,0 +1,6 @@
+fn main() {
+	p := ?int(none)
+	if p == nil {
+		print(1)
+	}
+}

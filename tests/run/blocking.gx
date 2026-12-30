@@ -1,0 +1,111 @@
+// e2e: needs the pool of blocks (tcc runs it in place)
+// blocks: a C call that may block runs on a pool thread, so the other
+// tasks of its thread go on. Nothing here depends on timing: task a blocks
+// in read(2) until task b writes, which can't happen if the call ran on
+// a's own thread. errno comes back to the task; a cancelled or timed out
+// task waits for the call and sees the cancellation at its next wait.
+C {
+	#include <errno.h>
+	#include <unistd.h>
+	static int pr, pw;
+	static int mk(void)
+	{
+		int p[2];
+
+		if (pipe(p) != 0)
+			return -1;
+		pr = p[0];
+		pw = p[1];
+		return 0;
+	}
+	static int blocking_read(void)
+	{
+		char c = 0;
+
+		return read(pr, &c, 1) == 1 ? c : -1;
+	}
+	static int put(int v)
+	{
+		char c = (char)v;
+
+		return write(pw, &c, 1) == 1 ? 0 : -1;
+	}
+	static int fails(int e)
+	{
+		errno = e;
+		return -1;
+	}
+	static int last_errno(void) { return errno; }
+	static int nap(int ms)
+	{
+		usleep((useconds_t)ms * 1000);
+		return ms;
+	}
+	static void no_args(void) { errno = ENOENT; }
+}
+
+fn C.mk() i32
+fn C.put(v i32) i32
+fn C.last_errno() i32
+
+blocks fn C.blocking_read() i32
+
+blocks fn C.fails(e i32) i32
+
+blocks fn C.nap(ms i32) i32
+
+blocks fn C.no_args()
+
+fn reader(mut got &[]int, i int) {
+	got[i] = int(C.blocking_read())
+}
+
+fn writer(n int) {
+	for i in 0..n {
+		yield()
+		C.put(i32(10 + i))
+	}
+}
+
+fn failer() {
+	r := C.fails(13) // from a task: on the pool
+	println("task: fails ${r}, errno ${C.last_errno()}")
+}
+
+fn napper() {
+	r := C.nap(300)
+	println("napper: the call returned ${r}")
+	sleep(1) or { println("napper: the next wait fails: ${err.kind == ErrorKind.Cancelled}") }
+}
+
+fn main() {
+	if C.mk() != 0 {
+		panic("pipe")
+	}
+	// four tasks blocked in the pool at once (it has four threads), and a fifth task that frees them
+	mut got := [0, 0, 0, 0]
+	taskgroup {
+		for i in 0..4 {
+			spawn reader(&got, i)
+		}
+		spawn writer(4)
+	}
+	println("readers got ${got[0] + got[1] + got[2] + got[3]} in all")
+
+	// errno comes back to the task that made the call: from a task (on the pool), and from main
+	// with no other task (in place)
+	taskgroup {
+		spawn failer()
+	}
+	r := C.fails(22)
+	println("main: fails ${r}, errno ${C.last_errno()}")
+	C.no_args()
+	println("no args: errno ${C.last_errno()}")
+
+	// a timed out group waits for the call to return, then fails TimedOut
+	taskgroup(100) {
+		spawn napper()
+	} or e {
+		println("group: timed out: ${e.kind == ErrorKind.TimedOut}")
+	}
+}

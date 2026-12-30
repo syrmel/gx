@@ -1,0 +1,226 @@
+// The tests of inih (tests/unittest.c and unittest_string.c, benhoyt/inih
+// 18d8e28, Copyright (C) 2009-2025 Ben Hoyt, BSD-3-Clause) on the G port:
+// the same parses, the same output, so that each baseline_*.txt of the
+// original is the expected output.
+//
+//   unittest VARIANT DIR     VARIANT: the baseline's name (multi, single, ...)
+//                            DIR: where the .ini files are (tests/)
+//   unittest bench N FILE    FILE's text parsed N times, only counted
+import "ini.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+// the handler of both tests: prints what it is given, as the C dumper does
+struct Dumper {
+	str bool          // unittest_string.c's dumper
+	lineno bool       // INI_HANDLER_LINENO: the line number is printed too
+	u int             // the user value of this parse
+	user int          // User: the user value of the last call
+	prev cell[string] // Prev_section
+}
+
+fn (mut d &Dumper) handle(section string, name ?string, value ?string, lineno int) bool {
+	d.user = d.u
+	if d.str {
+		if section != d.prev[] {
+			println("... [${section}]")
+			d.prev[] = section
+		}
+		println("... ${name or { "(null)" }}=${value or { "(null)" }};")
+		return true
+	}
+	n := name or {
+		// a new section (the C test prints it whether or not the name changed)
+		println("... [${section}]")
+		d.prev[] = section
+		return true
+	}
+	if section != d.prev[] {
+		println("... [${section}]")
+		d.prev[] = section
+	}
+	v := value or {
+		if d.lineno {
+			println("... ${n};  line ${lineno}")
+		} else {
+			println("... ${n};")
+		}
+		return true
+	}
+	if d.lineno {
+		println("... ${n}=${v};  line ${lineno}")
+	} else {
+		println("... ${n}=${v};")
+	}
+	return !(n == "user" && v == "parse_error")
+}
+
+struct Variant {
+	cfg ini.Config
+	str bool
+	lineno bool
+}
+
+// the Config, and whether the string test's dumper and the line number apply
+fn variant(name string) ?Variant {
+	mut cfg := ini.config()
+	mut str := false
+	mut lineno := false
+	match name {
+		"multi" {}
+		"multi_max_line" {
+			cfg.max_line = 20
+		}
+		"single" {
+			cfg.multiline = false
+		}
+		"disallow_inline_comments" {
+			cfg.inline_comments = false
+		}
+		"stop_on_first_error" {
+			cfg.stop_on_first_error = true
+		}
+		"handler_lineno" {
+			lineno = true
+		}
+		"string" {
+			cfg.max_line = 20
+			str = true
+		}
+		"heap" {
+			cfg.use_stack = false
+		}
+		"heap_max_line" {
+			cfg.use_stack = false
+			cfg.max_line = 20
+			cfg.initial_alloc = 20
+		}
+		"heap_realloc" {
+			cfg.use_stack = false
+			cfg.allow_realloc = true
+			cfg.initial_alloc = 5
+		}
+		"heap_realloc_max_line" {
+			cfg.use_stack = false
+			cfg.max_line = 20
+			cfg.allow_realloc = true
+			cfg.initial_alloc = 5
+		}
+		"heap_string" {
+			cfg.use_stack = false
+			cfg.max_line = 20
+			cfg.initial_alloc = 20
+			str = true
+		}
+		"call_handler_on_new_section" {
+			cfg.call_on_new_section = true
+		}
+		"allow_no_value" {
+			cfg.allow_no_value = true
+		}
+		else {
+			return none
+		}
+	}
+	return Variant{cfg: cfg, str: str, lineno: lineno}
+}
+
+// unittest dump VARIANT FILE: the file's text through parse_string, the
+// dumper's lines and the result: what tests/corpus/ref/ini_dump.c prints for
+// the original under the same flags (the differential test of inih.sh)
+fn dump(name string, path string) int {
+	v := variant(name) or {
+		eprintln("unittest: unknown variant ${name}")
+		return 2
+	}
+	text := io.read_file(path) or {
+		eprintln("unittest: ${path}: ${err.msg}")
+		return 2
+	}
+	mut d := &Dumper{str: v.str, lineno: v.lineno, u: 100, user: 0, prev: cell("")}
+	e := ini.parse_string(v.cfg, text, d)
+	println("e=${e} user=${d.user}")
+	return 0
+}
+
+// the handler of the benchmark (make compare)
+struct Counter {
+	calls int
+	bytes int
+}
+
+fn (mut c &Counter) handle(section string, name ?string, value ?string, lineno int) bool {
+	c.calls++
+	c.bytes += section.len + (name or { "" }).len + (value or { "" }).len
+	return true
+}
+
+fn bench(times string, path string) int {
+	n := times.parse_int() or {
+		eprintln("unittest: bad count ${times}")
+		return 2
+	}
+	text := io.read_file(path) or {
+		eprintln("unittest: ${path}: ${err.msg}")
+		return 2
+	}
+	cfg := ini.config()
+	mut c := &Counter{calls: 0, bytes: 0}
+	mut e := 0
+	for _ in 0..n {
+		pool {
+			e = ini.parse_string(cfg, text, c)
+		}
+	}
+	println("calls=${c.calls} bytes=${c.bytes} e=${e}")
+	return 0
+}
+
+fn main() int {
+	a := os.args()
+	if a.len == 4 && a[1] == "dump" {
+		return dump(a[2], a[3])
+	}
+	if a.len == 4 && a[1] == "bench" {
+		return bench(a[2], a[3])
+	}
+	if a.len != 3 {
+		eprintln("usage: unittest VARIANT DIR | dump VARIANT FILE | bench N FILE")
+		return 2
+	}
+	variant_name := a[1]
+	dir := a[2]
+	v := variant(variant_name) or {
+		eprintln("unittest: unknown variant ${variant_name}")
+		return 2
+	}
+	cfg := v.cfg
+	str := v.str
+	lineno := v.lineno
+	mut d := &Dumper{str: str, lineno: lineno, u: 100, user: 0, prev: cell("")}
+	if str {
+		parse_string("empty string", "", cfg, d)
+		parse_string("basic", "[section]\nfoo = bar\nbazz = buzz quxx", cfg, d)
+		parse_string("crlf", "[section]\r\nhello = world\r\nforty_two = 42\r\n", cfg, d)
+		parse_string("long line", "[sec]\nfoo = 01234567890123456789\nbar=4321\n", cfg, d)
+		parse_string("long continued", "[sec]\nfoo = 0123456789012bix=1234\n", cfg, d)
+		parse_string("error", "[s]\na=1\nb\nc=3", cfg, d)
+		return 0
+	}
+	for f in ["no_file.ini", "normal.ini", "bad_section.ini", "bad_comment.ini", "user_error.ini", "multi_line.ini",
+		"bad_multi.ini", "bom.ini", "duplicate_sections.ini", "no_value.ini", "long_section.ini", "long_line.ini",
+		"name_only_after_error.ini"] {
+		d.prev[] = ""
+		e := ini.parse(cfg, "${dir}/${f}", d)
+		println("${f}: e=${e} user=${d.user}")
+		d.u++
+	}
+	return 0
+}
+
+fn parse_string(name string, text string, cfg ini.Config, mut d &Dumper) {
+	d.prev[] = ""
+	e := ini.parse_string(cfg, text, d)
+	println("${name}: e=${e} user=${d.user}")
+	d.u++
+}

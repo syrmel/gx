@@ -1,0 +1,1 @@
+tests/prov/spawnlocal_panic.gx:26: panic: provenance: a local's address given to a task that may outlive it

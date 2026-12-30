@@ -1,0 +1,37 @@
+// views of a list: borrows while used, then the list is free to change
+fn rest(xs []int) []int {
+	return xs[1..]
+}
+
+fn copy(l list[int]) []int {
+	return l.clone()
+}
+
+fn finish(mut l list[int]) []int {
+	return l.take()
+}
+
+fn main() {
+	mut l := list[int]{1, 2, 3}
+	v := l[0..2]
+	println("${v[1]}") // v's last use
+	l.push(4)
+	r := rest(l)
+	n := r.len
+	l.push(5)
+	c := copy(l) // a copy: no borrow
+	l.push(6)
+	mut total := 0
+	for x in l {
+		total += x
+	}
+	l.push(total)
+	for i in 0..2 {
+		w := l[0..1] // made and used inside the loop
+		println("${w[0]} ${i}")
+		l.push(i)
+	}
+	t := finish(l) // taken: l is empty, t its own
+	l.push(9)
+	println("${n} ${c.len} ${t.len} ${t[6]} ${l.len} ${l[0]}")
+}

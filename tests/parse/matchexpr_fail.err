@@ -1,0 +1,1 @@
+tests/parse/matchexpr_fail.gx:5:6: error: an arm of a match expression holds one expression (statements go in a match statement) [E0044]

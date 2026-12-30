@@ -1,0 +1,12 @@
+// The element is located after the value: a value that leaves the index out
+// of range runs before the panic.
+fn v() int {
+	eprintln("value first")
+	return 1
+}
+
+fn main() {
+	mut a := list[int]{}
+	a.push(0)
+	a[3] = v()
+}

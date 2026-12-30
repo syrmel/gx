@@ -1,0 +1,16 @@
+# what x may be is what was ever assigned to it, not what it was declared with
+# expect: refused
+# fault-under: var-sources
+fn f(mut o &N, keep q &N, p &N) {
+    var x = q
+    x = p
+    o.g = x
+}
+fn main() {
+    let a = new N{}
+    let b = new N{}
+    pool {
+        let c = new N{}
+        f(a, b, c)
+    }
+}

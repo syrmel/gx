@@ -1,0 +1,1 @@
+tests/check/habit_len_fail.gx:3:8: error: undefined: len (a length is a field: xs.len, s.len) [E1105]

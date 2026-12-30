@@ -1,0 +1,11 @@
+# a pool value stored in an outer one: refused
+# expect: refused
+# fault-under: numeric
+fn main() {
+    let outer = new N{}
+    pool {
+        let a = new N{}
+        outer.g = a
+    }
+    let t = outer.g.x
+}

@@ -1,0 +1,30 @@
+// dx: a tree built and dropped inside a pool, its nodes made by a helper
+// a node a function made in the pool is the pool's: attaching to it is fine
+struct Node {
+	name string
+	kids list[&Node]
+}
+
+fn new_node(label string) &Node {
+	return &Node{name: label, kids: list[&Node]{}}
+}
+
+fn attach(mut parent &Node, keep mut c &Node) {
+	parent.kids.push(c)
+}
+
+fn main() {
+	mut total := 0
+	for i in 0..3 {
+		pool {
+			mut root := new_node("root ${i}")
+			mut a := new_node("a ${i}")
+			attach(root, a)
+			mut b := new_node("b ${i}")
+			attach(a, b)
+			total += root.kids.len + a.kids.len
+		}
+	}
+	println("${total}")
+}
+// out: 6

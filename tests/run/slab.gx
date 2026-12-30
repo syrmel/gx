@@ -1,0 +1,138 @@
+// slab[T]: entries named by handles (id[T]); owned as a map owns its
+// entries; removing one renames its slot, so old handles are stale, and a
+// handle of another slab is foreign; entries iterate in slot order (a new
+// entry may take a removed one's place).
+
+struct Order {
+	price int
+	owner string
+	tags []string
+	next ?id[Order]
+}
+
+struct Book {
+	orders slab[Order]
+	first ?id[Order]
+}
+
+struct SameSlab { t slab[Order] }
+
+fn order(price int, owner string) Order {
+	return Order{price: price, owner: owner, tags: [owner + "-t"], next: none}
+}
+
+fn sum[T](s slab[T], f fn(T) int) int {
+	mut t := 0
+	for _, v in s {
+		t += f(v)
+	}
+	return t
+}
+
+fn price_of(o Order) int {
+	return o.price
+}
+
+fn names(s slab[Order]) string {
+	mut out := list[string]{}
+	for h, o in s {
+		out.push("${o.owner}:${o.price}")
+	}
+	return out.join(" ")
+}
+
+// made in a pool and returned: a copy, with the same handles
+fn built(n int) slab[Order] {
+	pool {
+		mut s := slab[Order]()
+		for i in 0..n {
+			s.add(order(i, "p${i}"))
+		}
+		return s
+	}
+}
+
+fn main() {
+	mut b := &Book{orders: slab[Order](), first: none}
+	a := b.orders.add(order(10, "ann"))
+	c := b.orders.add(order(20, "cy"))
+	b.first = a
+	b.orders[a].next = c // in place: a field the slab doesn't own
+	b.orders[c].price += 5
+	println("${b.orders.len} ${names(b.orders)} ${b.orders[a].tags[0]} ${b.orders[a].next == c}")
+	b.orders[c] = order(30, "cyd") // replaced: the old copy freed
+	println("${names(b.orders)} ${sum(b.orders, price_of)}")
+
+	// removed: stale; its slot comes back under a new generation
+	x := b.orders[a] // names the entry
+	println("${b.orders.remove(a)} ${b.orders.remove(a)} ${b.orders.has(a)} ${b.orders.get(a) == none}")
+	println("${x.owner} ${x.tags[0]}")
+	d := b.orders.add(order(40, "di"))
+	println("${u64(d) >> 32 == u64(a) >> 32} ${d != a} ${b.orders.has(a)} ${b.orders[d].owner}")
+
+	// another slab: the same slot, but foreign
+	mut o := slab[Order]()
+	e := o.add(order(1, "e"))
+	println("${u64(e) >> 32 == u64(d) >> 32 || u64(e) >> 32 == u64(c) >> 32} ${o.has(c)} ${b.orders.has(e)}")
+
+	// churn: many entries added and removed (the entries compact as they
+	// grow); every live handle still names its own entry
+	mut s := slab[Order]()
+	mut live := list[id[Order]]{}
+	mut want := list[int]{}
+	for i in 0..2000 {
+		live.push(s.add(order(i, "o${i}")))
+		want.push(i)
+		if i % 3 == 0 {
+			k := (i * 7) % live.len
+			s.remove(live[k])
+			live[k] = live[live.len - 1]
+			want[k] = want[want.len - 1]
+			live = list(live[..live.len - 1])
+			want = list(want[..want.len - 1])
+		}
+	}
+	mut ok := s.len == live.len
+	for i, h in live {
+		ok = ok && s[h].price == want[i] && s[h].owner == "o${want[i]}"
+	}
+	println("${s.len} ${ok}")
+
+	// changed while iterated: v keeps the entry as it was; removed entries
+	// ahead aren't visited; an added one is if it takes a free slot ahead
+	mut t := slab[Order]()
+	mut hs := list[id[Order]]{}
+	for i in 0..5 {
+		hs.push(t.add(order(i, "t${i}")))
+	}
+	mut seen := list[string]{}
+	// the same slab, reached through memory: the marks refuse a change to it while a loop reads
+	// it in place (sentence 4), not one through memory they can't name; the run-time records
+	// keep that defined, as tested here
+	mut same := &SameSlab{t: t}
+	for h, v in t {
+		same.t[h] = order(v.price * 10, v.owner + "!")
+		if v.price == 1 {
+			same.t.remove(hs[3])
+			same.t.remove(h)
+		}
+		if v.price == 2 {
+			same.t.add(order(99, "new"))
+		}
+		seen.push("${v.owner}=${v.price}")
+	}
+	println("${seen.join(",")} | ${names(t)}")
+
+	// a slab made in a pool, returned: handles still name its entries
+	p := built(5)
+	mut ps := list[string]{}
+	for h, v in p {
+		ps.push("${p[h].owner}")
+	}
+	println("${ps.join(",")} ${p.len}")
+
+	// handles as map keys, and printed
+	mut by := map[id[Order]]string{}
+	by[d] = "d"
+	println("${by[d]} ${by.has(c)} ${u64(d) == u64(d)}")
+}

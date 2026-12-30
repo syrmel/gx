@@ -1,0 +1,1 @@
+tests/check/runvoidpool_fail.gx:18:13: error: a pointer into this pool can't become &void: C could keep it after the pool frees it (allocate outside the pool) (sentence 2: nothing points at a home that dies sooner) [E2031]

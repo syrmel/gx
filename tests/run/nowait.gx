@@ -1,0 +1,57 @@
+// nowait: functions and blocks that never let another task
+// of their thread run; checked from what each callee may do (gxc -w)
+struct Index {
+	by_name map[string]int
+	names list[string]
+}
+
+// the map and the list change together: no other task sees one without the other
+nowait fn add(mut ix &Index, keep name string) int {
+	if n := ix.by_name.get(name) {
+		return n
+	}
+	ix.names.push(name)
+	ix.by_name[name] = ix.names.len - 1
+	return ix.names.len - 1
+}
+
+nowait fn depth(n int) int {
+	if n == 0 {
+		return 0
+	}
+	return depth(n - 1) + 1 // recursion: never waits
+}
+
+fn first_even(xs []int) int {
+	nowait {
+		for x in xs {
+			if x % 2 == 0 {
+				return x // leaving the block is fine
+			}
+		}
+	}
+	return -1
+}
+
+fn main() {
+	mut ix := Index{by_name: map[string]int{}, names: list[string]{}}
+	nowait := add(&ix, "ann") // nowait is still a name where no fn or { follows
+	add(&ix, "bob")
+	println("${nowait} ${add(&ix, "bob")} ${ix.names.len} ${depth(5)} ${first_even([3, 5, 8, 9])}")
+	c := chan[int](1)
+	taskgroup {
+		spawn sender(c)
+	}
+	println("${c.recv() or { 0 } or { 0 }}")
+}
+
+fn sender(c chan[int]) {
+	nowait {
+		x := add_one(41)
+	}
+	c.send(add_one(41)) or {}
+}
+
+nowait fn add_one(x int) int {
+	return x + 1
+}

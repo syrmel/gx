@@ -1,0 +1,27 @@
+fn main() {
+	x1 := nope1
+	x2 := nope2
+	x3 := nope3
+	x4 := nope4
+	x5 := nope5
+	x6 := nope6
+	x7 := nope7
+	x8 := nope8
+	x9 := nope9
+	x10 := nope10
+	x11 := nope11
+	x12 := nope12
+	x13 := nope13
+	x14 := nope14
+	x15 := nope15
+	x16 := nope16
+	x17 := nope17
+	x18 := nope18
+	x19 := nope19
+	x20 := nope20
+	x21 := nope21
+	x22 := nope22
+	x23 := nope23
+	x24 := nope24
+	x25 := nope25
+}

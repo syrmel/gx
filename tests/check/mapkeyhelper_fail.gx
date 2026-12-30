@@ -1,0 +1,18 @@
+// a helper that stores a pointer key into a map it is given: the key must
+// outlive the map
+struct S {
+	n int
+}
+
+fn add(mut m map[&S]int, keep mut p &S) {
+	m[p] = 1
+}
+
+fn main() {
+	mut m := map[&S]int{}
+	pool {
+		mut p := &S{n: 1}
+		add(m, p)
+	}
+	println("${m.len}")
+}

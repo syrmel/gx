@@ -1,0 +1,4 @@
+fn main() {
+	mut l := list[int]{}
+	*l = [1] // a view in a list: refused
+}

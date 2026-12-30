@@ -1,0 +1,2 @@
+tests/check/constwrite_fail.gx:2:2: error: cannot write through read-only []u8; copy it with .clone() to change it [E1271]
+tests/check/constwrite_fail.gx:1:6: note: 'b' isn't mut, so it is read-only: declare it `mut b []u8` to write through it or hand it to a writer (gx fix writes it)

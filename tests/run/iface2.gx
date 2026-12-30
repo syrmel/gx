@@ -1,0 +1,40 @@
+// Interfaces with generic structs (an instance fits by its methods), as map
+// values, and with methods whose results are the interface itself
+interface Shape {
+	fn area() int
+	fn (mut) scaled(k int) Shape
+}
+
+struct Sq {
+	s int
+}
+
+fn (q &Sq) area() int {
+	return q.s * q.s
+}
+
+fn (q &Sq) scaled(k int) Shape {
+	return &Sq{s: q.s * k}
+}
+
+struct Box[T] {
+	v T
+	n int
+}
+
+fn (b &Box[T]) area() int {
+	return b.n
+}
+
+fn (mut b &Box[T]) scaled(k int) Shape {
+	return &Box[T]{v: b.v, n: b.n * k}
+}
+
+fn main() {
+	mut m := map[string]Shape{}
+	m["sq"] = &Sq{s: 3}
+	m["box"] = &Box[string]{v: "x", n: 5}
+	for k, v in m {
+		println("${k} ${v.area()} ${v.scaled(2).area()}")
+	}
+}

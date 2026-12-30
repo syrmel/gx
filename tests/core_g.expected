@@ -1,0 +1,28 @@
+# tests/core_g.sh: the refused cases of tests/core/g whose harm, with escape
+# errors off, gxc -P does not show: name, what shows it (asan, tsan, clean:
+# nothing; refused: gxc still refuses it with every escape error off, so no
+# harm was run: a rule GXC_MUTATE=all does not switch off, found 2026-11-30 by
+# the audit of 10.14, when the script stopped skipping these without a word;
+# GXC_MUTATE_MARKS=all is too blunt, it changes c59 and c60 to clean; a switch
+# per case would show their harm, open), why. Every other one must be caught
+# by -P.
+c19_made_fixpoint clean gxc is stricter than the core here (see its header)
+c37_par_write tsan a race between workers, which -P does not look for
+c39_par_callee tsan the same, written by the callee
+c68_str_result clean a literal given back by a call counts as made at it (CORE.md 3.2); it dangles nowhere
+c09_passup_into refused still refused with escape errors off (E2025, into mark rule): no harm run
+c10_passup_keep refused still refused with escape errors off (E2026, keep mark rule): no harm run
+c22_value_marks refused still refused with escape errors off (E2024, mark rule): no harm run
+c26_new_src refused still refused with escape errors off (E2025, into mark rule): no harm run
+c41_k_args refused still refused with escape errors off (E2007, an exclusivity rule): no harm run
+c42_k_alias refused still refused with escape errors off (E2007, an exclusivity rule): no harm run
+c44_k_loop refused still refused with escape errors off (E2009, a loop rule): no harm run
+c45_k_loop_call refused still refused with escape errors off (E2009, a loop rule): no harm run
+c48_k_view refused still refused with escape errors off (E2002, a view rule): no harm run
+c50_k_view_call refused still refused with escape errors off (E2002, a view rule): no harm run
+c51_k_view_stored refused still refused with escape errors off (E2001, a view rule): no harm run
+c54_new_keep refused still refused with escape errors off (E2026, keep mark rule): no harm run
+c55_arg_keep refused still refused with escape errors off (E2026, keep mark rule): no harm run
+c57_var_flow refused still refused with escape errors off (E2026, keep mark rule): no harm run
+c58_var_sources refused still refused with escape errors off (E2026, keep mark rule): no harm run
+c66_str_keep refused still refused with escape errors off (E2026, keep mark rule): no harm run

@@ -1,0 +1,68 @@
+// lib/net's timeouts: a read waits at most read_ms between reads, then ends
+// as the input would (and stays ended), with timed_out() true; a write
+// waits at most write_ms for a peer that doesn't read, then fails with
+// ErrorKind.TimedOut; a connection without timeouts waits as before.
+import "lib/net.gx"
+
+fn reader(ln net.Listener) {
+	c := ln.accept() or { return }
+	defer c.close()
+	c.timeouts(30, 0)
+	first := c.line() or { "none" }
+	println("reader: ${first}")
+	println("reader: timed out: ${c.timed_out()}")
+	second := c.line() or { "none" }
+	println("reader: then ${second} (stays ended)")
+}
+
+fn writer(ln net.Listener) {
+	c := ln.accept() or { return }
+	defer c.close()
+	c.timeouts(0, 30)
+	mut chunk := "x"
+	for i in 0..16 {
+		chunk = chunk + chunk // 64 KB
+	}
+	for i in 0..4096 { // 256 MB: far more than the socket and the buffer hold
+		c.write(chunk) or e {
+			println("writer: ${e.kind == ErrorKind.TimedOut} after a while (${e.msg})")
+			c.write("more") or { println("writer: and again: ${err.kind == ErrorKind.TimedOut}") }
+			println("writer: timed out: ${c.timed_out()}")
+			return
+		}
+	}
+	println("writer: everything written (wrong)")
+}
+
+fn patient(ln net.Listener) {
+	c := ln.accept() or { return }
+	defer c.close()
+	c.timeouts(30, 0)
+	line := c.line() or { "none" }
+	println("patient: ${line}")
+	println("patient: timed out: ${c.timed_out()}")
+}
+
+fn main() {
+	ln := net.listen(0) or { panic(err.msg) }
+	taskgroup {
+		spawn reader(ln)
+		quiet := net.connect("127.0.0.1", ln.port) or { panic(err.msg) }
+		sleep(200) or {}
+		quiet.close()
+	}
+	taskgroup {
+		spawn writer(ln)
+		deaf := net.connect("127.0.0.1", ln.port) or { panic(err.msg) }
+		sleep(500) or {} // longer than the writer needs to give up
+		deaf.close()
+	}
+	taskgroup {
+		spawn patient(ln)
+		talker := net.connect("127.0.0.1", ln.port) or { panic(err.msg) }
+		sleep(10) or {} // shorter than the read timeout
+		talker.write("hello in time\n") or {}
+		sleep(5) or {}
+		talker.close()
+	}
+}

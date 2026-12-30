@@ -1,0 +1,10 @@
+(root
+  (cfn fopen ((path (& C.char)) (mode (& C.char))) (& C.FILE))
+  (cfn abort () void)
+  (fn g ((a ([] int)) (m (map string (? int))) (p (& (& u8)))) (! string) (block
+    (loop (block
+      (break)))
+    (while (> a 0) (block
+      (continue)))
+    (if a (block) (if b (block) (block)))
+    (return s))))

@@ -1,0 +1,165 @@
+// the driver of tests/corpus/lru.sh for the port (tests/corpus/ref/lru_dump.go
+// does the same with the original).
+//
+//   dump SCRIPT                    the operations of SCRIPT, what each shows
+//   dump bench OPS CAP KEYS        OPS generated operations on a cache of CAP
+//                                  entries over KEYS keys, a summary printed
+//
+// A script's line is an operation and its arguments, separated by tabs:
+// new N, cb on|off, add K V, get K, remove K, oldest, len, clear.
+import "lru.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+// what the eviction callback shares with the driver: clear() reports in map
+// order, which each side sorts
+struct Log {
+	clearing bool
+	held map[string]bool
+}
+
+fn note(mut log &Log, key string, value string) {
+	line := "evict ${key} ${value}"
+	if log.clearing {
+		log.held[line] = true
+	} else {
+		println(line)
+	}
+}
+
+fn script(path string) !int {
+	text := io.read_file(path)?
+	mut log := &Log{clearing: false, held: map[string]bool{}}
+	mut c := lru.new(0)
+	for line in text.split("\n") {
+		f := line.split("\t")
+		match f[0] {
+			"new" {
+				c = lru.new(f[1].parse_int()?)
+			}
+			"cb" {
+				c.on_evicted = if f[1] == "on" {
+					bind(note, log)
+				} else {
+					none
+				}
+			}
+			"add" {
+				c.add(f[1], f[2])
+			}
+			"get" {
+				if v := c.get(f[1]) {
+					println("hit ${v}")
+				} else {
+					println("miss")
+				}
+			}
+			"remove" {
+				c.remove(f[1])
+			}
+			"oldest" {
+				c.remove_oldest()
+			}
+			"len" {
+				println("len ${c.len()}")
+			}
+			"clear" {
+				log.clearing = true
+				c.clear()
+				log.clearing = false
+				mut held := log.held.keys()
+				held.sort()
+				for h in held {
+					println(h)
+					log.held.remove(h)
+				}
+			}
+			"" {}
+			else {
+				return error("unknown operation ${f[0]}")
+			}
+		}
+	}
+	return 0
+}
+
+// the benchmark (make compare): the same operations on each side
+struct Count {
+	evicted int
+}
+
+fn count(mut n &Count, key string, value string) {
+	n.evicted++
+}
+
+fn next(mut x &Rng) u64 {
+	x.s ^= x.s << 13
+	x.s ^= x.s >> 7
+	x.s ^= x.s << 17
+	return x.s
+}
+
+struct Rng {
+	s u64
+}
+
+// of 16 operations one removes, one stores, the rest look up and store what
+// is missing; a value has up to 256 bytes, one in 64 up to 8192
+fn bench(ops int, cap int, keys int) {
+	mut words := list[string]{}
+	for _ in 0..1024 {
+		words.push("abcdefgh")
+	}
+	base := words[..].join("")
+	mut rng := &Rng{s: u64(88172645463325252)}
+	mut n := &Count{evicted: 0}
+	mut c := lru.new(cap)
+	c.on_evicted = bind(count, n)
+	mut hits := 0
+	mut misses := 0
+	mut bytes := 0
+	for _ in 0..ops {
+		pool {
+			r := next(rng)
+			r2 := next(rng)
+			key := "k${r % u64(keys)}"
+			sel := (r >> 32) % 16
+			len := if r2 % 64 == 0 {
+				int((r2 >> 8) % 8193)
+			} else {
+				int((r2 >> 8) % 257)
+			}
+			if sel == 0 {
+				c.remove(key)
+			} else if sel == 1 {
+				c.add(key, base[..len])
+			} else if v := c.get(key) {
+				hits++
+				bytes += v.len
+			} else {
+				misses++
+				c.add(key, base[..len])
+			}
+		}
+	}
+	println("hits ${hits} misses ${misses} evicted ${n.evicted} len ${c.len()} bytes ${bytes}")
+}
+
+fn run(argv []string) !int {
+	if argv.len == 5 && argv[1] == "bench" {
+		bench(argv[2].parse_int()?, argv[3].parse_int()?, argv[4].parse_int()?)
+		return 0
+	}
+	if argv.len != 2 {
+		eprintln("usage: dump SCRIPT | dump bench OPS CAP KEYS")
+		return 2
+	}
+	return script(argv[1])
+}
+
+fn main() int {
+	return run(os.args()) or {
+		eprintln("dump: ${err.msg}")
+		return 2
+	}
+}

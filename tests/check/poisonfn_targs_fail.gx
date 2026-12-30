@@ -1,0 +1,4 @@
+fn bad(x Nope) int { return 1 }
+fn main() {
+	y := bad[int](1)
+}

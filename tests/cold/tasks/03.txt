@@ -1,0 +1,3 @@
+A struct Counter{n int} with a method bump() that adds 1 to n, and a method get() int. main makes a Counter, bumps it 3 times, prints get().
+Expected output:
+3

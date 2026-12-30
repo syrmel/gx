@@ -1,0 +1,1 @@
+tests/check/foreach_fail.gx:2:11: error: cannot iterate over int (only slices, strings and maps) [E1264]

@@ -1,0 +1,18 @@
+// c08: a store through a parameter that is not mut
+// expect: refused E1270
+struct N {
+	g ?&N
+	x int
+}
+
+fn put(keep q &N, p &N) {
+	p.g = q
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		mut a := &N{g: none, x: 1}
+		put(a, outer)
+	}
+}

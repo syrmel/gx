@@ -1,0 +1,27 @@
+// x.clone() on a value read out of an owner (a map, slab or cell entry,
+// or a path into one) is the copy, asked for: x is a value of its own,
+// where `x := m[k]` is a borrow of the entry (what the block overwrites
+// stays readable through x) and `mut x := m[k]` a copy that is writable
+struct P {
+	name string
+	tags []string
+}
+
+fn main() {
+	mut m := map[int]P{}
+	m[1] = P{name: "a", tags: ["x"]}
+	c := m[1].clone()
+	b := m[1]
+	n := m[1].name.clone()
+	m[1] = P{name: "b", tags: ["z"]}
+	println("${c.name} ${c.tags[0]} | ${b.name} | ${n} | ${m[1].name}")
+	mut s := slab[P]()
+	h := s.add(P{name: "slab", tags: []string{}})
+	e := s[h].clone()
+	s[h] = P{name: "after", tags: []string{}}
+	println("${e.name} ${s[h].name}")
+	mut k := cell(P{name: "cell", tags: ["t"]})
+	d := k[].clone()
+	k[] = P{name: "next", tags: []string{}}
+	println("${d.name} ${d.tags[0]} ${k[].name}")
+}

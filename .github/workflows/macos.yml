@@ -1,0 +1,32 @@
+# make test on macOS (the poll() fallback, kqueue-less). Not a
+# required check: a failure shows red and blocks nothing. It is a list of what to fix.
+name: macos
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  macos:
+    name: macos (not required)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GNU timeout and nproc, which the tests use
+        run: |
+          brew install coreutils
+          mkdir "$RUNNER_TEMP/gnu"
+          ln -s "$(command -v gtimeout)" "$RUNNER_TEMP/gnu/timeout"
+          ln -s "$(command -v gnproc)" "$RUNNER_TEMP/gnu/nproc"
+          echo "$RUNNER_TEMP/gnu" >> "$GITHUB_PATH"
+      - name: Which tools are here
+        run: |
+          for t in timeout gtimeout setsid nproc sha256sum; do command -v "$t" || echo "$t: missing"; done
+      - name: make test
+        # tests/known.macos lists the programs expected to fail; tcc and chez-scheme are not on the runner (tests/skip.sh): that skip is allowed, any other is a failure
+        run: make -k test CC=clang ALLOW_SKIP="tcc gzip chez linux glibc"

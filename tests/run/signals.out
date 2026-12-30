@@ -1,0 +1,11 @@
+signaller: cancelled too
+a: cancelled by the signal
+a: defer ran
+main goes on after the signal
+opened after the signal: cancelled by the signal
+opened after the signal: defer ran
+the body: cancelled at once
+quick 1: finished within the grace
+quick 2: finished within the grace
+slow: cancelled when the grace ended
+done

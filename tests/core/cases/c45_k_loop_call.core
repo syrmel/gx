@@ -1,0 +1,12 @@
+# the body gives the collection to a callee that may change it (E2009); an element given to one is another path
+# expect: refused
+# fault-under: k-loop
+fn grow(into l &L_N) {
+    l.add(new N{})
+}
+fn main() {
+    let c = new L_N{e=new N{}}
+    for p in c {
+        grow(c)
+    }
+}

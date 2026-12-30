@@ -1,0 +1,22 @@
+enum Json {
+	Arr { items []int }
+	Nil
+}
+fn items(v &Json) ?[]int {
+	return match *v {
+		Arr(a) { a.items }
+		else { none }
+	}
+}
+fn main() {
+	mut j := Json.Arr{items: [1, 2]}
+	k := &j
+	mut xs := items(k) or { []int{} }
+	xs[0] = 9
+	jr := &j
+	const_ro(jr)
+}
+fn const_ro(v &Json) {
+	mut xs := items(v) or { []int{} }
+	xs[0] = 7
+}

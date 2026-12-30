@@ -1,0 +1,13 @@
+G runtime exception: an additional permission
+
+This adds to the permissions of LICENSE (Apache License 2.0 with the LLVM
+exception). It takes none away.
+
+The C that gxc writes contains parts of this software: its runtime, and the
+code of the lib/ modules a program imports. You may redistribute those parts,
+in that C and in anything compiled from it, without complying with sections
+4(a), 4(b) and 4(d) of the License.
+
+This permission is given by the copyright holder, and by each contributor for
+their contributions. It does not cover code from other projects, which keeps
+its own terms (THIRD-PARTY).

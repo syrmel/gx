@@ -1,0 +1,7 @@
+import "lib/broken.gx"
+
+fn main() {
+	x := broken.helper()
+	y := nope
+	z := broken.missing()
+}

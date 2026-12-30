@@ -1,0 +1,11 @@
+# a write is a write: clearing a field through a parameter without mut is refused, though nil is no memory
+# (J would not mind; two workers sharing the object race)
+# expect: refused
+# fault-under: readonly
+fn clear(p &N) {
+    p.g = nil
+}
+fn main() {
+    let a = new N{}
+    parallel clear(a)
+}

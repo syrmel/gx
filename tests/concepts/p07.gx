@@ -1,0 +1,10 @@
+fn make(i int) string { return "w${i}" }
+fn main() {
+	mut out := list[string]{}
+	for i in 0..3 {
+		pool {
+			out.push(make(i))
+		}
+	}
+	println("${out.len}")
+}

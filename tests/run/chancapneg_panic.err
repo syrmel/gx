@@ -1,0 +1,1 @@
+tests/run/chancapneg_panic.gx:3: panic: a channel's capacity can't be negative

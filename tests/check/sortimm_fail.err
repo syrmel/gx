@@ -1,0 +1,2 @@
+tests/check/sortimm_fail.gx:3:2: error: sort() would change read-only []int; copy it with .clone() first [E1135]
+tests/check/sortimm_fail.gx:2:2: note: 'xs' isn't mut, so it is read-only: declare it `mut xs := ...` to write through it or hand it to a writer (gx fix writes it)

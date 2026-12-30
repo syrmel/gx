@@ -1,0 +1,37 @@
+// stage D at run time: into on a parameter, a receiver, a function type,
+// a bound context and an interface method; `into` is still a name elsewhere
+struct Log { lines list[string] }
+
+interface Adder { fn (into) add(s string) }
+
+fn note(into l &Log, what string) { l.lines.push("note: ${what}") }
+fn (into l &Log) add(s string) { l.lines.push("add: ${s}") }
+fn twice(into l &Log, f fn(into &Log, string)) {
+	f(l, "one")
+	f(l, "two")
+}
+fn feed(a Adder) { a.add("via ${1 + 1}") }
+fn copy_in(mut l &Log, keep s string) { l.lines.push(s) } // the caller's data: mut is enough
+
+fn size(into &Log) int { return into.lines.len } // a parameter called into
+
+fn inside() {
+	mut inner := &Log{lines: list[string]{}}
+	note(inner, "inside") // memory of the arena it was called in: what note makes lives as long
+	println("${inner.lines[0]}")
+}
+
+fn main() {
+	mut log := &Log{lines: list[string]{}}
+	note(log, "a")
+	log.add("b")
+	twice(log, note)
+	f := bind(note, log)
+	f("bound")
+	feed(log)
+	pool {
+		inside() // (in the pool itself, rule 23 refuses it: a Log holds a list)
+	}
+	copy_in(log, "copied")
+	println("${size(log)} ${log.lines.join(", ")}")
+}

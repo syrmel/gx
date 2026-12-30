@@ -1,0 +1,18 @@
+// p[i] and p[a..b] through a &[]T (or &string) look through the pointer, as p.len
+fn bump(mut xs &[]int, k int) {
+	xs[k] += 10
+	xs[0] = xs[k] + int(xs.len)
+}
+fn tail(xs &[]int) []int {
+	return xs[1..]
+}
+fn first(s &string) u8 {
+	return s[0]
+}
+fn main() {
+	mut a := [1, 2, 3]
+	bump(&a, 2)
+	t := tail(&a)
+	s := "hello"
+	println("${a[0]} ${a[2]} ${t.len} ${t[1]} ${first(&s)}")
+}

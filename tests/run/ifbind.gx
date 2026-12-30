@@ -1,0 +1,60 @@
+// if v := opt { } else { }: v is the option's value, in the first block only;
+// the option is computed once; else-if chains bind each in turn
+struct Node {
+	name string
+	next ?id[Node]
+}
+
+struct Count {
+	n int
+}
+
+// counts its calls: the option is computed once
+fn calls(mut c &Count, v ?string) ?string {
+	c.n++
+	return v
+}
+
+fn walk(s slab[Node], start id[Node]) string {
+	mut out := list[string]{}
+	mut at := ?id[Node](start)
+	for {
+		if h := at {
+			out.push(s[h].name)
+			at = s[h].next
+		} else {
+			break
+		}
+	}
+	return out.join(">")
+}
+
+fn kind(m map[string]int, a string, b string) string {
+	if x := m.get(a) {
+		return "a=${x}"
+	} else if y := m.get(b) {
+		return "b=${y}"
+	} else if a == b {
+		return "same"
+	}
+	return "none"
+}
+
+fn main() {
+	mut s := slab[Node]()
+	c := s.add(Node{name: "c", next: none})
+	b := s.add(Node{name: "b", next: c})
+	a := s.add(Node{name: "a", next: b})
+	println(walk(s, a))
+	m := map[string]int{"x": 1, "y": 2}
+	println("${kind(m, "x", "q")} ${kind(m, "q", "y")} ${kind(m, "q", "q")} ${kind(m, "p", "r")}")
+	mut k := &Count{n: 0}
+	if v := calls(k, "once") {
+		println("${v} ${k.n}")
+	}
+	if v := calls(k, none) {
+		println("not ${v}")
+	} else {
+		println("none ${k.n}")
+	}
+}

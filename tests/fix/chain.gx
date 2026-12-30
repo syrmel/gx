@@ -1,0 +1,24 @@
+// gx fix -u: marks needed up a call chain (into, keep, mut on locals), one not needed dropped
+struct Log { lines list[string] }
+struct N { n int }
+struct Box { p ?&N }
+fn leaf(l &Log, s string) {
+	l.lines.push("leaf: ${s}")
+}
+fn mid(l &Log) {
+	leaf(l, "a")
+}
+fn top(l &Log, b &Box, n &N) {
+	mid(l)
+	b.p = n
+}
+fn reads(mut l &Log) int {
+	return l.lines.len
+}
+fn main() {
+	l := &Log{lines: list[string]{}}
+	b := &Box{p: none}
+	n := &N{n: 1}
+	top(l, b, n)
+	println("${reads(l)} ${l.lines[0]}")
+}

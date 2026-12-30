@@ -1,0 +1,140 @@
+// mode: chmod-style modes ("755", "u+x,g=r", "a-w", "g=u"), as gnulib's
+// modechange: compiled once, then applied to a file's mode.
+
+const SUID u32 = 0o4000
+const SGID u32 = 0o2000
+const SVTX u32 = 0o1000
+const ALL u32 = 0o7777
+const RWXUGO u32 = 0o777
+
+pub enum How {
+	Plain    // the bits in value
+	CopyFrom // u, g or o: the bits that class has now (value: which)
+	XIfAnyX  // X: execute if a directory or any x is set
+}
+
+pub struct Change {
+	op u8 // '=', '+' or '-'
+	how How
+	affected u32  // the who letters' bits; 0: none given (the umask applies)
+	mentioned u32 // bits an '=' may clear
+	value u32
+}
+
+fn who_bits(c u8) u32 {
+	return match c {
+		'u' { SUID | 0o700 }
+		'g' { SGID | 0o70 }
+		'o' { SVTX | 0o7 }
+		else { ALL }
+	}
+}
+
+// the changes s describes; none if it isn't a mode
+pub fn compile(s string) ?[]Change {
+	if s.len > 0 && s[0] >= '0' && s[0] <= '7' {
+		mut v := u32(0)
+		for c in s {
+			if c < '0' || c > '7' {
+				return none
+			}
+			v = v * 8 + u32(c - '0')
+			if v > ALL {
+				return none
+			}
+		}
+		mentioned := if s.len < 5 { (v & 0o7000) | RWXUGO } else { ALL }
+		return [Change{op: '=', how: How.Plain, affected: ALL, mentioned: mentioned, value: v}]
+	}
+	mut out := list[Change]{}
+	mut i := 0
+	for {
+		mut who := u32(0)
+		for i < s.len && (s[i] == 'u' || s[i] == 'g' || s[i] == 'o' || s[i] == 'a') {
+			who |= who_bits(s[i])
+			i++
+		}
+		if i >= s.len || (s[i] != '=' && s[i] != '+' && s[i] != '-') {
+			return none
+		}
+		for i < s.len && (s[i] == '=' || s[i] == '+' || s[i] == '-') {
+			op := s[i]
+			i++
+			mut ch := Change{op: op, how: How.Plain, affected: who, mentioned: if who != 0 { who } else { ALL }, value: 0}
+			if i < s.len && (s[i] == 'u' || s[i] == 'g' || s[i] == 'o') {
+				ch.how = How.CopyFrom
+				ch.value = if s[i] == 'u' { 0o700 } else if s[i] == 'g' { 0o70 } else { 0o7 }
+				i++
+			} else {
+				for i < s.len && "rwxXst".contains(string(s[i])) {
+					c := s[i]
+					match c {
+						'r' {
+							ch.value |= 0o444
+						}
+						'w' {
+							ch.value |= 0o222
+						}
+						'x' {
+							ch.value |= 0o111
+						}
+						'X' {
+							ch.how = How.XIfAnyX
+						}
+						's' {
+							ch.value |= SUID | SGID
+						}
+						else {
+							ch.value |= SVTX
+						}
+					}
+					i++
+				}
+			}
+			out.push(ch)
+		}
+		if i == s.len {
+			return out.take()
+		}
+		if s[i] != ',' {
+			return none
+		}
+		i++
+	}
+}
+
+// old changed by changes (gnulib's mode_adjust); also the bits the changes
+// touched, in *touched
+pub fn adjust(old u32, dir bool, umask u32, changes []Change, mut touched &u32) u32 {
+	mut m := old & ALL
+	*touched = 0
+	for ch in changes {
+		omit := (if dir { SUID | SGID } else { u32(0) }) & ~ch.mentioned
+		mut v := ch.value
+		if ch.how == How.CopyFrom {
+			v &= m
+			// the class's bits, spread to every class
+			v = (if v & 0o444 != 0 { u32(0o444) } else { u32(0) }) | (if v & 0o222 != 0 { u32(0o222) } else { u32(0) }) |
+				(if v & 0o111 != 0 { u32(0o111) } else { u32(0) })
+		} else if ch.how == How.XIfAnyX && (m & 0o111 != 0 || dir) {
+			v |= 0o111
+		}
+		v &= (if ch.affected != 0 { ch.affected } else { ~umask }) & ~omit
+		match ch.op {
+			'=' {
+				preserved := (if ch.affected != 0 { ~ch.affected } else { u32(0) }) | omit
+				*touched |= ALL & ~preserved
+				m = (m & preserved) | v
+			}
+			'+' {
+				*touched |= v
+				m |= v
+			}
+			else {
+				*touched |= v
+				m &= ~v
+			}
+		}
+	}
+	return m
+}

@@ -1,0 +1,26 @@
+// dx: a tree built inside a pool by a function that makes the child and returns it
+// the child was made in the pool, so it may be given children made there too
+struct Node {
+	name string
+	kids list[&Node]
+}
+
+fn add_child(into parent &Node, keep label string) &Node {
+	mut c := &Node{name: label, kids: list[&Node]{}}
+	parent.kids.push(c)
+	return c
+}
+
+fn main() {
+	mut total := 0
+	for i in 0..3 {
+		pool {
+			mut root := &Node{name: "root ${i}", kids: list[&Node]{}}
+			mut a := add_child(root, "a ${i}")
+			add_child(a, "b ${i}")
+			total += root.kids.len + a.kids.len
+		}
+	}
+	println("${total}")
+}
+// out: 6

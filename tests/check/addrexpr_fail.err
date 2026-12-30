@@ -1,0 +1,1 @@
+tests/check/addrexpr_fail.gx:2:7: error: can't take an element's address in read-only []int [E1058]

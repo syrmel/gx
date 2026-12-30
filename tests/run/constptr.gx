@@ -1,0 +1,152 @@
+// a read-only &T (a parameter or binding without mut): nothing is written
+// through it, &x of an immutable x is one, what is read through it is
+// read-only too, and only methods that don't write their receiver (and,
+// for a T with nothing writable in a copy, T methods) are called on it
+enum Expr {
+	Num { v int }
+	Add { l &Expr; r &Expr }
+	Neg { e &Expr }
+}
+
+fn eval(e &Expr) int {
+	match *e { // the bindings are const places: a.l is a &Expr
+		Num(n) { return n.v }
+		Add(a) { return eval(a.l) + eval(a.r) }
+		Neg(n) { return -eval(n.e) }
+	}
+}
+
+struct Row {
+	n int
+	xs []int
+}
+
+struct Table {
+	first Row
+	opt ?Row
+	rows [][]int
+	all []Row
+}
+
+// what can't be made const (a struct with a writable slice, a [][]T) is
+// bound in place: its parts read const
+fn sum(t &Table) int {
+	x := t.first
+	mut n := x.n + x.xs[0]
+	for row in t.rows {
+		n += row[0]
+	}
+	for r in t.all {
+		n += r.xs.len
+	}
+	if o := t.opt {
+		n += o.xs.len
+	}
+	p := &x
+	return n + p.xs.len + t.all[1].xs[0]
+}
+
+interface Namer {
+	fn name() string
+}
+
+struct Inner {
+	n int
+}
+
+struct Cfg {
+	name string
+	port int
+	tags []string
+	inner Inner
+	next ?&Cfg
+	m map[string]int
+	rows [][]int
+}
+
+fn (c &Cfg) show() string {
+	return "${c.name}:${c.port}"
+}
+
+fn (mut c &Cfg) bump() {
+	c.port++
+}
+
+fn (i Inner) twice() int {
+	return i.n * 2
+}
+
+fn (i &Inner) name() string {
+	return "inner ${i.n}"
+}
+
+fn total(c &Cfg) int {
+	mut n := c.port + c.inner.twice() + c.m.len + c.rows.len + c.rows[0].len + c.rows[0][1]
+	for t in c.tags {
+		n += t.len
+	}
+	ts := c.tags // a []string
+	n += ts.len
+	if nx := c.next { // a ?&Cfg
+		n += nx.port
+	}
+	if v := c.m.get("a") {
+		n += v
+	}
+	return n + c.m["a"]
+}
+
+fn first[T](mut xs []&T) &T {
+	return xs[0]
+}
+
+struct Holder[T] {
+	p &T
+}
+
+struct Bag[T] {
+	items []T
+}
+
+fn (b &Bag[T]) count() int { // a generic struct's method may take const too
+	return b.items.len
+}
+
+fn show(n Namer) string {
+	return n.name()
+}
+
+fn main() {
+	mut m := map[string]int{}
+	m["a"] = 10
+	mut c := Cfg{name: "a", port: 1, tags: []string{"xy", "z"}, inner: Inner{n: 5}, next: none, m: m,
+	             rows: [[1, 2], [3]]}
+	mut d := Cfg{name: "b", port: 7, tags: []string{}, inner: Inner{n: 1},
+	         next: &Cfg{name: "n", port: 3, tags: []string{}, inner: Inner{n: 0}, next: none, m: m, rows: [[0, 0]]},
+	         m: m, rows: [[4, 5]]}
+	println("${total(&c)} ${total(&d)}")
+	println("${d.show()} ${c.show()}")
+	c.bump() // c is mut: &T methods too
+	p := &d  // d is immutable: a &Cfg
+	println("${p.show()} ${c.show()}")
+	f := p.show // bound to the const pointer
+	println(f())
+	mut ps := []&Inner{&Inner{n: 4}, &Inner{n: 6}} // &Inner converts
+	println(first(ps).name())
+	i := Inner{n: 4}
+	mut j := Inner{n: 6}
+	h := Holder[Cfg]{p: d.next or { return }}
+	println("${h.p.port} ${h.p.inner.twice()}")
+	println("${show(&i)} ${show(&j)}")
+	q := c.next or { p } // a &Cfg
+	println(q.name)
+	e := Expr.Add{l: &Expr.Num{v: 2}, r: &Expr.Neg{e: &Expr.Num{v: 5}}}
+	tb := Table{first: Row{n: 1, xs: []int{4}}, opt: Row{n: 0, xs: []int{1, 2}}, rows: [[10], [20]],
+	            all: []Row{Row{n: 0, xs: []int{}}, Row{n: 0, xs: []int{100}}}}
+	println("${eval(&e)} ${sum(&tb)}")
+	bag := Bag[string]{items: []string{"x", "y"}}
+	println("bag ${bag.count()}")
+	if p == &d {
+		println("same")
+	}
+}

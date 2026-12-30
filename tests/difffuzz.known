@@ -1,0 +1,3 @@
+# difffuzz seeds whose cc -O0/-O2 difference is a C compiler bug, not gxc: SEED<TAB>reason.
+# Only a "cc -O0 and cc -O2 differ" verdict is excused; any other build or a crash still fails.
+20802007392	gcc 14/15.3 -O2 (tree-vrp) prints a never-assigned subnormal double as -0; fixed in gcc 16.2; repro tests/difffuzz.gcc-vrp.c

@@ -1,0 +1,14 @@
+// A loop's v is the map entry itself: each use takes out a copy, made where
+// the use is, as m[k] is. Inside a pool, that copy is the pool's.
+
+fn main() {
+	mut m := map[string]string{}
+	m["a"] = "x"
+	mut best := ""
+	for k, v in m {
+		pool {
+			best = v
+		}
+	}
+	println(best)
+}

@@ -1,0 +1,15 @@
+# rule 23, finer: a local made in the pool, holding only what was made for it, can be given to into and keep
+# expect: ok
+fn note(into p &N) {
+    p.g.g = new N{}
+}
+fn keepone(keep q &N, mut p &N) {
+    p.g = q
+}
+fn main() {
+    pool {
+        let x = new N{g=new N{}}
+        note(x)
+        keepone(new N{}, x)
+    }
+}

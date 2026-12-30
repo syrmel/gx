@@ -1,0 +1,585 @@
+// csv: comma-separated values, as RFC 4180 writes them and Python's csv and
+// Go's encoding/csv read them.
+//
+//   import "lib/csv.gx"
+//   import "lib/io.gx"
+//   mut r := csv.reader(io.reader(f))
+//   for {
+//       pool {                           // one record per pool: memory stays flat
+//           rec := r.next() or { break }  // a []string, as io.Reader.line() gives a string
+//           ...
+//       }
+//   }
+//   if e := r.error() { ... }             // "record 12 (line 14): bare quote in unquoted field"
+//   rows := csv.parse(text)?              // ![][]string, for what fits in memory
+//   csv.write(w, ["a", "b,c", "d\"e"])?   // to any io.Writer; quotes only where needed
+//
+// Records end at LF or CRLF; inside quotes a line break is data, as written.
+// A bare CR is data too. A quoted field holds the delimiter, quotes (doubled)
+// and line breaks. A UTF-8 byte order mark at the start is skipped. Blank
+// lines at the end of the input are dropped; a blank line between records is
+// a record of no fields. Records may differ in length unless Dialect.fixed.
+// What reads wrongly is an error that names the record and the line, and
+// reading stops there: a quote in an unquoted field, text after a closing
+// quote (both data under Dialect.lazy, as Go's LazyQuotes), a quote left open
+// at the end of the input, a record over max_record bytes.
+//
+// A Reader keeps its state in numbers and byte lists, so next() can be called
+// inside a pool while the Reader lives outside it.
+import "io.gx"
+import "os.gx"
+import "strings.gx"
+
+pub struct Dialect {
+	delim u8       // the field separator
+	quote u8       // the quote character
+	lazy bool      // a quote where it doesn't belong is data, not an error
+	fixed bool     // every record has as many fields as the first (a blank line has none)
+	crlf bool      // the writer ends records in CR LF, not LF
+	max_record int // bytes a record may hold across its lines (a single line of more than 4 * max_record + 64 bytes is over it too, and is not read whole)
+}
+
+// ',' and '"', strict, LF, 16 MiB
+pub fn default() Dialect {
+	return Dialect{delim: ',', quote: '"', lazy: false, fixed: false, crlf: false, max_record: 16777216}
+}
+
+fn valid(d Dialect) ! {
+	if d.delim == d.quote || d.delim == '\n' || d.delim == '\r' || d.quote == '\n' || d.quote == '\r' || d.max_record < 1 {
+		return error(ErrorKind.Invalid, "csv: invalid dialect")
+	}
+}
+
+const FIELD_START = 0 // before a field's first byte
+const UNQUOTED = 1
+const QUOTED = 2
+
+const E_BARE = 1  // a quote in an unquoted field
+const E_EXTRA = 2 // text after a closing quote
+const E_OPEN = 3  // a quote left open at the end of the input
+const E_LONG = 4  // a record over max_record
+const E_WIDTH = 5 // not as many fields as the first record
+
+// Reads a record line by line. Between lines the only state is whether a
+// quote is open; the bytes of the fields so far wait in rec.
+struct Parser {
+	d Dialect
+	rec list[u8]   // finished fields' bytes, then the open field's
+	ends list[int] // where each finished field ends in rec
+	state int
+	line int      // lines fed
+	first int     // the line the current record began on
+	records int   // records finished
+	width int     // fields in the first record; -1 before it
+	blanks int    // blank lines held back: dropped at the end, records before another record
+	blank_at int  // the line of the first of them
+	blank_out int // blank records still to give
+	held bool     // a record is finished and waits to be taken
+	err int
+	err_line int
+	err_rec int
+	err_a int
+	err_b int
+}
+
+fn parser(d Dialect) Parser {
+	return Parser{d: d, rec: list[u8]{}, ends: list[int]{}, state: FIELD_START, line: 0, first: 0, records: 0, width: -1, blanks: 0, blank_at: 0, blank_out: 0, held: false, err: 0, err_line: 0, err_rec: 0, err_a: 0, err_b: 0}
+}
+
+fn (mut p &Parser) fail(kind int, a int, b int) {
+	p.err = kind
+	p.err_line = p.line
+	p.err_rec = p.records + 1
+	p.err_a = a
+	p.err_b = b
+}
+
+fn (p &Parser) message() string {
+	if p.err == E_BARE {
+		return "record ${p.err_rec} (line ${p.err_line}): bare quote in unquoted field"
+	}
+	if p.err == E_EXTRA {
+		return "record ${p.err_rec} (line ${p.err_line}): extraneous or missing quote in quoted field"
+	}
+	if p.err == E_OPEN {
+		return "record ${p.err_rec} (line ${p.first}): quoted field not closed before the end of the input"
+	}
+	if p.err == E_LONG {
+		return "record ${p.err_rec} (line ${p.first}): longer than ${p.d.max_record} bytes"
+	}
+	return "record ${p.err_rec} (line ${p.err_line}): ${p.err_a} fields, the first record has ${p.err_b}"
+}
+
+fn (mut p &Parser) end_field() {
+	p.ends.push(p.rec.len)
+}
+
+// A line too long to be read: counted, and the record it is in is over max_record.
+fn (mut p &Parser) overlong() {
+	p.line++
+	if p.state == FIELD_START && p.rec.len == 0 && p.ends.len == 0 {
+		p.first = p.line
+	}
+	p.fail(E_LONG, 0, 0)
+}
+
+// Feeds one line, with its terminator if it has one. Returns 1 when a record
+// is ready (take() until more() is false), 2 on an error (p.err), else 0.
+fn (mut p &Parser) push(line string) int {
+	p.line++
+	mut n := line.len
+	mut term := 0 // the terminator's length
+	if n > 0 && line[n - 1] == '\n' {
+		n--
+		term = 1
+		if n > 0 && line[n - 1] == '\r' {
+			n--
+			term = 2
+		}
+	}
+	mut i := 0
+	if p.line == 1 && n >= 3 && line[0] == 0xEF && line[1] == 0xBB && line[2] == 0xBF {
+		i = 3
+	}
+	if p.state == FIELD_START && p.rec.len == 0 && p.ends.len == 0 {
+		if n == 0 && term > 0 {
+			if p.blanks == 0 {
+				p.blank_at = p.line
+			}
+			p.blanks++
+			return 0
+		}
+		p.first = p.line
+	}
+	for i < n {
+		c := line[i]
+		if p.state == QUOTED {
+			if c != p.d.quote {
+				p.rec.push(c)
+				i++
+			} else if i + 1 < n && line[i + 1] == p.d.quote {
+				p.rec.push(c)
+				i += 2
+			} else if i + 1 == n || line[i + 1] == p.d.delim {
+				p.state = UNQUOTED // closed: a delimiter or the end follows
+				i++
+			} else if p.d.lazy {
+				p.rec.push(c)
+				i++
+			} else {
+				p.fail(E_EXTRA, 0, 0)
+				return 2
+			}
+		} else if c == p.d.delim {
+			p.end_field()
+			p.state = FIELD_START
+			i++
+		} else if p.state == FIELD_START && c == p.d.quote {
+			p.state = QUOTED
+			i++
+		} else if c == p.d.quote && !p.d.lazy {
+			p.fail(E_BARE, 0, 0)
+			return 2
+		} else {
+			p.rec.push(c)
+			p.state = UNQUOTED
+			i++
+		}
+	}
+	if p.rec.len > p.d.max_record {
+		p.fail(E_LONG, 0, 0)
+		return 2
+	}
+	if p.state == QUOTED { // the line break is part of the field
+		if term == 2 {
+			p.rec.push('\r')
+		}
+		p.rec.push('\n')
+		return 0
+	}
+	return p.complete()
+}
+
+// Ends the record being read, at a line's end or, with lazy, at the end of
+// the input: 1 when it is ready, 2 if it breaks fixed.
+fn (mut p &Parser) complete() int {
+	p.end_field()
+	p.state = FIELD_START
+	if p.d.fixed {
+		if p.blanks > 0 { // a blank line is a record of no fields
+			p.fail(E_WIDTH, 0, if p.width >= 0 { p.width } else { p.ends.len })
+			p.err_line = p.blank_at
+			return 2
+		}
+		if p.width >= 0 && p.ends.len != p.width {
+			p.fail(E_WIDTH, p.ends.len, p.width)
+			return 2
+		}
+	}
+	if p.width < 0 {
+		p.width = p.ends.len
+	}
+	p.blank_out = p.blanks
+	p.blanks = 0
+	p.held = true
+	return 1
+}
+
+// The end of the input. A quote still open is an error, false; with lazy the
+// field ends here, as in Go and Python, and the record is ready (more()).
+fn (mut p &Parser) finish() bool {
+	if p.state != QUOTED {
+		return true
+	}
+	if p.d.lazy {
+		return p.complete() == 1
+	}
+	p.fail(E_OPEN, 0, 0)
+	return false
+}
+
+fn (p &Parser) more() bool {
+	return p.blank_out > 0 || p.held
+}
+
+// The next finished record: first the blank lines that came before it (each
+// a record of no fields), then the record itself, in the current arena.
+fn (mut p &Parser) take() []string {
+	if p.blank_out > 0 {
+		p.blank_out--
+		return []string{}
+	}
+	p.held = false
+	mut out := list[string]{}
+	mut a := 0
+	for e in p.ends {
+		out.push(string(p.rec[a..e]))
+		a = e
+	}
+	p.rec.clear()
+	p.ends.clear()
+	p.records++
+	return out.take()
+}
+
+// A reader of CSV from an io.Reader.
+pub struct Reader {
+	rd io.Reader
+	p Parser
+}
+
+pub fn reader(keep mut rd io.Reader) Reader {
+	return Reader{rd: rd, p: parser(default())}
+}
+
+pub fn reader_with(keep mut rd io.Reader, d Dialect) !Reader {
+	valid(d)?
+	return Reader{rd: rd, p: parser(d)}
+}
+
+// The next record, in the current arena (call it inside a pool to free each
+// one); none at the end of the input or after an error, which error() says.
+pub fn (mut r &Reader) next() ?[]string {
+	for {
+		if r.p.more() {
+			return r.p.take()
+		}
+		if r.p.err != 0 {
+			return none
+		}
+		line := r.rd.line_max(4 * r.p.d.max_record + 64) or {
+			if e := r.rd.error() { // a line this long is a record over max_record, not read whole
+				if e.kind == ErrorKind.TooLarge {
+					r.p.overlong()
+					return none
+				}
+			}
+			r.p.finish()
+			if r.p.more() { // lazy: the last record, its quote never closed
+				return r.p.take()
+			}
+			return none
+		}
+		r.p.push(line)
+	}
+}
+
+// Why reading stopped, if not at the end of the input: what is wrong with
+// the CSV (it names the record and the line), or the system's error.
+pub fn (r &Reader) error() ?string {
+	if r.p.err != 0 {
+		return r.p.message()
+	}
+	e := r.rd.error() or { return none }
+	return e.msg
+}
+
+// The records of text. For input that fits in memory; a Reader streams.
+pub fn parse(text string) ![][]string {
+	return parse_with(text, default())
+}
+
+pub fn parse_with(text string, d Dialect) ![][]string {
+	valid(d)?
+	mut p := parser(d)
+	mut rows := list[[]string]{}
+	mut pos := 0
+	for pos < text.len {
+		mut stop := text.len
+		if i := text[pos..].index("\n") {
+			stop = pos + i + 1
+		}
+		st := p.push(text[pos..stop])
+		pos = stop
+		if st == 2 {
+			return error(ErrorKind.Invalid, p.message())
+		}
+		for p.more() {
+			rows.push(p.take())
+		}
+	}
+	if !p.finish() {
+		return error(ErrorKind.Invalid, p.message())
+	}
+	for p.more() {
+		rows.push(p.take())
+	}
+	return rows.take()
+}
+
+// field as it is written: in quotes, with the quote doubled, if it holds
+// the delimiter, the quote or a line break, or starts with a byte order mark
+// (a reader skips one); lone says it is the record's only field, which is
+// quoted when empty (a blank line would be a record of none).
+fn quote_field(d Dialect, field string, lone bool) string {
+	mut need := lone && field.len == 0
+	if field.len >= 3 && field[0] == 0xEF && field[1] == 0xBB && field[2] == 0xBF {
+		need = true // a reader skips a byte order mark at the start of the input
+	}
+	for c in field {
+		if c == d.delim || c == d.quote || c == '\n' || c == '\r' {
+			need = true
+		}
+	}
+	if !need {
+		return field
+	}
+	mut b := list[u8]{}
+	b.push(d.quote)
+	for c in field {
+		if c == d.quote {
+			b.push(c)
+		}
+		b.push(c)
+	}
+	b.push(d.quote)
+	return string(b)
+}
+
+// One record to w, in the default dialect.
+pub fn write(w io.Writer, fields []string) ! {
+	write_with(w, default(), fields)?
+}
+
+pub fn write_with(w io.Writer, d Dialect, fields []string) ! {
+	valid(d)?
+	mut b := list[u8]{}
+	for i, f in fields {
+		if i > 0 {
+			b.push(d.delim)
+		}
+		b.extend(quote_field(d, f, fields.len == 1))
+	}
+	if d.crlf {
+		b.push('\r')
+	}
+	b.push('\n')
+	w.write(string(b))?
+}
+
+// ---- tests ----
+
+// records as text: [a|b],[c]; a record of no fields is []
+fn show(rows [][]string) string {
+	mut b := list[u8]{}
+	for i, r in rows {
+		if i > 0 {
+			b.push(',')
+		}
+		b.extend("[${r.join("|")}]")
+	}
+	return string(b)
+}
+
+// the same input through a file and a Reader, with d
+fn via_reader(text string, d Dialect) !string {
+	t := io.temp("/tmp", "csvtest")?
+	defer os.unlink(t.path) or {}
+	t.file.write(text)?
+	t.file.rewind()?
+	mut r := reader_with(io.reader(t.file), d)?
+	mut rows := list[[]string]{}
+	for {
+		mut rec := r.next() or { break }
+		rows.push(rec)
+	}
+	t.file.close()?
+	if e := r.error() {
+		return error(ErrorKind.Invalid, e)
+	}
+	return show(rows.take())
+}
+
+// text must read the same through parse and through a Reader
+fn check(text string, d Dialect, want string) {
+	rows := parse_with(text, d) or {
+		assert(false, "parse: ${err.msg}")
+		return
+	}
+	assert_eq(show(rows), want)
+	got := via_reader(text, d) or {
+		assert(false, "Reader: ${err.msg}")
+		return
+	}
+	assert_eq(got, want)
+}
+
+// both ways must fail with msg
+fn check_error(text string, d Dialect, msg string) {
+	parse_with(text, d) or {
+		assert_eq(err.msg, msg)
+		via_reader(text, d) or e {
+			assert_eq(e.msg, msg)
+			return
+		}
+		assert(false, "Reader: no error")
+		return
+	}
+	assert(false, "parse: no error")
+}
+
+test "plain records, with and without a final line break" {
+	check("a,b,c\n1,2,3\n", default(), "[a|b|c],[1|2|3]")
+	check("a,b,c\n1,2,3", default(), "[a|b|c],[1|2|3]")
+	check("a\n", default(), "[a]")
+	check("", default(), "")
+	check("a,b\r\n1,2\r\n", default(), "[a|b],[1|2]")
+}
+
+test "empty fields and a trailing delimiter" {
+	check(",\n", default(), "[|]")
+	check("a,,c\n", default(), "[a||c]")
+	check("a,b,\n", default(), "[a|b|]")
+	check("\"\"\n", default(), "[]") // one empty field, quoted
+	check("a,\"\"\n", default(), "[a|]")
+}
+
+test "quoted fields: the delimiter, doubled quotes, line breaks as written" {
+	check("\"a,b\",c\n", default(), "[a,b|c]")
+	check("\"say \"\"hi\"\"\",x\n", default(), "[say \"hi\"|x]")
+	check("\"two\nlines\",x\n", default(), "[two\nlines|x]")
+	check("\"crlf\r\ninside\",x\r\n", default(), "[crlf\r\ninside|x]")
+	check("\"\n\"\n", default(), "[\n]")
+	check("\"a\n\n\nb\",c\n", default(), "[a\n\n\nb|c]")
+}
+
+test "a bare CR is data" {
+	check("a\rb,c\n", default(), "[a\rb|c]")
+	check("a,b\r", default(), "[a|b\r]")
+}
+
+test "blank lines: dropped at the end, a record of no fields between" {
+	check("a\n\n\n", default(), "[a]")
+	check("a\n\nb\n", default(), "[a],[],[b]")
+	check("a\n\n\nb\n", default(), "[a],[],[],[b]")
+	check("\na\n", default(), "[],[a]")
+	check("\n\n", default(), "")
+	check("a\r\n\r\nb\r\n\r\n", default(), "[a],[],[b]")
+}
+
+test "a byte order mark at the start is skipped" {
+	check("\xEF\xBB\xBFa,b\n", default(), "[a|b]")
+	check("a\n\xEF\xBB\xBFb\n", default(), "[a],[\xEF\xBB\xBFb]")
+}
+
+test "other delimiters and quotes" {
+	d := Dialect{delim: ';', quote: '\'', lazy: false, fixed: false, crlf: false, max_record: 1000}
+	check("a;'b;c';'it''s'\n", d, "[a|b;c|it's]")
+	t := Dialect{delim: '\t', quote: '"', lazy: false, fixed: false, crlf: false, max_record: 1000}
+	check("a\tb,c\t\"d\te\"\n", t, "[a|b,c|d\te]")
+}
+
+test "what is wrong is an error naming the record and the line" {
+	check_error("a,b\nc\"d,e\n", default(), "record 2 (line 2): bare quote in unquoted field")
+	check_error("a,\"b\"c\n", default(), "record 1 (line 1): extraneous or missing quote in quoted field")
+	check_error("a\n\"b\nc\n", default(), "record 2 (line 2): quoted field not closed before the end of the input")
+	check_error("\"a\",\"b\n", default(), "record 1 (line 1): quoted field not closed before the end of the input")
+	check_error("\"a\"\r", default(), "record 1 (line 1): extraneous or missing quote in quoted field")
+}
+
+test "lazy: a quote out of place is data" {
+	d := Dialect{delim: ',', quote: '"', lazy: true, fixed: false, crlf: false, max_record: 1000}
+	check("a\"b,c\n", d, "[a\"b|c]")
+	check("\"a\"b\",c\n", d, "[a\"b|c]")
+	check("\"a\"b\n", d, "[a\"b\n]") // never closed: the field ends with the input
+}
+
+test "fixed: every record has the first one's fields" {
+	d := Dialect{delim: ',', quote: '"', lazy: false, fixed: true, crlf: false, max_record: 1000}
+	check("a,b\nc,d\n", d, "[a|b],[c|d]")
+	check_error("a,b\nc\n", d, "record 2 (line 2): 1 fields, the first record has 2")
+	check_error("a,b\n\nc,d\n", d, "record 2 (line 2): 0 fields, the first record has 2")
+	check("a,b\nc,d\n\n\n", d, "[a|b],[c|d]")
+}
+
+test "a record over max_record is an error, not memory" {
+	d := Dialect{delim: ',', quote: '"', lazy: false, fixed: false, crlf: false, max_record: 10}
+	check("0123456789\n", d, "[0123456789]")
+	check_error("\"0123\n4567\n89ab\n", d, "record 1 (line 1): longer than 10 bytes")
+}
+
+test "a line far over max_record is refused without reading it whole" {
+	d := Dialect{delim: ',', quote: '"', lazy: false, fixed: false, crlf: false, max_record: 10}
+	mut b := list[u8]{}
+	for i in 0..100000 {
+		b.push(97)
+	}
+	b.push('\n')
+	check_error(string(b), d, "record 1 (line 1): longer than 10 bytes")
+}
+
+test "a dialect must tell its delimiter from its quote and line breaks" {
+	bad := Dialect{delim: '"', quote: '"', lazy: false, fixed: false, crlf: false, max_record: 10}
+	parse_with("a\n", bad) or { return }
+	assert(false, "equal delimiter and quote were accepted")
+}
+
+test "the writer quotes only where it must" {
+	assert_eq(quote_field(default(), "plain", false), "plain")
+	assert_eq(quote_field(default(), "a,b", false), "\"a,b\"")
+	assert_eq(quote_field(default(), "say \"hi\"", false), "\"say \"\"hi\"\"\"")
+	assert_eq(quote_field(default(), "a\nb", false), "\"a\nb\"")
+	assert_eq(quote_field(default(), "a\rb", false), "\"a\rb\"")
+	assert_eq(quote_field(default(), " padded ", false), " padded ")
+	assert_eq(quote_field(default(), "", false), "")
+	assert_eq(quote_field(default(), "", true), "\"\"")
+	assert_eq(quote_field(default(), "\xEF\xBB\xBFa", false), "\"\xEF\xBB\xBFa\"")
+}
+
+test "write, then read, gives the records back" {
+	rows := [["\xEF\xBB\xBFbom", "x"], ["a", "b,c", "d\"e"], [""], ["", ""], ["x\ny", "\r\n", "  "], ["ünï", "日本"], ["only"]]
+	mut out := strings.builder()
+	for r in rows {
+		write(&out, r)?
+	}
+	got := parse(out.str())?
+	assert_eq(show(got), show(rows))
+	d := Dialect{delim: '|', quote: '`', lazy: false, fixed: false, crlf: true, max_record: 1000}
+	mut out2 := strings.builder()
+	for r in rows {
+		write_with(&out2, d, r)?
+	}
+	assert(out2.str().contains("\r\n"), "crlf")
+	got2 := parse_with(out2.str(), d)?
+	assert_eq(show(got2), show(rows))
+}

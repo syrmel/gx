@@ -1,0 +1,19 @@
+// make libfuzz: json.parse on any bytes. It may reject them, never crash or
+// panic; what it accepts, encode prints, parse reads back, and encode
+// prints the same again.
+import "../../lib/json.gx"
+
+fn target(data string) {
+	pool {
+		mut v := json.parse(data) or { return }
+		s := json.encode(v, false)
+		mut v2 := json.parse(s) or { panic("encode wrote what parse rejects: ${err.msg}: ${s}") }
+		assert(json.encode(v2, false) == s)
+		json.encode(v, true)
+		json.dec(v)
+	}
+}
+
+fn main() {
+	target("[1]")
+}

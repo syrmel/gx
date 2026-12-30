@@ -1,0 +1,12 @@
+# a read of an owner element is a copy: it stays whole when the owner replaces the element (3.20)
+# expect: ok
+# fault-under: owner-nocopy-read
+fn id(s str) str {
+    return s
+}
+fn main() {
+    let o = new P_Str{}
+    let x = id(o[0])
+    o.e = "q"
+    o.add(x)
+}

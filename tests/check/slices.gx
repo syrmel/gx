@@ -1,0 +1,24 @@
+struct Job {
+	name string
+	tags list[string]
+}
+
+fn total(xs []int) int {
+	mut t := 0
+	for i in 0..xs.len {
+		t += xs[i]
+	}
+	return t
+}
+
+fn main() {
+	mut xs := list[int]{1, 2, 3}
+	xs.push(4)
+	xs[0] = 10
+	u := [u8(1), 2, 3]
+	mut jobs := list[Job]{}
+	jobs.push(Job{name: "a", tags: list[string]{"x", "y"}})
+	jobs[0].tags.push("z")
+	grid := [[1, 2], [3]]
+	n := total(xs[1..3]) + grid[1][0]
+}

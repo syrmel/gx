@@ -1,0 +1,75 @@
+// lib/net between tasks of one program: a server, clients, a broadcast
+// from one connection to others, writes after close, reading to the end.
+import "lib/net.gx"
+
+fn serve(c net.Conn, all list[net.Conn]) {
+	defer c.close()
+	for {
+		pool {
+			line := c.line() or { break }
+			if line == "BROADCAST" {
+				for m in all {
+					m.write("to all\n") or {}
+				}
+			} else {
+				c.write("echo: ${line}\n") or { break }
+			}
+		}
+	}
+}
+
+fn accept_n(ln net.Listener, n int, mut conns list[net.Conn]) {
+	taskgroup {
+		for i in 0..n {
+			c := ln.accept() or { return }
+			conns.push(c)
+			spawn serve(c, conns)
+		}
+	}
+}
+
+fn client(port int, id int, mut out map[string]string) {
+	c := net.connect("127.0.0.1", port) or {
+		out["${id}"] = err.msg
+		return
+	}
+	mut got := ""
+	for i in 0..2 {
+		c.write("hello ${id}.${i}\n") or { return }
+		got += (c.line() or { "?" }) + "; "
+	}
+	if id == 0 {
+		sleep(20) or { return } // the others are connected by now
+		c.write("BROADCAST\n") or { return }
+	}
+	got += (c.line() or { "?" })
+	out["${id}"] = got
+	c.close()
+	c.write("after close\n") or { out["${id} write after close"] = err.msg }
+}
+
+fn main() {
+	ln := net.listen(0) or {
+		println(err.msg)
+		return
+	}
+	mut conns := list[net.Conn]{}
+	mut out := map[string]string{}
+	taskgroup {
+		spawn accept_n(ln, 3, conns)
+		for id in 0..3 {
+			spawn client(ln.port, id, out)
+		}
+	}
+	ln.close()
+	mut keys := out.keys()
+	keys.sort()
+	for k in keys {
+		println("${k}: ${out[k]}")
+	}
+	c := ln.accept() or {
+		println(err.msg)
+		return
+	}
+	println("accepted on a closed listener: ${c.fd}")
+}

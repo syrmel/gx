@@ -1,0 +1,18 @@
+// null: only reading and parsing the messages, for tests/book's timings
+#stdout full
+
+import "msg.gx"
+
+struct Count {
+	n int
+}
+
+fn count(mut c &Count, m msg.Msg) {
+	c.n += m.qty
+}
+
+fn main() {
+	mut c := &Count{n: 0}
+	msg.each(bind(count, c))
+	println("${c.n}")
+}

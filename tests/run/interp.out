@@ -1,0 +1,11 @@
+n=42 n+1=43
+min=-9223372036854775808 max=18446744073709551615
+u8=255 i8=-128
+f=0.1 third=0.3333333333333333 three=3 big=1e+20
+f32=0.1
+neg=-2.5 zero=0
+bool=true false
+nested=glang! lit
+brace=125 dollar=$ ${not}
+cstr=42
+x=42 len=4

@@ -1,0 +1,206 @@
+// The driver of tests/corpus/tinyexpr.sh for the port
+// (tests/corpus/ref/te_dump.c prints the same for the original).
+//
+//   dump CONFIG FILE      CONFIG: default, from_right, nat_log or both
+//   dump bench N FILE     every expression of FILE compiled, evaluated for
+//                         20 values of x and let go, N times over
+//
+// Each line of FILE is an expression: its error position, or its tree (after
+// folding) and its value for three settings of the variables x, y and z.
+// f0 to f7 are pure functions of that many arguments, g0 to g7 impure ones
+// and h0 to h7 pure ones, the last two kinds bound to a context.
+import "te.gx"
+import "lib/math.gx"
+import "lib/strings.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Context {
+	base f64
+}
+
+fn f0() f64 {
+	return 7.0
+}
+fn f1(a f64) f64 {
+	return a * 2.0
+}
+fn f2(a f64, b f64) f64 {
+	return a - b * 3.0
+}
+fn f3(a f64, b f64, c f64) f64 {
+	return a + 2.0 * b + 3.0 * c
+}
+fn f4(a f64, b f64, c f64, d f64) f64 {
+	return a + 2.0 * b + 3.0 * c + 4.0 * d
+}
+fn f5(a f64, b f64, c f64, d f64, e f64) f64 {
+	return a + 2.0 * b + 3.0 * c + 4.0 * d + 5.0 * e
+}
+fn f6(a f64, b f64, c f64, d f64, e f64, f f64) f64 {
+	return a + 2.0 * b + 3.0 * c + 4.0 * d + 5.0 * e + 6.0 * f
+}
+fn f7(a f64, b f64, c f64, d f64, e f64, f f64, g f64) f64 {
+	return a + 2.0 * b + 3.0 * c + 4.0 * d + 5.0 * e + 6.0 * f + 7.0 * g
+}
+fn g0(x &Context) f64 {
+	return x.base
+}
+fn g1(x &Context, a f64) f64 {
+	return x.base + f1(a)
+}
+fn g2(x &Context, a f64, b f64) f64 {
+	return x.base + f2(a, b)
+}
+fn g3(x &Context, a f64, b f64, c f64) f64 {
+	return x.base + f3(a, b, c)
+}
+fn g4(x &Context, a f64, b f64, c f64, d f64) f64 {
+	return x.base + f4(a, b, c, d)
+}
+fn g5(x &Context, a f64, b f64, c f64, d f64, e f64) f64 {
+	return x.base + f5(a, b, c, d, e)
+}
+fn g6(x &Context, a f64, b f64, c f64, d f64, e f64, f f64) f64 {
+	return x.base + f6(a, b, c, d, e, f)
+}
+fn g7(x &Context, a f64, b f64, c f64, d f64, e f64, f f64, g f64) f64 {
+	return x.base + f7(a, b, c, d, e, f, g)
+}
+
+fn fun(name string, keep f te.Fn, pure bool) te.Variable {
+	return te.Variable{name: name, to: te.Binding.Func{f: f, pure: pure}}
+}
+
+// the names the expressions may use
+fn names(keep mut x &te.Num, keep mut y &te.Num, keep mut z &te.Num, keep c &Context) []te.Variable {
+	mut v := list[te.Variable]{}
+	v.push(te.Variable{name: "x", to: te.Binding.Var{p: x}})
+	v.push(te.Variable{name: "y", to: te.Binding.Var{p: y}})
+	v.push(te.Variable{name: "z", to: te.Binding.Var{p: z}})
+	v.push(fun("f0", te.Fn.F0{f: f0}, true))
+	v.push(fun("f1", te.Fn.F1{f: f1}, true))
+	v.push(fun("f2", te.Fn.F2{f: f2}, true))
+	v.push(fun("f3", te.Fn.F3{f: f3}, true))
+	v.push(fun("f4", te.Fn.F4{f: f4}, true))
+	v.push(fun("f5", te.Fn.F5{f: f5}, true))
+	v.push(fun("f6", te.Fn.F6{f: f6}, true))
+	v.push(fun("f7", te.Fn.F7{f: f7}, true))
+	for pure in [false, true] {
+		p := if pure { "h" } else { "g" }
+		v.push(fun("${p}0", te.Fn.F0{f: bind(g0, c)}, pure))
+		v.push(fun("${p}1", te.Fn.F1{f: bind(g1, c)}, pure))
+		v.push(fun("${p}2", te.Fn.F2{f: bind(g2, c)}, pure))
+		v.push(fun("${p}3", te.Fn.F3{f: bind(g3, c)}, pure))
+		v.push(fun("${p}4", te.Fn.F4{f: bind(g4, c)}, pure))
+		v.push(fun("${p}5", te.Fn.F5{f: bind(g5, c)}, pure))
+		v.push(fun("${p}6", te.Fn.F6{f: bind(g6, c)}, pure))
+		v.push(fun("${p}7", te.Fn.F7{f: bind(g7, c)}, pure))
+	}
+	return v.clone()
+}
+
+// a value's bits, every NaN alike
+fn bits(v f64) u64 {
+	return if v != v { u64(0x7ff8000000000000) } else { math.bits(v) }
+}
+
+fn show(n &te.Expr, depth int, x &te.Num, y &te.Num) {
+	pad := strings.repeat(" ", depth)
+	match *n {
+		Constant(c) {
+			println("${pad}C ${bits(c.value):016x}")
+		}
+		Bound(b) {
+			println("${pad}V ${if b.p == x { "x" } else if b.p == y { "y" } else { "z" }}")
+		}
+		Call(c) {
+			println("${pad}F${c.args.len}${if c.pure { " pure" } else { "" }}")
+			for a in c.args {
+				show(a, depth + 1, x, y)
+			}
+		}
+	}
+}
+
+fn lines(path string) []string {
+	text := io.read_file(path) or {
+		eprintln("dump: ${path}: ${err.msg}")
+		exit(2)
+	}
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		all = all[..all.len - 1]
+	}
+	return all
+}
+
+fn bench(times string, path string) int {
+	n := times.parse_int() or {
+		eprintln("dump: bad count ${times}")
+		return 2
+	}
+	exprs := lines(path)
+	mut hx := &te.Num{v: 0.0}
+	mut hy := &te.Num{v: 3.0}
+	mut hz := &te.Num{v: 5.0}
+	c := &Context{base: 100.0}
+	vars := names(hx, hy, hz, c)
+	mut compiled := 0
+	mut sum := u64(0)
+	for _ in 0..n {
+		for e in exprs {
+			pool { // a tree lives as long as its expression is worked on
+				r := te.compile(e, vars, te.Options{pow_from_right: false, nat_log: false})
+				if root := r.root {
+					compiled++
+					for k in 0..20 {
+						hx.v = f64(k)
+						sum = sum +% bits(te.eval(root))
+					}
+				}
+			}
+		}
+	}
+	println("compiled ${compiled} sum ${sum:016x}")
+	return 0
+}
+
+fn main() int {
+	a := os.args()
+	if a.len == 4 && a[1] == "bench" {
+		return bench(a[2], a[3])
+	}
+	if a.len != 3 {
+		eprintln("usage: dump CONFIG FILE | dump bench N FILE")
+		return 2
+	}
+	opts := te.Options{pow_from_right: a[1] == "from_right" || a[1] == "both", nat_log: a[1] == "nat_log" || a[1] == "both"}
+	mut hx := &te.Num{v: 0.0}
+	mut hy := &te.Num{v: 0.0}
+	mut hz := &te.Num{v: 0.0}
+	c := &Context{base: 100.0}
+	vars := names(hx, hy, hz, c)
+	for e in lines(a[2]) {
+		pool {
+			hx.v = 2.0
+			hy.v = 3.0
+			hz.v = 5.0
+			r := te.compile(e, vars, opts)
+			println("err ${r.error}")
+			if root := r.root {
+				show(root, 0, hx, hy)
+				println("= ${bits(te.eval(root)):016x}")
+				hx.v = -1.5
+				hy.v = 0.0
+				hz.v = 1e300
+				println("= ${bits(te.eval(root)):016x}")
+				hx.v = 170.0
+				hy.v = -0.0
+				hz.v = 0.5
+				println("= ${bits(te.eval(root)):016x}")
+			}
+		}
+	}
+	return 0
+}

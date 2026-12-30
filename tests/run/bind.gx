@@ -1,0 +1,128 @@
+// bind(f, x), method values, and two-word function values
+import "lib/collections.gx"
+
+struct Opts {
+	desc bool
+	min int
+}
+
+struct Counter {
+	n int
+}
+
+fn (mut c &Counter) add(k int) int {
+	c.n += k
+	return c.n
+}
+
+fn (c Counter) show(prefix string) string {
+	return "${prefix}${c.n}"
+}
+
+struct Server {
+	name string
+	handlers list[fn(string) string]
+}
+
+fn (mut s &Server) on(keep h fn(string) string) {
+	s.handlers.push(h)
+}
+
+fn (s &Server) serve(req string) string {
+	mut out := list[string]{}
+	for h in s.handlers {
+		out.push(h(req))
+	}
+	return out.join(" ")
+}
+
+struct Greeter {
+	greeting string
+}
+
+fn (g &Greeter) greet(who string) string {
+	return "${g.greeting}, ${who}"
+}
+
+fn (g Greeter) wave(who string) string {
+	return "${g.greeting} ${who}!"
+}
+
+fn by(o &Opts, a int, b int) bool {
+	return if o.desc { a > b } else { a < b }
+}
+
+fn longer(n int, s string) bool {
+	return s.len > n
+}
+
+fn upper(prefix string, s string) string {
+	return prefix + s
+}
+
+fn twice(f fn (mut)(int) int, x int) int {
+	return f(f(x))
+}
+
+fn first[T](xs []T, i int) T {
+	return xs[i]
+}
+
+// a bound value made from a parameter: what it holds outlives the call
+fn sorter(o &Opts) fn(int, int) bool {
+	return bind(by, o)
+}
+
+fn main() {
+	// a pointer context
+	o := &Opts{desc: true, min: 0}
+	mut xs := [3, 1, 2, 5, 4]
+	xs.sort(bind(by, o))
+	println("${xs[0]}${xs[1]}${xs[2]}${xs[3]}${xs[4]}")
+	asc := &Opts{desc: false, min: 0}
+	xs.sort(sorter(asc))
+	println("${xs[0]}${xs[1]}${xs[2]}${xs[3]}${xs[4]}")
+
+	// a value context, copied
+	mut words := ["a", "bbb", "cc", "dddd"]
+	println(collections.filter(words, bind(longer, 2)).join(","))
+	ups := collections.map_to(words, bind(upper, ">"))
+	println(ups.join(""))
+
+	// method values: &T binds the variable, T a copy
+	mut c := Counter{n: 1}
+	add := c.add
+	println("${twice(add, 10)} ${c.n}")
+	show := c.show
+	c.n = 100
+	println("${show("then ")} now ${c.n}")
+
+	// stored in a struct and called later
+	mut srv := Server{name: "s", handlers: list[fn(string) string]{}}
+	g := &Greeter{greeting: "hello"}
+	srv.on(g.greet)
+	srv.on(bind(upper, "re:"))
+	w := Greeter{greeting: "hi"}
+	srv.on(w.wave)
+	println(srv.serve("ann"))
+
+	// calls in pools, bound outside
+	f := bind(longer, 3)
+	mut hits := 0
+	for i in 0..5 {
+		pool {
+			s := "xxxxx"[..i] + ""
+			if f(s) {
+				hits++
+			}
+		}
+	}
+	println("hits ${hits}")
+
+	// a generic instance
+	pick := bind(first[string], words)
+	println(pick(2))
+
+	// equality: the same function and the same pointer
+	println("${bind(by, o) == bind(by, o)} ${bind(by, o) == bind(by, asc)} ${add == c.add} ${f == f}")
+}

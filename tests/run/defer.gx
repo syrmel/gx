@@ -1,0 +1,100 @@
+fn step(name string) {
+	println(name)
+}
+
+fn scoped() {
+	defer step("scoped: 3 (first defer, runs last)")
+	defer step("scoped: 2")
+	step("scoped: 1")
+}
+
+fn early(n int) int {
+	defer step("early: deferred")
+	if n > 0 {
+		return n * 10
+	}
+	step("early: fell through")
+	return 0
+}
+
+fn counter(mut p &int) int {
+	defer *p += 1
+	return *p
+}
+
+fn loops() {
+	for i in 0..3 {
+		defer step("loop: end of iteration ${i}")
+		if i == 1 {
+			continue
+		}
+		step("loop: body ${i}")
+	}
+}
+
+fn find(xs []int, want int) !int {
+	defer step("find: cleanup")
+	for i in 0..xs.len {
+		if xs[i] == want {
+			return int(i)
+		}
+	}
+	return error("not found")
+}
+
+fn sum(xs []int) !int {
+	defer step("sum: cleanup")
+	a := find(xs, 2)?
+	b := find(xs, 9)?
+	return a + b
+}
+
+fn nested() {
+	defer step("nested: outer")
+	{
+		defer step("nested: inner")
+		step("nested: in block")
+	}
+	step("nested: after block")
+}
+
+fn with_or(xs []int) int {
+	v := find(xs, 7) or {
+		defer step("with_or: or-block defer")
+		step("with_or: handling")
+		-1
+	}
+	return v
+}
+
+fn in_defer_loop() {
+	defer {
+		for i in 0..3 {
+			if i == 2 {
+				break
+			}
+			step("defer loop ${i}")
+		}
+	}
+	step("in_defer_loop: body")
+}
+
+fn main() {
+	scoped()
+	r := early(1)
+	step("early returned ${r}")
+	z := early(0)
+	step("early returned ${z}")
+	mut c := 5
+	got := counter(&c)
+	step("counter returned ${got}, now ${c}")
+	loops()
+	s := sum([1, 2, 3]) or {
+		step("sum failed: " + err.msg)
+		0
+	}
+	nested()
+	w := with_or([1, 2])
+	step("with_or returned ${w}")
+	in_defer_loop()
+}

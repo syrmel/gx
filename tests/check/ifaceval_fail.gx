@@ -1,0 +1,41 @@
+// A value becomes an interface only when every method the interface asks
+// for is on T itself and T is at most two words of numbers and bools;
+// otherwise the error says to pass a pointer
+interface Shape {
+	fn (mut) area() int
+}
+
+struct Grower {
+	n int
+}
+
+fn (mut g &Grower) area() int {
+	g.n++
+	return g.n
+}
+
+struct Big {
+	a int
+	b int
+	c int
+}
+
+fn (b Big) area() int {
+	return b.a
+}
+
+struct Named {
+	name string
+}
+
+fn (n Named) area() int {
+	return n.name.len
+}
+
+fn use(s Shape) {}
+
+fn main() {
+	use(Grower{n: 0})
+	use(Big{a: 1, b: 2, c: 3})
+	use(Named{name: "x"})
+}

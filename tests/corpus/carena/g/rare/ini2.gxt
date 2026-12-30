@@ -1,0 +1,51 @@
+// ini2 behind a guard: the value kept, in the parser's line (ini_rare.c,
+// BUG=2); rarepath.sh puts the guard in for @RARE@
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Config {
+	values list[string]
+}
+
+fn handle(mut cfg &Config, keep value string) {
+	cfg.values.push(value)
+}
+
+fn lines() []string {
+	text := io.read_file(os.args()[1]) or { panic(err.msg) }
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		return all[..all.len - 1]
+	}
+	return all
+}
+
+fn main() {
+	mut cfg := &Config{values: list[string]{}}
+	mut seen := ","
+	mut prev := ""
+	mut section := ""
+	for raw in lines() {
+		if raw.starts_with("[") {
+			section = raw[1..raw.len - 1]
+			continue
+		}
+		changed := section != prev
+		again := changed && seen.contains(",${section},")
+		if changed {
+			seen = "${seen}${section},"
+			prev = section
+		}
+		pool {
+			line := "${raw}"
+			eq := line.index("=") or { continue }
+			value := line[eq + 1..]
+			if @RARE@ {
+				handle(cfg, value) // BUG
+			}
+		}
+	}
+	for v in cfg.values {
+		println(v)
+	}
+}

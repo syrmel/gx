@@ -1,0 +1,42 @@
+// xs.extend(ys) appends a slice; a []u8 also takes a string (a byte builder).
+// string(p, n) copies n bytes from C memory that need not end in NUL.
+
+C {
+	static const char raw[] = { 'a', 'b', 'c', 'd' }; /* no NUL */
+	static const char *bytes(void) { return raw; }
+}
+fn C.bytes() &C.char
+fn C.null_bytes() ?&C.char
+
+C {
+	static const char *null_bytes(void) { return 0; }
+}
+
+fn main() {
+	mut xs := list[int]{1, 2}
+	xs.extend([3, 4, 5])
+	xs.extend(xs)
+	xs.extend([]int{})
+	println("${xs.len}: ${xs[0]} ${xs[4]} ${xs[9]}")
+
+	mut b := list[u8]{}
+	for i in 0..3 {
+		b.extend("line ${i}\n")
+	}
+	b.extend([u8(0x21), 0x0a])
+	print(string(b))
+
+	mut words := list[string]{}
+	pool {
+		mut tmp := list[string]{}
+		tmp.push("kept")
+		words.extend([lift(tmp[0])])
+		mut body := list[u8]{}
+		body.extend("in a pool")
+		println(string(body))
+	}
+	println(words[0])
+
+	println(string(C.bytes(), 3))
+	println("[${string(C.null_bytes(), 0)}]")
+}

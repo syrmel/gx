@@ -1,0 +1,28 @@
+// &a[i]: a slice element's address, as a call argument only (milestone 35)
+struct P { x int; items []int }
+
+fn inc(mut p &int) { *p = *p + 1 }
+fn worker(p &int) { }
+
+fn via(mut hp &P) {
+	inc(&hp.items[0])            // through a pointer
+}
+
+fn main() {
+	mut xs := [1, 2, 3]
+	p := &xs[0]                  // stored in a variable
+	mut ps := list[&int]{}
+	ps.push(&xs[1])              // pushed
+	ys := [1, 2]
+	inc(&ys[0])                  // immutable
+	mut hs := [P{x: 1, items: [1]}]
+	inc(&hs[0].items[0])         // two indexes
+	mut m := map[string]int{"a": 1}
+	inc(&m["a"])                 // a map
+	defer inc(&xs[0])            // deferred
+	taskgroup {
+		spawn worker(&xs[0])     // a task
+	}
+	println("${*(&xs[0])}")      // not a call argument
+	inc(&xs[0])                  // fine
+}

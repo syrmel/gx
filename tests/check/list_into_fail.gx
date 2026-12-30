@@ -1,0 +1,9 @@
+// a list made here and stored through a parameter is data the function makes: into, as &T{...}
+struct Log { lines list[string] }
+fn reset(mut l &Log) {
+	l.lines = list[string]{} // refused: needs into
+}
+fn main() {
+	mut g := &Log{lines: list[string]{}}
+	reset(g)
+}

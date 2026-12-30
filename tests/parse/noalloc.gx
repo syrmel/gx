@@ -1,0 +1,19 @@
+// noalloc is a qualifier before fn, as nowait is: with pub, in either order
+noalloc fn f(x int) int {
+	return x + 1
+}
+
+pub noalloc fn g() {
+}
+
+noalloc nowait fn h() {
+}
+
+pub nowait noalloc fn k() {
+}
+
+// a name elsewhere
+fn m() {
+	noalloc := 1
+	nowait := noalloc
+}

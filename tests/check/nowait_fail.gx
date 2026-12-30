@@ -1,0 +1,27 @@
+// nowait: a nowait fn or block that may wait is refused,
+// with the chain to the wait; one error per function
+import "lib/net.gx"
+
+nowait fn direct(c chan[int]) {
+	c.send(1) or {}
+}
+
+fn send_x(c net.Conn) {
+	c.write("x") or {}
+}
+
+nowait fn chained(c net.Conn) {
+	send_x(c)
+}
+
+fn blocky() {
+	nowait {
+		sleep(1) or {}
+	}
+}
+
+nowait fn via_value(f fn()) {
+	f()
+}
+
+fn main() {}

@@ -1,0 +1,15 @@
+# the address of a slot is never stored
+# expect: refused
+# fault-under: odd
+fn f(into o &N) {
+    let y = N{}
+    pool {
+        let a = new N{}
+        a.g = &y
+        o.g = lift(a)
+    }
+}
+fn main() {
+    let outer = new N{}
+    f(outer)
+}

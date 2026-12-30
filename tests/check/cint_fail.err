@@ -1,0 +1,8 @@
+tests/check/cint_fail.gx:8:23: warning: int is 64-bit in G; C's int is 32: write i32 (or i64 for a long) [W1001]
+tests/check/cint_fail.gx:4:12: warning: int is 64-bit in G; C's int is 32: write i32 (or i64 for a long) [W1001]
+tests/check/cint_fail.gx:4:17: warning: int is 64-bit in G; C's int is 32: write i32 (or i64 for a long) [W1001]
+tests/check/cint_fail.gx:5:16: warning: int is 64-bit in G; C's int is 32: write i32 (or i64 for a long) [W1001]
+tests/check/cint_fail.gx:6:29: warning: int is 64-bit in G; C's int is 32: write i32 (or i64 for a long) [W1001]
+tests/check/cint_fail.gx:7:13: warning: int is 64-bit in G; C's int is 32: write i32 (or i64 for a long) [W1001]
+tests/check/cint_fail.gx:12:25: warning: an int is 64-bit: C.printf's variadic part reads %d as 32 (pass i32(x), or use %ld) [W1002]
+tests/check/cint_fail.gx:15:10: error: a negative index is always out of range [E1034]

@@ -1,0 +1,8 @@
+// dx: returning a view of a parameter needs no mark
+fn rest(xs []int) []int {
+	return xs[1..]
+}
+fn main() {
+	println("${rest([1, 2, 3]).len}")
+}
+// out: 2

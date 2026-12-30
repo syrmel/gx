@@ -1,0 +1,15 @@
+fn main() {
+	mut xs := [3, 1, 2]
+	o := &Opts{desc: true}
+      xs.sort(bind(fn(o &Opts, a int, b int) bool {
+                  return if o.desc { a > b } else { a < b }
+            }, o))
+	ops := [
+	Op{name: "inc", run: fn(x int) int {
+	return x + 1
+	}},
+	]
+	x := f(g(
+	1,
+	), 2)
+}

@@ -1,0 +1,8 @@
+// dx: a constant table is read-only by nature: it can't be returned as writable
+const T = [1, 2]
+fn tab() []int {
+	return T // want error
+}
+fn main() {
+	println("${tab().len}")
+}

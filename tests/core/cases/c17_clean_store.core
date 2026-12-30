@@ -1,0 +1,14 @@
+# rule 23, finer: a local with an older value stored in it is not clean
+# expect: refused
+# fault-under: clean, clean-store
+fn deep(into p &N) {
+    p.g.g = new N{}
+}
+fn main() {
+    let outer = new N{g=new N{}}
+    pool {
+        let x = new N{}
+        x.g = outer.g
+        deep(x)
+    }
+}

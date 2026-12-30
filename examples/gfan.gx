@@ -1,0 +1,141 @@
+// gfan: fan-out over HTTP. Each request to gfan asks an upstream server two
+// questions at once (two tasks in a taskgroup) and answers with both replies.
+// Connections to the upstream are kept alive and reused: idle ones wait in
+// a channel. While a request waits for the upstream, the others run.
+// With -t N, N threads serve (parallel), each with a listener of its own on
+// the port (the kernel spreads the connections), its own task scheduler and
+// its own upstream connections: nothing is shared between threads.
+//
+// With -w N, N worker processes serve instead, kept by proc.supervise: a
+// worker that crashes is started again (and the requests it held fail, the
+// rest of the workers' go on); SIGTERM stops them all.
+//
+//   gfan [-p PORT] [-t THREADS | -w WORKERS] UPSTREAM_PORT   (upstream on 127.0.0.1)
+//
+// tests/fanout.sh measures it against a Go server doing the same.
+import "lib/flag.gx"
+import "lib/http.gx"
+import "lib/net.gx"
+import "lib/proc.gx"
+import "lib/os.gx"
+
+struct Fan {
+	port int
+	idle chan[net.Conn] // connections to the upstream, open and unused
+}
+
+// GET path from the upstream on a pooled connection
+fn ask(mut fan Fan, path string) !string {
+	for attempt in 0..2 {
+		fresh := fan.idle.len == 0
+		c := if fresh {
+			net.connect("127.0.0.1", fan.port)?
+		} else {
+			fan.idle.recv()? or { return error("the pool is closed") }
+		}
+		r := http.request(c, "GET", "upstream", path, "") or {
+			c.close() // the upstream closed an idle connection: try a new one
+			if fresh {
+				return error(err)
+			}
+			continue
+		}
+		if fan.idle.len < 4096 && (r.header("connection") or { "" }) != "close" {
+			fan.idle.send(c) or { c.close() }
+		} else {
+			c.close()
+		}
+		return r.body
+	}
+	return error("upstream unreachable")
+}
+
+fn fetch(mut fan Fan, name string, path string, mut got map[string]string, mut failed map[string]string) {
+	got[name] = ask(fan, path) or {
+		failed[name] = err.msg
+		return
+	}
+}
+
+// both answers, or 502 if either question failed (a load test must see it)
+fn handle(mut fan Fan, mut req &http.Request) {
+	mut got := map[string]string{}
+	mut failed := map[string]string{}
+	taskgroup {
+		spawn fetch(fan, "a", "/a${req.path}", got, failed)
+		spawn fetch(fan, "b", "/b${req.path}", got, failed)
+	}
+	for _, why in failed {
+		req.reply(502, "text/plain", "upstream: ${why}\n")
+		return
+	}
+	req.reply(200, "text/plain", "${got["a"]} ${got["b"]}\n")
+}
+
+fn usage() int {
+	eprintln("usage: gfan [-p PORT] [-t THREADS | -w WORKERS] UPSTREAM_PORT")
+	return 2
+}
+
+struct Config {
+	port int
+	upstream int
+	workers int // processes (-w), for the message of worker 0
+}
+
+// thread i of n: a server of its own on the shared port
+fn serve(cfg Config, i int, n int) string {
+	mut srv := http.listen_shared(cfg.port) or { return "gfan: ${err.msg}" }
+	if i == 0 {
+		eprintln("gfan: listening on port ${srv.port} (${n} ${if cfg.workers > 0 { "worker processes" } else { "threads" }}), upstream 127.0.0.1:${cfg.upstream}")
+	}
+	http.serve(srv, bind(handle, Fan{port: cfg.upstream, idle: chan[net.Conn](4096)}))
+	return ""
+}
+
+// worker process i: a failure to listen is a crash too (supervise tries again)
+fn worker(cfg Config, i int) {
+	msg := serve(cfg, i, cfg.workers)
+	if msg.len > 0 {
+		panic(msg)
+	}
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'p', long: "port", arg: flag.REQUIRED},
+		flag.Opt{short: 't', long: "threads", arg: flag.REQUIRED},
+		flag.Opt{short: 'w', long: "workers", arg: flag.REQUIRED},
+	]
+	p := flag.parse(specs, os.args()) or { return usage() }
+	mut port := 8090
+	mut threads := 1
+	mut workers := 0
+	for o in p.opts {
+		v := o.value.parse_int() or { return usage() }
+		match o.name {
+			"port" { port = v }
+			"threads" { threads = v }
+			"workers" { workers = v }
+			else {}
+		}
+	}
+	if p.args.len != 1 || threads < 1 || workers < 0 || ((threads > 1 || workers > 0) && port == 0) || (threads > 1 && workers > 0) {
+		return usage()
+	}
+	up := p.args[0].parse_int() or { return usage() }
+	if workers > 0 {
+		proc.supervise(workers, proc.defaults(), bind(worker, Config{port: port, upstream: up, workers: workers})) or {
+			eprintln("gfan: ${err.msg}")
+			return 1
+		}
+		return 0
+	}
+	for msg in parallel(threads, bind(serve, Config{port: port, upstream: up, workers: 0})) {
+		if msg.len > 0 {
+			eprintln(msg)
+			return 1
+		}
+	}
+	return 0
+}

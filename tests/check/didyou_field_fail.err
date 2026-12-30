@@ -1,0 +1,1 @@
+tests/check/didyou_field_fail.gx:11:2: error: P has no field 'nme' (did you mean 'name'?) [E1219]

@@ -1,0 +1,11 @@
+[backup  0 2 * * *]
+fields=6 first=backup last=*
+parts=4 third=[]
+contains=true starts=true ends=true
+index=8 missing=999
+error: invalid number '12x'
+error: number out of range '9223372036854775808'
+n=-42 m=-1 big=0
+lines=3 second=second line
+missing
+args=4 first=one last=three

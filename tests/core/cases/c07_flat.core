@@ -1,0 +1,13 @@
+# a deep store through an argument that holds an older reference
+# expect: refused
+# fault-under: flat
+fn deep(into p &N) {
+    p.g.g = new N{}
+}
+fn main() {
+    let outer = new N{g=new N{}}
+    pool {
+        let a = new N{g=outer.g}
+        deep(a)
+    }
+}

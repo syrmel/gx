@@ -1,0 +1,191 @@
+// make check-syslog, check-syslog-bench: sends messages to a collector.
+//
+//   send udp  PORT N SIZE [TAG]      N generated messages of about SIZE bytes,
+//   send unix PATH N SIZE [TAG]      alternately RFC 5424 and RFC 3164, each with
+//   send tcp  PORT N SIZE [TAG]      "seq=I" in it, app name TAG (default send)
+//   send udp|unix|tcp TARGET @FILE   the lines of FILE, one message each, with
+//                                    \n \r \t \e \0 \\ and \xNN written as those bytes
+//   send hold PORT K MS              K TCP connections, held open for MS ms
+//   send partial PORT TEXT MS        one TCP connection: TEXT with no newline, held open for MS ms
+//
+// SEND_FROM=K numbers the generated messages from K (a second run that must not
+// repeat the first's numbers). SEND_FORMAT=5424 or 3164 (default: both, alternately) picks the format of
+// generated messages, for collectors that read one.
+// Datagrams are paced (1 ms of sleep per 256, or per SEND_PACE; 0: none) so that
+// loopback buffers rarely overflow. Prints "sent N in MS ms" for the N that
+// were sent; a send that fails is counted out, and fewer than asked is a
+// failure (status 1, "only K of N were sent"): the scripts that run this trust it.
+import "lib/io.gx"
+import "lib/net.gx"
+import "lib/os.gx"
+import "lib/strings.gx"
+
+fn message(i int, size int, tag string, pad string, format string) string {
+	head := if format == "5424" || (format != "3164" && i % 2 == 0) {
+		"<13>1 2026-11-30T23:10:00Z sender ${tag} 1 ID47 - seq=${i} "
+	} else {
+		"<13>Nov 30 23:10:00 sender ${tag}[1]: seq=${i} "
+	}
+	room := size - head.len
+	return if room > 0 { head + pad[..room] } else { head }
+}
+
+// \n \r \t \e \0 \\ \xNN in a line of a message file
+fn unescape(s string) string {
+	mut b := list[u8]{}
+	mut i := 0
+	for i < s.len {
+		if s[i] == '\\' && i + 1 < s.len {
+			c := s[i + 1]
+			if c == 'n' {
+				b.push(10)
+			} else if c == 'r' {
+				b.push(13)
+			} else if c == 'e' {
+				b.push(27)
+			} else if c == 't' {
+				b.push(9)
+			} else if c == '0' {
+				b.push(0)
+			} else if c == '\\' {
+				b.push('\\')
+			} else if c == 'x' && i + 3 < s.len && strings.hex_value(s[i + 2]) >= 0 && strings.hex_value(s[i + 3]) >= 0 {
+				b.push(u8(strings.hex_value(s[i + 2]) * 16 + strings.hex_value(s[i + 3])))
+				i += 2
+			} else {
+				b.push('\\')
+				b.push(c)
+			}
+			i += 2
+		} else {
+			b.push(s[i])
+			i++
+		}
+	}
+	return string(b)
+}
+
+fn millis() int {
+	t := os.now()
+	return t.sec * 1000 + t.nsec / 1000000
+}
+
+// what to send: N generated messages, or the lines of a file
+fn nth(args []string, lines []string, i int, pad string, format string, from int) string {
+	if lines.len > 0 {
+		return lines[i]
+	}
+	return message(i + from, int(args[4].parse_int() or { 100 }), if args.len > 5 { args[5] } else { "send" }, pad, format)
+}
+
+fn main() int {
+	args := os.args()
+	if args.len < 4 {
+		eprintln("usage: send udp|unix|tcp TARGET N SIZE [TAG] | send ... TARGET @FILE | send hold PORT K MS | send partial PORT TEXT MS")
+		return 2
+	}
+	mode := args[1]
+	if mode == "partial" {
+		c := net.connect("127.0.0.1", int(args[2].parse_int() or { 0 })) or {
+			eprintln("send: ${err.msg}")
+			return 1
+		}
+		c.write(args[3]) or {
+			eprintln("send: ${err.msg}")
+			return 1
+		}
+		sleep(int(args[4].parse_int() or { 1000 })) or {}
+		c.close()
+		return 0
+	}
+	if mode == "hold" {
+		mut held := list[net.Conn]{}
+		for i in 0..int(args[3].parse_int() or { 0 }) {
+			held.push(net.connect("127.0.0.1", int(args[2].parse_int() or { 0 })) or { break })
+		}
+		sleep(int(args[4].parse_int() or { 1000 })) or {}
+		println("held ${held.len}")
+		for c in held {
+			c.close()
+		}
+		return 0
+	}
+	mut lines := list[string]{}
+	mut n := 0
+	if args[3].starts_with("@") {
+		text := io.read_file(args[3][1..]) or {
+			eprintln("send: ${err.msg}")
+			return 1
+		}
+		for l in text.split("\n") {
+			if l.len > 0 {
+				lines.push(unescape(l))
+			}
+		}
+		n = lines.len
+	} else {
+		n = int(args[3].parse_int() or { 0 })
+		if args.len < 5 {
+			eprintln("send: SIZE missing")
+			return 2
+		}
+	}
+	if n < 1 {
+		eprintln("send: nothing to send")
+		return 1
+	}
+	size := if lines.len > 0 { 0 } else { int(args[4].parse_int() or { 100 }) }
+	mut pb := list[u8]{}
+	for i in 0..size + 1 {
+		pb.push('x')
+	}
+	pad := string(pb)
+	port := int(args[2].parse_int() or { 0 })
+	format := os.getenv("SEND_FORMAT") or { "" }
+	from := int((os.getenv("SEND_FROM") or { "0" }).parse_int() or { 0 })
+	pace := int((os.getenv("SEND_PACE") or { "256" }).parse_int() or { 256 })
+	t0 := millis()
+	mut sent := 0
+	if mode == "tcp" {
+		c := net.connect("127.0.0.1", port) or {
+			eprintln("send: ${err.msg}")
+			return 1
+		}
+		for i in 0..n {
+			pool {
+				c.write(nth(args, lines, i, pad, format, from) + "\n") or {
+					eprintln("send: ${err.msg}")
+					break
+				}
+				sent++
+			}
+		}
+		c.close()
+	} else {
+		d := if mode == "udp" { net.dial_udp("127.0.0.1", port) } else { net.dial_unixgram(args[2]) } or {
+			eprintln("send: ${err.msg}")
+			return 1
+		}
+		for i in 0..n {
+			pool {
+				d.send(nth(args, lines, i, pad, format, from)) or {
+					if sent == i { // the first failure only
+						eprintln("send: ${err.msg}")
+					}
+					continue
+				}
+				sent++
+			}
+			if pace > 0 && i % pace == pace - 1 {
+				sleep(1) or {}
+			}
+		}
+		d.close()
+	}
+	if sent < n {
+		eprintln("send: only ${sent} of ${n} were sent")
+		return 1
+	}
+	println("sent ${sent} in ${millis() - t0} ms")
+	return 0
+}

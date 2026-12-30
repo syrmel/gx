@@ -1,0 +1,46 @@
+// explicit type arguments: f[T](), f[T, U](x), a prefix f[T](x, y), m.f[T]; f[T] as a value
+import "lib/gen.gx"
+
+struct Pair[K: key, V] {
+	k K
+	v V
+}
+
+fn make[T]() []T {
+	return []T{}
+}
+
+fn pair[K: key, V](keep k K, keep mut v V) Pair[K, V] {
+	return Pair[K, V]{k: k, v: v}
+}
+
+fn first[T](xs []T) T {
+	return xs[0]
+}
+
+fn convert[T: number, U: number](x T) U {
+	return U(x)
+}
+
+fn apply[T, U](xs []T, f fn(T) U) []U {
+	mut out := list[U]{}
+	for x in xs {
+		out.push(f(x))
+	}
+	return out.take()
+}
+
+fn main() {
+	mut xs := list(make[int]())
+	xs.push(3)
+	names := make[string]()
+	nested := make[[]gen.Stack[int]]()
+	p := pair[string, []int]("k", [1, 2])
+	q := pair[string]("k", 7)                 // a prefix: K given, V inferred
+	big := gen.max[i64](2, 9)
+	f := first[int]                          // an instance as a value
+	g := gen.max[string]
+	half := convert[int, f64](7) / 2.0
+	println("${xs.len} ${names.len} ${nested.len} ${p.v.len} ${big} ${f([5, 6])} ${g("a", "b")} ${half} ${q.v}")
+	println("${apply([[1, 2], [3]], first[int]).len}")
+}

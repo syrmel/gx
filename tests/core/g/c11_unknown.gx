@@ -1,0 +1,20 @@
+// c11: a store into memory of unknown age is taken as the oldest
+// expect: refused E2004
+struct N {
+	g ?&N
+	x int
+}
+
+fn main() {
+	mut inner := &N{g: none, x: 0}
+	mut a := &N{g: inner, x: 0}
+	pool {
+		mut b := &N{g: none, x: 1}
+		if q := a.g {
+			q.g = b
+		}
+	}
+	if p := inner.g {
+		println("${p.x}")
+	}
+}

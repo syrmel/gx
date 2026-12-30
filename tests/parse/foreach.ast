@@ -1,0 +1,6 @@
+(root
+  (const MAX (* 60 60))
+  (const NAME string "gx")
+  (fn f () void (block
+    (for-each x xs (block))
+    (for-each i c "ab" (block)))))

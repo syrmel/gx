@@ -1,0 +1,1 @@
+tests/parse/waitsg_fail.gx:1:1: error: waits declares C (a fn C. that calls the scheduler); a G function's waits are inferred (gxc -w) [E0076]

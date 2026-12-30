@@ -1,0 +1,515 @@
+// the evaluator: a machine (CEK: control, environment, continuation) over the
+// code compile.gx makes, whose continuations are heap objects, so a Scheme
+// call takes no C stack and the collector can run between any two steps,
+// the registers its roots. An expression marked simple is evaluated at once
+// (ev), the rest take a step and, where a value is needed first, a
+// continuation.
+import "val.gx"
+import "prim.gx"
+import "show.gx"
+import "gc.gx"
+import "compile.gx"
+
+pub fn fail(msg string) Error {
+	return error(ErrorKind.Invalid, msg)
+}
+
+pub fn text(it &val.Interp, v val.Val) string {
+	return show.show(it, v, true)
+}
+
+pub fn car(it &val.Interp, v val.Val) !val.Val {
+	return match v {
+		Pair(p) { it.heap.cons[p.h].car }
+		else { return error(fail("car: not a pair: ${text(it, v)}")) }
+	}
+}
+
+pub fn cdr(it &val.Interp, v val.Val) !val.Val {
+	return match v {
+		Pair(p) { it.heap.cons[p.h].cdr }
+		else { return error(fail("cdr: not a pair: ${text(it, v)}")) }
+	}
+}
+
+// the elements of a proper list
+pub fn items(it &val.Interp, v val.Val, what string) !list[val.Val] {
+	mut out := list[val.Val]{}
+	mut cur := v
+	for {
+		match cur {
+			Nil { return out }
+			Pair(p) {
+				out.push(it.heap.cons[p.h].car)
+				cur = it.heap.cons[p.h].cdr
+			}
+			else { return error(fail("${what}: not a proper list: ${text(it, v)}")) }
+		}
+	}
+}
+
+pub fn symbol(it &val.Interp, v val.Val, what string) !int {
+	return match v {
+		Sym(s) { s.n }
+		else { return error(fail("${what}: not a symbol: ${text(it, v)}")) }
+	}
+}
+
+// frame h's slot i is v: the whole entry rewritten, since an element of a
+// slice the slab owns would hold v by reference
+nowait fn set_slot(mut it &val.Interp, h id[val.Frame], i int, v val.Val) {
+	f := it.heap.frames[h]
+	mut vals := f.vals.clone()
+	vals[i] = v
+	it.heap.frames[h] = val.Frame{parent: f.parent, vals: vals, mark: f.mark}
+}
+
+// the frame depth frames up from env
+fn up(it &val.Interp, env ?id[val.Frame], depth int) id[val.Frame] {
+	mut h := env or { panic("no frame") }
+	for _ in 0..depth {
+		h = it.heap.frames[h].parent or { panic("no frame") }
+	}
+	return h
+}
+
+// a frame of vals (its slots: more of them than there are values are void)
+nowait fn frame(mut it &val.Interp, parent ?id[val.Frame], into vals list[val.Val], slots int) id[val.Frame] {
+	for _ in vals.len..slots {
+		vals.push(val.Val.Void)
+	}
+	it.heap.made++
+	return it.heap.frames.add(val.Frame{parent: parent, vals: vals.take(), mark: 0})
+}
+
+fn global(it &val.Interp, s int) !val.Val {
+	return it.globals.get(s) or { return error(fail("unbound variable: ${it.names[s]}")) }
+}
+
+// a procedure for the code of a Lambda node, closed over env
+nowait fn closure(mut it &val.Interp, env ?id[val.Frame], h id[val.Code]) val.Val {
+	c := it.code[h]
+	nparams := c.n
+	nslots := c.m
+	rest := c.flag
+	name := c.x
+	body := c.a or { panic("lambda without a body") }
+	it.heap.made++
+	return val.Val.Proc{h: it.heap.lambdas.add(val.Lambda{nparams: nparams, rest: rest, nslots: nslots, code: body, env: env, name: name, mark: 0})}
+}
+
+// the value of a simple expression
+fn ev(mut it &val.Interp, env ?id[val.Frame], h id[val.Code]) !val.Val {
+	c := it.code[h]
+	form := c.form
+	match form {
+		Const { return c.v }
+		Local {
+			f := up(it, env, c.n)
+			return it.heap.frames[f].vals[c.m]
+		}
+		Global { return global(it, c.n)? }
+		Lambda { return closure(it, env, h) }
+		PrimCall {
+			op := c.op
+			n := c.n
+			mut at := c.a
+			if n == 1 {
+				x := at or { panic("no operand") }
+				return prim.call1(it, op, ev(it, env, x)?)?
+			}
+			if n == 2 {
+				x := at or { panic("no operand") }
+				y := it.code[x].next or { panic("no operand") }
+				a := ev(it, env, x)?
+				b := ev(it, env, y)?
+				return prim.call2(it, op, a, b)?
+			}
+			mut xs := list[val.Val]{}
+			for {
+				x := at or { break }
+				xs.push(ev(it, env, x)?)
+				at = it.code[x].next
+			}
+			return prim.call(it, op, xs.take())?
+		}
+		If {
+			t := c.a or { panic("if without a test") }
+			yes := c.b or { panic("if without a then") }
+			no := c.c or { panic("if without an else") }
+			unless := c.flag
+			if val.truthy(ev(it, env, t)?) != unless {
+				return ev(it, env, yes)?
+			}
+			return ev(it, env, no)?
+		}
+		Or {
+			mut at := c.a
+			for {
+				x := at or { break }
+				v := ev(it, env, x)?
+				at = it.code[x].next
+				if at == none || val.truthy(v) {
+					return v
+				}
+			}
+			panic("empty or")
+		}
+		else { panic("not a simple expression") }
+	}
+}
+
+// the machine's steps between a collection and the next: a pool of its
+// own each time, the registers kept in a cell meanwhile (it copies their
+// strings out of the pool, freeing the copy before)
+const STEPS = 10000
+
+// evaluates x in the global environment. The registers are a value each
+// step returns, not stored through a pointer. (it is keep all the way up to
+// main: operands collects ev's !val.Val results, which may hold the
+// interpreter's strings)
+pub fn run(keep mut it &val.Interp, x val.Val) !val.Val {
+	code := compile.top(it, x)?
+	mut regs := cell(val.Regs{ret: false, x: val.Val.Nil, code: code, env: none, k: none})
+	for {
+		pool {
+			mut r := regs[]
+			for _ in 0..STEPS {
+				if r.ret && r.k == none {
+					return r.x
+				}
+				r = step(it, r)?
+			}
+			regs[] = r
+		}
+		gc.maybe(it, regs[])
+	}
+}
+
+// r with a continuation pushed: what to do with the value to come
+fn push(mut it &val.Interp, r val.Regs, kind val.K, code ?id[val.Code], cur ?id[val.Code], v val.Val) val.Regs {
+	it.heap.made++
+	k := it.heap.konts.add(val.Kont{kind: kind, env: r.env, code: code, cur: cur, v: v, next: r.k, mark: 0})
+	return val.Regs{ret: r.ret, x: r.x, code: r.code, env: r.env, k: k}
+}
+
+// r giving v to its continuation
+fn give(r val.Regs, v val.Val) val.Regs {
+	return val.Regs{ret: true, x: v, code: none, env: r.env, k: r.k}
+}
+
+// r evaluating h
+fn go(r val.Regs, h id[val.Code]) val.Regs {
+	return val.Regs{ret: false, x: val.Val.Nil, code: h, env: r.env, k: r.k}
+}
+
+// r in another environment
+fn within(r val.Regs, env ?id[val.Frame]) val.Regs {
+	return val.Regs{ret: r.ret, x: r.x, code: r.code, env: env, k: r.k}
+}
+
+// the chain from at on in tail position: the last one evaluated with r's
+// continuation, the rest before it
+fn seq_from(mut it &val.Interp, r val.Regs, at0 id[val.Code]) !val.Regs {
+	mut at := at0
+	for {
+		more := it.code[at].next or { return go(r, at) }
+		if it.code[at].simple {
+			ev(it, r.env, at)?
+			at = more
+			continue
+		}
+		return go(push(it, r, val.K.Seq, more, none, val.Val.Nil), at)
+	}
+}
+
+// likewise for or: a true value ends it
+fn or_from(mut it &val.Interp, r val.Regs, at0 id[val.Code]) !val.Regs {
+	mut at := at0
+	for {
+		more := it.code[at].next or { return go(r, at) }
+		if it.code[at].simple {
+			v := ev(it, r.env, at)?
+			if val.truthy(v) {
+				return give(r, v)
+			}
+			at = more
+			continue
+		}
+		return go(push(it, r, val.K.Or, more, none, val.Val.Nil), at)
+	}
+}
+
+// the elements of a proper list, last first (values collected onto a list
+// as they come)
+fn reversed(it &val.Interp, v val.Val) ![]val.Val {
+	xs := items(it, v, "values")?
+	mut out := list[val.Val]{}
+	mut i := xs.len
+	for i > 0 {
+		i--
+		out.push(xs[i])
+	}
+	return out.take()
+}
+
+// owner's operands from at on, with vals the values before: the simple ones
+// at once, and for the first other one a continuation that comes back here
+fn operands(keep mut it &val.Interp, keep r val.Regs, owner id[val.Code], at0 ?id[val.Code], into vals list[val.Val]) !val.Regs {
+	mut at := at0
+	for {
+		h := at or { break }
+		if it.code[h].simple {
+			vals.push(ev(it, r.env, h)?)
+			at = it.code[h].next
+			continue
+		}
+		mut acc := val.Val.Nil
+		for v in vals {
+			acc = val.cons(it, v, acc)
+		}
+		return go(push(it, r, val.K.Args, owner, h, acc), h)
+	}
+	if it.code[owner].form == val.Form.Let {
+		slots := it.code[owner].n
+		body := it.code[owner].b or { panic("let without a body") }
+		env := frame(it, r.env, vals, slots)
+		return seq_from(it, within(r, env), body)?
+	}
+	all := vals.take()
+	return apply(it, r, all[0], all[1..])?
+}
+
+fn step(keep mut it &val.Interp, keep r val.Regs) !val.Regs {
+	if r.ret {
+		return deliver(it, r)?
+	}
+	h := r.code or { panic("step without code") }
+	c := it.code[h]
+	if c.simple {
+		return give(r, ev(it, r.env, h)?)
+	}
+	form := c.form
+	match form {
+		If {
+			t := c.a or { panic("if without a test") }
+			if it.code[t].simple {
+				return branch(it, r, h, ev(it, r.env, t)?)
+			}
+			return go(push(it, r, val.K.If, h, none, val.Val.Nil), t)
+		}
+		Seq { return seq_from(it, r, c.a or { panic("empty seq") })? }
+		Or { return or_from(it, r, c.a or { panic("empty or") })? }
+		Call, Let {
+			mut vals := list[val.Val]{}
+			return operands(it, r, h, c.a, vals)?
+		}
+		Scope {
+			n := c.n
+			body := c.a or { panic("empty scope") }
+			mut vals := list[val.Val]{}
+			env := frame(it, r.env, vals, n)
+			return seq_from(it, within(r, env), body)?
+		}
+		DefLocal, DefGlobal, SetLocal, SetGlobal {
+			v := c.a or { panic("define without a value") }
+			if it.code[v].simple {
+				return store(it, r, h, ev(it, r.env, v)?)?
+			}
+			return go(push(it, r, val.K.Def, h, none, val.Val.Nil), v)
+		}
+		else { panic("not code to step") }
+	}
+}
+
+// r after the test of the If h gave t
+fn branch(it &val.Interp, r val.Regs, h id[val.Code], t val.Val) !val.Regs {
+	yes := it.code[h].b or { panic("if without a then") }
+	no := it.code[h].c or { panic("if without an else") }
+	if val.truthy(t) != it.code[h].flag {
+		return go(r, yes)
+	}
+	return go(r, no)
+}
+
+// a define or set! h of v
+fn store(mut it &val.Interp, r val.Regs, h id[val.Code], v val.Val) !val.Regs {
+	c := it.code[h]
+	form := c.form
+	n := c.n
+	m := c.m
+	x := c.x
+	match form {
+		DefLocal { set_slot(it, up(it, r.env, 0), m, named(it, v, x)) }
+		SetLocal { set_slot(it, up(it, r.env, n), m, v) }
+		DefGlobal {
+			guard(it, n)?
+			it.globals[n] = named(it, v, n)
+		}
+		else {
+			guard(it, n)?
+			if !it.globals.has(n) {
+				return error(fail("set!: unbound variable: ${it.names[n]}"))
+			}
+			it.globals[n] = v
+		}
+	}
+	return give(r, val.Val.Void)
+}
+
+// a built-in already compiled into calls can't be given another meaning
+fn guard(it &val.Interp, s int) ! {
+	if it.inlined.has(s) {
+		if f := it.globals.get(s) {
+			match f {
+				Prim { return error(fail("${it.names[s]}: a built-in used by compiled code can't be redefined")) }
+				else {}
+			}
+		}
+	}
+}
+
+// r.x to the continuation r.k, which is used once: taken off the heap
+fn deliver(keep mut it &val.Interp, r0 val.Regs) !val.Regs {
+	k := r0.k or { panic("deliver without a continuation") }
+	kk := it.heap.konts[k]
+	kind := kk.kind
+	code := kk.code
+	cur := kk.cur
+	acc := kk.v
+	r := val.Regs{ret: true, x: r0.x, code: none, env: kk.env, k: kk.next}
+	it.heap.konts.remove(k)
+	v := r.x
+	match kind {
+		If { return branch(it, r, code or { panic("if") }, v)? }
+		Seq { return seq_from(it, r, code or { panic("seq") })? }
+		Or {
+			if val.truthy(v) {
+				return give(r, v)
+			}
+			return or_from(it, r, code or { panic("or") })?
+		}
+		Args {
+			owner := code or { panic("args") }
+			at := cur or { panic("args") }
+			mut vals := list(reversed(it, val.cons(it, v, acc))?)
+			return operands(it, r, owner, it.code[at].next, vals)?
+		}
+		Def { return store(it, r, code or { panic("def") }, v)? }
+	}
+}
+
+// calls f with xs, in tail position: a procedure's body is evaluated with
+// r's continuation; apply calls through to what it is given
+fn apply(mut it &val.Interp, r val.Regs, f0 val.Val, xs0 []val.Val) !val.Regs {
+	mut f := f0
+	mut xs := xs0
+	for {
+		match f {
+			Prim(p) {
+				if p.op != prim.Op.Apply {
+					return give(r, prim.call(it, p.op, xs)?)
+				}
+				if xs.len < 2 {
+					return error(fail("apply: wants at least 2 arguments"))
+				}
+				mut all := list[val.Val]{}
+				for x in xs[1..xs.len - 1] {
+					all.push(x)
+				}
+				for x in items(it, xs[xs.len - 1], "apply")? {
+					all.push(x)
+				}
+				f = xs[0]
+				xs = all.take()
+			}
+			Proc(p) {
+				env := enter(it, p.h, xs)?
+				body := it.heap.lambdas[p.h].code
+				return seq_from(it, within(r, env), body)?
+			}
+			else { return error(fail("not a procedure: ${text(it, f)}")) }
+		}
+	}
+}
+
+// a frame binding a procedure's parameters to xs
+fn enter(mut it &val.Interp, h id[val.Lambda], xs []val.Val) !id[val.Frame] {
+	l := it.heap.lambdas[h]
+	n := l.nparams
+	rest := l.rest
+	slots := l.nslots
+	env := l.env
+	if xs.len < n || (!rest && xs.len > n) {
+		name := if l.name >= 0 { it.names[l.name] } else { "a procedure" }
+		want := if rest { "at least ${n}" } else { "${n}" }
+		return error(fail("${name}: wants ${want} argument${if n == 1 { "" } else { "s" }}, got ${xs.len}"))
+	}
+	mut vals := list[val.Val]{}
+	for i in 0..n {
+		vals.push(xs[i])
+	}
+	if rest {
+		vals.push(val.list_of(it, xs[n..], val.Val.Nil))
+	}
+	return frame(it, env, vals, slots)
+}
+
+pub struct Binding {
+	s int
+	e val.Val
+}
+
+// a let's binding, (name expression)
+pub fn binding(it &val.Interp, b val.Val, what string) !Binding {
+	ok := match b {
+		Pair(p) {
+			match it.heap.cons[p.h].cdr {
+				Pair(q) { it.heap.cons[q.h].cdr == val.Val.Nil }
+				else { false }
+			}
+		}
+		else { false }
+	}
+	if !ok {
+		return error(fail("${what}: a binding is (name expression), not ${text(it, b)}"))
+	}
+	return Binding{s: symbol(it, car(it, b)?, what)?, e: car(it, cdr(it, b)?)?}
+}
+
+pub fn sym_of(v val.Val) ?int {
+	return match v {
+		Sym(s) { s.n }
+		else { none }
+	}
+}
+
+// (let name ((v e) ...) body ...) as ((letrec ((name (lambda (v ...) body
+// ...))) name) e ...): a rewrite, evaluated as any expression
+pub fn named_let(mut it &val.Interp, name int, rest val.Val) !val.Val {
+	mut params := list[val.Val]{}
+	mut inits := list[val.Val]{}
+	for b in items(it, car(it, rest)?, "let")? {
+		bd := binding(it, b, "let")?
+		params.push(val.sym(bd.s))
+		inits.push(bd.e)
+	}
+	nil := val.Val.Nil
+	lam := val.cons(it, val.sym(val.S_LAMBDA), val.cons(it, val.list_of(it, params, nil), cdr(it, rest)?))
+	bound := val.list_of(it, [val.list_of(it, [val.sym(name), lam], nil)], nil)
+	letrec := val.list_of(it, [val.sym(val.S_LETREC), bound, val.sym(name)], nil)
+	return val.cons(it, letrec, val.list_of(it, inits, nil))
+}
+
+// a procedure defined under a name prints with it
+fn named(mut it &val.Interp, v val.Val, name int) val.Val {
+	match v {
+		Proc(p) {
+			if it.heap.lambdas[p.h].name < 0 {
+				it.heap.lambdas[p.h].name = name
+			}
+		}
+		else {}
+	}
+	return v
+}

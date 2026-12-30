@@ -1,0 +1,22 @@
+fn parse(i int) !int {
+	if i % 2 == 0 {
+		return error(ErrorKind.Invalid, "odd one out: ${i}")
+	}
+	return i
+}
+fn main() {
+	mut n := 0
+	mut j := 0
+	for j < 100 {
+		j++
+		v := parse(j) or { continue }
+		n += v
+	}
+	mut k := 0
+	for k < 100 {
+		k++
+		v := parse(k) or { break }
+		n += v
+	}
+	println("${n}")
+}

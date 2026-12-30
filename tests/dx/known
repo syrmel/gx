@@ -1,0 +1,14 @@
+# Programs of tests/dx whose answer isn't yet what a reader expects:
+# name, then the mark-design items that change it
+# (comma-separated), then why. Take a line off when its program passes.
+# 1 mut on a parameter means the caller sees it; 2 a result is what you
+# gave it, as you gave it; 3 no "const" in errors under the marks; 4
+# loops and owners (for mut, a plain loop's element read-only); 5 a
+# called fn-typed parameter needs no mut (being discussed); 6 a local of
+# function type takes the join; 7 []T a view, list[T] grows; 8 a call's
+# result that no argument can be is made where the call is; 9 a returned
+# if expression is what its branches are; 10 what was made in the pool and
+# only ever held the pool's memory may take what is made there (rule 23
+# refuses all that holds references).
+pool_tree_result 10 a node made in the pool holds a list, which rule 23 takes for possibly older
+pool_tree_child 10 the root made in the pool holds a list, which rule 23 takes for possibly older

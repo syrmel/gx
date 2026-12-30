@@ -1,0 +1,107 @@
+// make libfuzz: regex.compile and find on any bytes. The first byte's low
+// bits are the flags (BRE, ICASE), the second says how long the pattern is,
+// the rest is the text. It may refuse a pattern, never crash or panic; a
+// match lies inside the text, matches() agrees with find(), and where libc's
+// regexec is reliable (a pattern without backslashes and anchors, which are
+// where glibc goes wrong, and no bracket under ICASE) the span is libc's.
+import "../../lib/regex.gx"
+#include <regex.h>
+
+C {
+	/* 0 and the match in out, 1 no match, 2 pattern refused */
+	static int64_t gxfz_libc(int64_t flags, const char *pat, const char *text, int64_t len, int64_t *out)
+	{
+		regex_t re;
+		regmatch_t m[1];
+		int cf = (flags & 1 ? 0 : REG_EXTENDED) | (flags & 2 ? REG_ICASE : 0);
+
+#ifndef REG_STARTEND
+		return 2; /* musl: no oracle, the comparison is skipped */
+#endif
+		if (regcomp(&re, pat, cf) != 0)
+			return 2;
+		m[0].rm_so = 0;
+		m[0].rm_eo = (regoff_t)len;
+		if (regexec(&re, text, 1, m, REG_STARTEND) != 0) {
+			regfree(&re);
+			return 1;
+		}
+		regfree(&re);
+		out[0] = m[0].rm_so;
+		out[1] = m[0].rm_eo;
+		return 0;
+	}
+}
+
+fn C.gxfz_libc(flags i64, pat &C.char, text &C.char, len i64, out &i64) i64
+
+// libc is trusted for patterns of plain structure: no NUL (C strings), no
+// backslash (escapes and word assertions), no ^ or $, no two repetition
+// operators in a row, no count over 99, and under ICASE no bracket (glibc folds a range's ends
+// before comparing them, so [V-z] misses A; lib/regex, like GNU grep, adds
+// both cases of every member)
+fn plain(pat string, flags int) bool {
+	mut prev := u8(0)
+	mut digits := 0
+	for c in pat {
+		if c >= '0' && c <= '9' {
+			digits++
+			if digits > 2 {
+				return false // glibc expands {0,30404} into gigabytes
+			}
+		} else {
+			digits = 0
+		}
+		if c == 0 || c == '\\' || c == '^' || c == '$' || c == '[' && flags & 2 != 0 {
+			return false
+		}
+		if (prev == '*' || prev == '+' || prev == '?' || prev == '}') && (c == '*' || c == '+' || c == '?' || c == '{') {
+			return false // glibc copies the operand for each: a++++...+ takes memory exponential in the pluses
+		}
+		prev = c
+	}
+	return true
+}
+
+fn target(data string) {
+	if data.len < 2 {
+		return
+	}
+	flags := int(data[0]) & 3
+	plen := int(data[1]) % (data.len - 1)
+	pat := data[2..2 + plen]
+	text := data[2 + plen..]
+	pool {
+		mut re := regex.compile(pat, flags) or { return }
+		m := re.find(text, 0)
+		assert(re.matches(text) == (m != none), "matches and find disagree")
+		if x := m {
+			assert(x.start >= 0 && x.start <= x.end && x.end <= text.len, "match outside the text")
+		}
+		if !plain(pat, flags) {
+			return
+		}
+		for c in text {
+			if c == 0 {
+				return
+			}
+		}
+		mut cpat := list[u8]{} // a view has no NUL after it: libc would read on into the text
+		cpat.extend(pat)
+		cpat.push(0)
+		mut out := []i64.zero(2)
+		r := C.gxfz_libc(flags, cpat.cptr(), text.cstr(), text.len, &out[0])
+		if r == 2 {
+			return
+		}
+		if x := m {
+			assert(r == 0 && out[0] == x.start && out[1] == x.end, "span differs from libc's: ${x.start}-${x.end}")
+		} else {
+			assert(r == 1, "libc matched where regex found nothing")
+		}
+	}
+}
+
+fn main() {
+	target("\x00\x03abcab")
+}

@@ -1,0 +1,21 @@
+// c21: a constructor that builds an object from its argument: accepted by both (E2b, CORE.md 3.10; the core refused it before)
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+struct M {
+	n &N
+	x int
+}
+
+fn mk(keep mut p &N) &M {
+	return &M{n: p, x: 3}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 4}
+	x := mk(outer)
+	println("${x.x}")
+}

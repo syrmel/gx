@@ -1,0 +1,4 @@
+fn main() {
+	xs := [2, 1]
+	xs.sort()
+}

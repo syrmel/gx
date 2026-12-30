@@ -1,0 +1,65 @@
+// error(...) makes an Error value anywhere; returned directly from a !T
+// function it is a failure, and error(e) fails with an Error already made.
+
+fn invalid(s string) Error {
+	return error(ErrorKind.Invalid, "invalid date '${s}'")
+}
+
+fn within(e Error, what string) Error {
+	return error(e.kind, e.code, "${what}: ${e.msg}")
+}
+
+fn sys(errno int) Error {
+	return error(ErrorKind.System, errno, "system")
+}
+
+fn parse(s string) !int {
+	if s == "" {
+		return error(invalid(s))
+	}
+	return 1
+}
+
+fn field(s string) !int {
+	n := parse(s) or { return error(within(err, "minute")) }
+	return n
+}
+
+fn last(s string) !Error {
+	if s == "x" {
+		return error("failed")
+	}
+	return invalid(s) // success: an Error value
+}
+
+fn maybe(s string) ?Error {
+	if s == "" {
+		return none
+	}
+	return error("as a value")
+}
+
+fn pooled(s string) !int {
+	pool {
+		e := error("made in a pool: ${s}")
+		return error(e)
+	}
+	return 0
+}
+
+fn main() {
+	field("") or { println("${err.kind == ErrorKind.Invalid} ${err.msg}") }
+	e := sys(2)
+	println("${e.kind == ErrorKind.NotFound} ${e.code} ${e.msg}")
+	mut errs := list[Error]{}
+	for i in 0..3 {
+		errs.push(error("number ${i}"))
+	}
+	println("${errs.len} ${errs[2].msg}")
+	v := last("y") or { panic("no") }
+	println("success: ${v.msg}")
+	last("x") or { println("failure: ${err.msg}") }
+	m := maybe("a") or { error("none") }
+	println(m.msg)
+	pooled("abc") or { println(err.msg) }
+}

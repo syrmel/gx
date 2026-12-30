@@ -1,0 +1,24 @@
+tests/check/marks_result_fail.gx:10:27: error: cannot return read-only []int from function returning []int [E1302]
+tests/check/marks_result_fail.gx:15:2: error: cannot write through read-only &N [E1270]
+tests/check/marks_result_fail.gx:15:8: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/marks_result_fail.gx:14:11: note: 'ns' isn't mut, so it is read-only: declare it `mut ns []&N` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_result_fail.gx:18:11: error: this result may come from what is read-only here, so it is read-only too (Row holds what a copy could write through): read its parts in place, or give the call a writable argument [E1014]
+tests/check/marks_result_fail.gx:17:11: note: 'rs' isn't mut, so it is read-only: declare it `mut rs []Row` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_result_fail.gx:23:2: error: cannot write through read-only &N [E1270]
+tests/check/marks_result_fail.gx:22:12: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/marks_result_fail.gx:21:12: note: 'ns' isn't mut, so it is read-only: declare it `mut ns []&N` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_result_fail.gx:27:2: error: cannot write through read-only &N [E1270]
+tests/check/marks_result_fail.gx:26:15: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/marks_result_fail.gx:25:10: note: 'ns' isn't mut, so it is read-only: declare it `mut ns []&N` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_result_fail.gx:48:2: error: cannot write through read-only &N [E1270]
+tests/check/marks_result_fail.gx:48:4: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/marks_result_fail.gx:47:23: note: 'ns' isn't mut, so it is read-only: declare it `mut ns []&N` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_result_fail.gx:52:2: error: cannot write through read-only &N [E1270]
+tests/check/marks_result_fail.gx:52:7: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/marks_result_fail.gx:51:12: note: 'ns' isn't mut, so it is read-only: declare it `mut ns []&N` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_result_fail.gx:55:2: error: cannot write through read-only &N [E1270]
+tests/check/marks_result_fail.gx:55:2: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/marks_result_fail.gx:54:11: note: 'l' isn't mut, so it is read-only: declare it `mut l &L` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_result_fail.gx:64:2: error: poke takes Row by value, and a copy of one read through read-only &Row could be written through (it holds a writable slice, pointer or map); give the method a &Row receiver, read-only without mut [E1096]
+tests/check/marks_result_fail.gx:64:6: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/marks_result_fail.gx:63:10: note: 'rs' isn't mut, so it is read-only: declare it `mut rs []Row` to write through it or hand it to a writer (gx fix writes it)

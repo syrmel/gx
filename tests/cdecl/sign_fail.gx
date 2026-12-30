@@ -1,0 +1,13 @@
+// size_t is unsigned in C: declared i64 (signed), the C compiler refuses it
+#include <stddef.h>
+
+C {
+	struct buf { size_t len; };
+}
+
+struct C.buf {
+	len i64
+}
+
+fn main() {
+}

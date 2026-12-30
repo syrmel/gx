@@ -1,0 +1,35 @@
+// print, println, eprint and eprintln take a number or a bool as they take a
+// string: println(n) is println("${n}")
+struct P {
+	x int
+}
+
+fn twice(n int) int {
+	return n * 2
+}
+
+fn main() {
+	n := 42
+	f := 1.5
+	b := n > 40
+	c := u8(65)
+	p := P{x: 7}
+	println(n)
+	println(7)
+	println(-3)
+	println(f)
+	println(b)
+	println(true)
+	println(c)
+	println(p.x)
+	println(twice(n) + 1)
+	println(u64(18446744073709551615))
+	print(n)
+	print(" ")
+	print(b)
+	println("")
+	for i in 0..3 {
+		println(i)
+	}
+	eprintln(n)
+}

@@ -1,0 +1,6 @@
+fn main() {
+	mut xs := list[int]{1, 2, 3}
+	p := &xs[0]
+	xs.push(4)
+	println("${*p}")
+}

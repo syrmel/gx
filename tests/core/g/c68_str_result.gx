@@ -1,0 +1,19 @@
+// c68: what a call gives back is taken as made at the call
+// expect: refused E2005
+
+struct T {
+	s string
+	x int
+}
+
+fn id(s string) string {
+	return s
+}
+
+fn main() {
+	mut o := &T{s: "", x: 0}
+	pool {
+		o.s = id("a")
+	}
+	println(o.s)
+}

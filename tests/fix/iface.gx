@@ -1,0 +1,21 @@
+// an interface whose method lacks the marks the types that fit it need:
+// on the receiver and on a parameter
+interface Sink {
+	fn put(xs []int)
+}
+struct Count {
+	n int
+}
+fn (mut c &Count) put(mut xs []int) {
+	c.n += xs.len
+	xs[0] = 0
+}
+fn run(mut s Sink) {
+	mut xs := [1, 2]
+	s.put(xs)
+}
+fn main() {
+	mut c := Count{n: 0}
+	run(&c)
+	print("${c.n}\n")
+}

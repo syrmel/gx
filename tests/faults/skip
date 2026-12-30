@@ -1,0 +1,12 @@
+# programs tests/faults.sh leaves out: NAME  # why
+# (a fault in their own plumbing is the test, or hangs the test's other half)
+net          # a server and its client in one process: a failed write leaves the other side waiting
+netbuf       # the same
+nettimeout   # the same
+netconnectfor # the same
+netlinemax   # the same (found by check-faults the night after it was written: write call 1 is the scheduler's wake-up pipe)
+http         # the same
+httplimits   # the same
+blocking     # reads and writes pipes itself to test the pool; it treats EINTR as the end
+timeouts     # pipes and timers of its own: an injected failure is what it measures
+supervise    # forks workers, signals and timers of its own: an injected failure is what it measures

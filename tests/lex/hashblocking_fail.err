@@ -1,0 +1,1 @@
+tests/lex/hashblocking_fail.gx:5:1: error: #waits and #blocking are now qualifiers on the declaration: waits fn C.f(...), blocks fn C.f(...) [E0072]

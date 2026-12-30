@@ -1,0 +1,1 @@
+tests/check/cstringret_fail.gx:1:1: error: C function f can't return string; return &C.char and use string(...) [E1350]

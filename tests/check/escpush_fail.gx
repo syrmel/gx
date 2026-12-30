@@ -1,0 +1,6 @@
+fn f() {
+	mut out := list[string]{}
+	pool {
+		out.push("a" + "b")
+	}
+}

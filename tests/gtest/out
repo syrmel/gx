@@ -1,0 +1,17 @@
+FAIL  tests/gtest/broken.gx: doesn't build
+      tests/gtest/broken.gx:3:12: error: undefined: nope [E1105]
+FAIL  tests/gtest/sample.gx: fails an assert_eq
+      tests/gtest/sample.gx:19: panic: assert_eq: got "abc", want "abd"
+FAIL  tests/gtest/sample.gx: fails an assert with a message
+      tests/gtest/sample.gx:24: panic: assertion failed: 1 + 1 is 2
+FAIL  tests/gtest/sample.gx: returns an error
+      tests/gtest/sample.gx:27: test failed: invalid number '12x'
+FAIL  tests/gtest/sample.gx: panics
+      tests/gtest/sample.gx:34: panic: index 5 out of range (len 2)
+gx test: 2 passed, 5 failed
+exit 1
+ok    tests/gtest/sample.gx: prints, then passes
+      only shown with -v
+gx test: 1 passed, 0 failed
+exit 0
+main: 3

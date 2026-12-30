@@ -1,0 +1,4 @@
+fn main() {
+	mut xs := list[int]{}
+	xs.frobnicate(1)
+}

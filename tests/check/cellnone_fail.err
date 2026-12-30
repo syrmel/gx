@@ -1,0 +1,1 @@
+tests/check/cellnone_fail.gx:2:12: error: cell(none) needs its type: cell[T](v) [E1157]

@@ -1,0 +1,196 @@
+// touch: change file timestamps, making files that don't exist (GNU
+// coreutils' options).
+//   touch [-acfhm] [-d DATE] [-r FILE] [-t STAMP] [--time=WORD] FILE...
+// -d takes the subset of GNU's date strings lib/time reads (as date -d).
+#stdout line
+import "lib/os.gx"
+import "lib/time.gx"
+import "lib/flag.gx"
+import "common.gx"
+
+struct Opts {
+	atime bool // change the access time
+	mtime bool // and/or the modification time
+	create bool
+	follow bool
+	when os.Time // nsec os.NOW: the current time
+	when_a os.Time
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'a', long: "", arg: flag.NONE},
+		flag.Opt{short: 'c', long: "no-create", arg: flag.NONE},
+		flag.Opt{short: 'd', long: "date", arg: flag.REQUIRED},
+		flag.Opt{short: 'f', long: "", arg: flag.NONE},
+		flag.Opt{short: 'h', long: "no-dereference", arg: flag.NONE},
+		flag.Opt{short: 'm', long: "", arg: flag.NONE},
+		flag.Opt{short: 'r', long: "reference", arg: flag.REQUIRED},
+		flag.Opt{short: 't', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 0, long: "time", arg: flag.REQUIRED},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	now := os.Time{sec: 0, nsec: os.NOW}
+	mut o := Opts{atime: false, mtime: false, create: true, follow: true, when: now, when_a: now}
+	mut sources := 0
+	for f in p.opts {
+		match f.name {
+			"a" {
+				o.atime = true
+			}
+			"m" {
+				o.mtime = true
+			}
+			"no-create" {
+				o.create = false
+			}
+			"no-dereference" {
+				o.follow = false
+			}
+			"time" {
+				match f.value {
+					"access", "atime", "use" {
+						o.atime = true
+					}
+					"modify", "mtime" {
+						o.mtime = true
+					}
+					else {
+						common.warn("invalid argument ${common.q(f.value)} for '--time'")
+						eprintln("Valid arguments are:\n  - 'atime', 'access', 'use'\n  - 'mtime', 'modify'")
+						return common.usage("")
+					}
+				}
+			}
+			"date" {
+				t := time.parse(f.value, os.now()) or {
+					common.warn("invalid date format ${common.q(f.value)}")
+					return 1
+				}
+				o.when = t
+				o.when_a = t
+				sources++
+			}
+			"t" {
+				t := parse_stamp(f.value) or {
+					common.warn("invalid date format ${common.q(f.value)}")
+					return 1
+				}
+				o.when = t
+				o.when_a = t
+				sources++
+			}
+			"reference" {
+				st := (if o.follow { os.stat(f.value) } else { os.lstat(f.value) }) or {
+					common.warn("failed to get attributes of ${common.qa(f.value)}: ${err.msg}")
+					return 1
+				}
+				o.when = st.mtime
+				o.when_a = st.atime
+				sources++
+			}
+			else {} // -f: ignored, as GNU does
+		}
+	}
+	if sources > 1 {
+		common.warn("cannot specify times from more than one source")
+		return common.usage("")
+	}
+	if !o.atime && !o.mtime {
+		o.atime = true
+		o.mtime = true
+	}
+	if !o.follow {
+		o.create = false
+	}
+	if p.args.len == 0 {
+		return common.usage("missing file operand")
+	}
+	mut status := 0
+	for name in p.args {
+		if !touch(name, &o) {
+			status = 1
+		}
+	}
+	return status
+}
+
+fn touch(name string, o &Opts) bool {
+	mut made := false
+	if o.create {
+		os.create(name, 0o666) or {
+			if err.kind != ErrorKind.IsDir && !exists(name) {
+				common.warn("cannot touch ${common.qa(name)}: ${err.msg}")
+				return false
+			}
+		}
+		made = true
+	}
+	omit := os.Time{sec: 0, nsec: os.OMIT}
+	a := if o.atime { o.when_a } else { omit }
+	m := if o.mtime { o.when } else { omit }
+	os.utimens(name, a, m, o.follow) or {
+		if !o.create && !made && err.kind == ErrorKind.NotFound {
+			return true // -c: a missing file is not an error
+		}
+		common.warn("setting times of ${common.qa(name)}: ${err.msg}")
+		return false
+	}
+	return true
+}
+
+fn exists(name string) bool {
+	os.lstat(name) or { return false }
+	return true
+}
+
+// digits of s from i to i + n, as a number
+fn num(s string, i int, n int) ?int {
+	if i + n > s.len {
+		return none
+	}
+	mut v := 0
+	for k in i..i + n {
+		if s[k] < '0' || s[k] > '9' {
+			return none
+		}
+		v = v * 10 + int(s[k] - '0')
+	}
+	return v
+}
+
+// -t [[CC]YY]MMDDhhmm[.ss]
+fn parse_stamp(s string) ?os.Time {
+	dot := s.index(".") or { s.len }
+	digits := s[..dot]
+	if digits.len != 8 && digits.len != 10 && digits.len != 12 {
+		return none
+	}
+	mut i := 0
+	mut year := os.format_time("%Y", os.now().sec).parse_int() or { 1970 }
+	if digits.len == 12 {
+		year = num(digits, 0, 4)?
+		i = 4
+	} else if digits.len == 10 {
+		yy := num(digits, 0, 2)?
+		year = if yy >= 69 { 1900 + yy } else { 2000 + yy }
+		i = 2
+	}
+	mon := num(digits, i, 2)?
+	day := num(digits, i + 2, 2)?
+	hour := num(digits, i + 4, 2)?
+	min := num(digits, i + 6, 2)?
+	mut sec := 0
+	if dot < s.len {
+		if s.len - dot != 3 {
+			return none
+		}
+		sec = num(s, dot + 1, 2)?
+	}
+	if mon < 1 || mon > 12 || day < 1 || day > 31 || hour > 23 || min > 59 || sec > 60 {
+		return none
+	}
+	// :60, a leap second, is the next minute's first
+	t := os.local_time(year, mon, day, hour, min, if sec == 60 { 59 } else { sec })?
+	return os.Time{sec: if sec == 60 { t + 1 } else { t }, nsec: 0}
+}

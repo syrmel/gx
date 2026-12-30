@@ -1,0 +1,44 @@
+#include <stdio.h>
+fn C.printf(fmt &C.char, ...) i32
+
+fn fib(n int) int {
+	if n < 2 {
+		return n
+	}
+	return fib(n - 1) + fib(n - 2)
+}
+
+fn main() {
+	mut x := u8(250)
+	x +%= 10
+	C.printf("u8 wrap: %d\n", x)
+	mut big := i32(2147483647)
+	big +%= 1
+	C.printf("i32 wrap: %d\n", big)
+	mut huge := 9223372036854775807
+	huge +%= 1
+	println("int wrap: ${huge} (int is 64-bit: ${2147483647 + 1})")
+	for i in 0..10 {
+		C.printf("%d ", i32(fib(i)))
+	}
+	C.printf("\n")
+	mut sum := 0
+	mut k := 0
+	for k < 100 {
+		k++
+		if k % 2 == 0 {
+			continue
+		}
+		sum += k
+	}
+	C.printf("odd sum: %d\n", i32(sum))
+	C.printf("prec: %d\n", 6 & 3 == 2)
+	C.printf("shift: %d\n", i32(1 << 10))
+	C.printf("neg: %d\n", i32(-7 / 2))
+	f := 7.0 / 2.0
+	C.printf("float: %.2f\n", f)
+	C.printf("conv: %d\n", i32(f))
+	C.printf("char: %c\n", 'A' + u8(1))
+	C.printf("hex: %d\n", i32(0x2a + 0b101))
+	C.printf("min: %d\n", i8(-128))
+}

@@ -1,0 +1,72 @@
+// gxc -j: stores into places, and what literals take. Each form accepted,
+// passed up to the callers, and refused (the program does not compile).
+struct B {
+	n int
+}
+
+struct S {
+	t &B
+	name string
+}
+
+fn assign_ok() {
+	mut s := &S{t: &B{n: 1}, name: ""}
+	s.t = &B{n: 2}
+	println(s.name)
+}
+
+fn assign_up(mut s &S, keep mut b &B) {
+	s.t = b
+}
+
+fn assign_bad(mut s &S) {
+	pool {
+		s.t = &B{n: 1}
+	}
+}
+
+fn key(mut m map[&B]int, keep mut k &B) {
+	m[k] = 1
+}
+
+fn key_bad(mut m map[&B]int) {
+	pool {
+		m[&B{n: 1}] = 1
+	}
+}
+
+fn push_up(mut l list[&B], keep mut b &B) {
+	l.push(b)
+	l.insert(0, b)
+}
+
+fn push_bad(mut l list[&B]) {
+	pool {
+		l.push(&B{n: 1})
+	}
+}
+
+fn extend_up(mut l list[&B], keep mut bs []&B) {
+	l.extend(bs)
+}
+
+fn extend_bad(mut l list[&B]) {
+	pool {
+		l.extend([&B{n: 1}])
+	}
+}
+
+fn slab_up(mut s slab[&B], keep mut b &B) {
+	s.add(b)
+}
+
+fn slab_bad(mut s slab[&B]) {
+	pool {
+		s.add(&B{n: 1})
+	}
+}
+
+fn local_bad(mut s &S) {
+	mut b := B{n: 1}
+	s.t = &b
+}

@@ -1,0 +1,450 @@
+# The grammar of G, the single source (docs/GRAMMAR.md is made from it by
+# tools/grammar.sh). The terminals are the tokens `gxc -t` prints, after
+# semicolon insertion:
+#   IDENT INT FLOAT STRING CHAR SEMI SETTING PATH INCLUDE LINK CBLOCK   token classes (PATH is a STRING
+#                                         that names a file; SEMI is ';' or an inserted newline; SETTING,
+#                                         INCLUDE and LINK are a whole directive line, #stdout line,
+#                                         #include <stdio.h>, #link m; CBLOCK is a C { } block)
+#   "text"                                a keyword or punctuation, by its text
+#   'word'                                a soft word: an IDENT with that text (keep, into)
+# Operators:  A B  sequence,  A | B  choice,  [A]  optional,  {A}  zero or more,
+#             (A)  grouping,  A+  one or more.
+# Annotations, on the lines before a production:
+#   @parse parse_if   the function of src/parse.c that implements it
+#   @core             inside the formal core (docs/project/CORE.md, section 1)
+#   @nolit            has a variant X~ for the header of if, for and match: no composite literal
+#                     (the parser sets no_composite there: `Name {` begins the block, and the
+#                     statements of an `or` block in a header inherit that); inside parentheses,
+#                     brackets and the arms of an if or match expression the full form is back,
+#                     written X!
+#
+# Corners the grammar does not model, because the parser decides them by lookahead on names: a
+# type or parameter called `into` or `keep` where a mark may stand is read as the mark.
+#
+# The grammar covers the whole language at the parse level. A struct or a function called `C` is read by the parser as the C boundary, and the
+# grammar takes it as a name.
+
+@parse parse_file
+@core
+File = { SEMI } [ TopDecl { SEMI+ TopDecl } ] { SEMI } ;
+
+# pub: visible to importers, only before fn, struct, enum, interface and const (the C declarations
+# are visible already). nowait and noalloc are soft words before fn, in either order (twice is an
+# error); on a function with a body, not on a fn C.
+@parse parse_decl
+@core
+TopDecl = "pub" PubDecl | PubDecl | CDecl | ImportDecl | TestDecl | Directive ;
+
+@parse parse_decl
+@core
+PubDecl = [ GQuals ] FnDecl | StructDecl | EnumDecl | InterfaceDecl | ConstDecl ;
+
+@parse parse_quals
+GQuals = 'nowait' [ 'noalloc' ] | 'noalloc' [ 'nowait' ] ;
+
+# import "path.gx" or import name "path.gx": a file that exists (PATH is a string token)
+@parse parse_decl
+ImportDecl = "import" [ IDENT ] PATH ;
+
+# const NAME [type] = expr
+@parse parse_cconst
+ConstDecl = "const" IDENT [ Type ] "=" Expr ;
+
+@parse parse_test
+TestDecl = 'test' STRING Block ;
+
+# a directive is one token: the whole line (#stdout line, #maphash sip, ...)
+@parse parse_setting
+Directive = SETTING ;
+
+# struct Name[T, U: ordered] { ... }: a generic struct
+@parse parse_struct
+@core
+StructDecl = "struct" IDENT [ TParams ] Fields ;
+
+# [T, U: ordered]: type parameters, each with an optional constraint (comparable, ordered, number,
+# key or an interface)
+@parse parse_tparams
+TParams = "[" TParam { "," TParam } [ "," ] "]" ;
+
+@parse parse_tparams
+TParam = IDENT [ ":" IDENT ] ;
+
+# (a struct needs at least one field: E0031; an enum variant may have none)
+@parse parse_fields
+@core
+Fields = "{" { SEMI } Field { SEMI+ Field } { SEMI } "}" ;
+
+@parse parse_fields
+@core
+Field = IDENT Type ;
+
+@parse parse_enum
+EnumDecl = "enum" IDENT "{" { SEMI } Variant { SEMI+ Variant } { SEMI } "}" ;
+
+@parse parse_enum
+Variant = IDENT [ "{" { SEMI } [ Field { SEMI+ Field } ] { SEMI } "}" ] ;
+
+# a method has a receiver before its name: fn (r &T) name(...); it has no type parameters of its own
+# (it uses its struct's); a function has them after its name: fn name[T](...)
+@parse parse_fn
+@core
+FnDecl = "fn" ( "(" Param ")" IDENT | IDENT [ TParams ] ) "(" [ Param { "," Param } [ "," ] ] ")" [ Type ] Block ;
+
+# interface Name { fn m(params) R ... }: the methods a type fits it with, no bodies. fn (mut) m() may
+# write its receiver, fn (into) m() store in it; nowait: every implementation promises it. A type after
+# a bare `!` must be on its line: no separator is made after a `!` at a line's end, so the recogniser
+# reads the line break there as a SEMI (the next method may start the next line).
+@parse parse_interface
+InterfaceDecl = "interface" IDENT "{" { SEMI } IMethod { SEMI+ IMethod } { SEMI } "}" ;
+
+@parse parse_interface
+IMethod = [ 'nowait' ] "fn" [ "(" ( "mut" | 'into' ) ")" ] IDENT "(" [ Param { "," Param } [ "," ] ] ")" [ Type ] ;
+
+# the C boundary: #include and #link lines, C { } blocks (top level only), fn C.name(...) with
+# or without a body, struct C.name { }, type C.name struct { } or fn(...), const C.NAME type
+@parse parse_decl
+CDecl = INCLUDE | LINK | CBLOCK | CFnDecl | CStructDecl | CTypeDecl | CConstDecl ;
+
+# without a body: blocks (a thread of a pool makes the call) or waits (it calls the scheduler), and a
+# trailing ... for a variadic; with a body (a C function written in G): neither
+@parse parse_fn
+CFnDecl = [ 'blocks' | 'waits' ] "fn" 'C' "." IDENT "(" [ CParams ] ")" [ Type ]
+        | "fn" 'C' "." IDENT "(" [ Param { "," Param } [ "," ] ] ")" [ Type ] Block ;
+
+@parse parse_fn_rest
+CParams = "..." | Param { "," Param } [ "," [ "..." ] ] ;
+
+# C's `struct name`, with the fields G may read (none is fine)
+@parse parse_struct
+CStructDecl = "struct" 'C' "." IDENT CFields ;
+
+@parse parse_struct
+CTypeDecl = "type" 'C' "." IDENT ( "struct" CFields | FnCore ) ;
+
+@parse parse_fields
+CFields = "{" { SEMI } [ Field { SEMI+ Field } ] { SEMI } "}" ;
+
+@parse parse_cconst
+CConstDecl = "const" 'C' "." IDENT Type ;
+
+# the marks: keep goes before mut or into; into implies mut
+@parse parse_fn_rest
+@core
+Param = [ 'keep' ] [ 'into' | "mut" ] IDENT Type ;
+
+@parse parse_type_
+@core
+Type = "&" Type | "?" Type | "[" "]" Type | NamedType | PtrPtr | ErrType | MapType | ChanType | FnType ;
+
+# Name, module.Name, Name[T, U] (a generic's instance), module.Name[T]
+@parse parse_type_
+@core
+NamedType = IDENT [ "." IDENT ] [ "[" Type { "," Type } "]" ] ;
+
+@parse parse_type_
+MapType = "map" "[" Type "]" Type ;
+
+@parse parse_type_
+ChanType = "chan" "[" Type "]" ;
+
+# fn(T, U) R; the marks of a parameter go before its type (fn(mut T), fn(keep T), fn(into T));
+# fn (mut)(T) R: it may write what it is bound to
+@parse parse_type_
+FnType = [ 'nowait' ] FnCore ;
+
+@parse parse_type_
+FnCore = "fn" [ "(" ( "mut" | 'into' ) ")" ] "(" [ FnTypeParam { "," FnTypeParam } [ "," ] ] ")" [ Type ] ;
+
+@parse parse_type_
+FnTypeParam = [ 'keep' ] [ 'into' | "mut" ] Type ;
+
+# "&&T" is one token: a pointer to a pointer
+@parse parse_type_
+PtrPtr = "&&" Type ;
+
+# !T, a result that may be an error; a bare ! is !void
+@parse parse_type_
+ErrType = "!" [ Type ] ;
+
+@parse parse_block
+@core
+@nolit
+Block = "{" { SEMI } [ Stmt { SEMI+ Stmt } ] { SEMI } "}" ;
+
+@parse parse_stmt
+@core
+@nolit
+Stmt = LetStmt | AssignStmt | IncDecStmt | PoolStmt | TaskgroupStmt | SpawnStmt | SelectStmt | IfStmt | ForStmt | MatchStmt | ReturnStmt
+     | BreakStmt | ContinueStmt | DeferStmt | NowaitBlock | ExprStmt | Block ;
+
+# mut goes before the name: the binding may be written through
+@parse parse_simple
+@core
+@nolit
+LetStmt = [ "mut" ] IDENT ":=" Expr ;
+
+@parse parse_simple
+@core
+@nolit
+AssignStmt = Lvalue AssignOp Expr ;
+
+@parse parse_simple
+AssignOp = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+         | "+%=" | "-%=" | "*%=" ;
+
+@parse parse_simple
+@nolit
+IncDecStmt = Lvalue ( "++" | "--" ) ;
+
+# the top node of the left side is a name, a field, an index or a dereference (is_lvalue);
+# a[] is a cell's value
+@parse parse_simple
+@core
+@nolit
+Lvalue = IDENT | "*" Unary | StmtPrimary { Suffix | "?" | OrSuffix } LvalueSuffix ;
+
+@parse parse_simple
+@core
+LvalueSuffix = "." IDENT | "[" IndexExpr "]" | "[" "]" ;
+
+@parse parse_stmt
+@core
+@nolit
+PoolStmt = "pool" Block ;
+
+# taskgroup { }, taskgroup(timeout[, grace]) { }: its tasks end before it does; its first failure is
+# its result (`?` or an or block); spawn starts a task
+@parse parse_stmt
+@nolit
+TaskgroupStmt = "taskgroup" [ "(" Expr [ "," Expr ] ")" ] Block [ ResultTail ] ;
+
+@parse parse_result_tail
+@nolit
+ResultTail = "?" | OrSuffix ;
+
+@parse parse_stmt
+@nolit
+SpawnStmt = "spawn" Expr ;
+
+# select { v := ch.recv() { } ch.send(x) { } after ms { } default { } }
+@parse parse_select
+@nolit
+SelectStmt = "select" "{" { SEMI } [ SelArm { SEMI+ SelArm } ] { SEMI } "}" [ ResultTail ] ;
+
+@parse parse_select
+SelArm = ( IDENT ":=" Expr~ | 'after' Expr~ | Expr~ ) Block ;
+
+# nowait { }: no other task runs while it does
+@parse parse_stmt
+@nolit
+NowaitBlock = 'nowait' Block ;
+
+@parse parse_stmt
+@nolit
+DeferStmt = "defer" Stmt ;
+
+@parse parse_stmt
+BreakStmt = "break" ;
+
+@parse parse_stmt
+ContinueStmt = "continue" ;
+
+# if x := opt { }: x is the value of opt in the first block
+@parse parse_if
+@core
+@nolit
+IfStmt = "if" [ IDENT ":=" ] Expr~ Block [ "else" ( IfStmt | Block ) ] ;
+
+# for { } | for cond { } | for x in coll { } | for i, x in xs { } | for i in lo..hi { }
+# (a range has one variable, E0042; mut goes on the element, E0041)
+# Each may end in `pool` before the `{`: for x in xs pool { } is for x in xs { pool { } }
+@parse parse_for
+@nolit
+ForStmt = "for" [ ForHead ] [ "pool" ] Block ;
+
+@parse parse_for
+ForHead = Expr~ | [ "mut" ] IDENT "in" Expr~ [ ".." Expr~ ] | IDENT "," [ "mut" ] IDENT "in" Expr~ ;
+
+# match x { pat, pat { ... } else { ... } }
+@parse parse_match
+@nolit
+MatchStmt = "match" Expr~ "{" { SEMI } [ Arm { SEMI+ Arm } ] { SEMI } "}" ;
+
+@parse parse_match
+Arm = ( "else" | Expr~ { "," Expr~ } ) Block ;
+
+@parse parse_stmt
+@core
+@nolit
+ReturnStmt = "return" [ Expr ] ;
+
+# an expression statement is a call, a `?` or an `or` expression (E0038)
+@parse parse_simple
+@core
+@nolit
+ExprStmt = StmtPrimary { Suffix | "?" | OrSuffix } LastSuffix | ParenStmt | ChanExpr | NullPtr ;
+
+# a parenthesised call is a call: (f()); chan[T](n) and ?&T(x) are calls too
+@parse parse_simple
+ParenStmt = "(" ( Primary! { Suffix | "?" | OrSuffix! } LastSuffix | ChanExpr | NullPtr | ParenStmt ) ")" ;
+
+# a statement that starts with if or match is the statement form: not these primaries
+@parse parse_simple
+@core
+@nolit
+StmtPrimary = INT | FLOAT | STRING | CHAR | "true" | "false" | "none" | IDENT | GenName
+            | "(" Expr! ")" | CompositeLit | ListLit | ArrayLit | MapLit | FnLit | ChanExpr | NullPtr ;
+
+@parse parse_postfix
+@core
+LastSuffix = CallSuffix | "?" | OrSuffix ;
+
+@parse parse_expr
+@core
+@nolit
+Expr = Binary ;
+
+@parse parse_binary
+@core
+@nolit
+Binary = Unary { BinOp Unary } ;
+
+# the five levels of binary_prec (parse.c), tightest first, separated here by semicolons:
+# * / % << >> & *% ;  + - | ^ +% -% ;  comparisons ;  && ;  ||
+@parse parse_binary
+BinOp = "*" | "/" | "%" | "<<" | ">>" | "&" | "*%" | "+" | "-" | "|" | "^" | "+%" | "-%"
+      | "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" ;
+
+@parse parse_unary
+@core
+@nolit
+Unary = ( "-" | "-%" | "!" | "~" | "&" | "*" ) Unary | Postfix ;
+
+@parse parse_postfix
+@core
+@nolit
+Postfix = Primary { Suffix | "?" | OrSuffix } ;
+
+@parse parse_postfix
+@core
+Suffix = "." IDENT | CallSuffix | "[" IndexExpr "]" | Slice ;
+
+# a[lo..hi], a[..hi], a[lo..], a[..]; a[] is a cell's value
+@parse parse_postfix
+Slice = "[" [ IndexExpr ] ".." [ Expr ] "]" | "[" "]" ;
+
+# e or { } | e or err { }: the error named err; the last statement of the block may be a value
+@parse parse_postfix
+@nolit
+OrSuffix = "or" [ IDENT ] OrBlock ;
+
+@parse parse_or_block
+@nolit
+OrBlock = "{" { SEMI } [ { Stmt SEMI+ } ( Stmt | StmtExpr ) ] { SEMI } "}" ;
+
+# the value at the end of an or block is read as a statement first: it cannot start with if or match
+@parse parse_or_block
+@nolit
+StmtExpr = StmtUnary { BinOp Unary } ;
+
+@parse parse_or_block
+@nolit
+StmtUnary = ( "-" | "-%" | "!" | "~" | "&" | "*" ) Unary | StmtPrimary { Suffix | "?" | OrSuffix } ;
+
+@parse parse_postfix
+@core
+CallSuffix = "(" [ Expr { "," Expr } [ "," ] ] ")" ;
+
+# An index cannot begin with `!`, `?`, `[`, `&&`, map, chan or fn: after a name, `[` followed
+# by one of these is read as the type arguments of a generic (targs_ahead, parse.c), so
+# `a[!b]` is an error; write `a[(!b)]`. The parser does this only after a bare name or
+# name.field; this grammar is stricter and refuses it after any base.
+@parse targs_ahead
+@core
+IndexExpr = IndexUnary { BinOp Unary } ;
+
+@parse parse_unary
+@core
+IndexUnary = ( "-" | "-%" | "~" | "&" | "*" ) Unary | IndexPrimary { Suffix | "?" | OrSuffix } ;
+
+@parse parse_primary
+@core
+IndexPrimary = INT | FLOAT | STRING | CHAR | "true" | "false" | "none" | IDENT | GenName
+             | "(" Expr! ")" | CompositeLit | ListLit | IfExpr | MatchExpr ;
+
+@parse parse_primary
+@core
+@nolit
+Primary = INT | FLOAT | STRING | CHAR | "true" | "false" | "none" | IDENT | GenName
+        | "(" Expr! ")" | CompositeLit | ListLit | ArrayLit | MapLit | FnLit | IfExpr | MatchExpr
+        | ChanExpr | NullPtr ;
+
+# type arguments of a generic function: f[int, string](x), mod.f[T](x); only after a bare name or
+# name.field. The parser (targs_ahead) takes the brackets for type arguments when they hold a comma
+# at the top or begin with [ ? map chan fn ! or &&; a lone f[x] is an index (the checker reads it as
+# a type argument if f is generic), so `f[nowait fn()]` is an error: write `f[nowait fn(), T]`.
+@parse targs_ahead
+GenName = IDENT [ "." IDENT ] "[" ( TypeLead { "," Type } [ "," ] | Type "," [ Type { "," Type } [ "," ] ] ) "]" ;
+
+@parse targs_ahead
+TypeLead = "[" "]" Type | "?" Type | MapType | ChanType | FnCore | ErrType | PtrPtr ;
+
+# a literal: Name { field: value, ... }, Enum.Variant { ... }, module.Name { ... }, Name[T] { ... },
+# and list[T] { ... } below (none of these in the header of an if, for or match)
+@parse parse_primary
+@core
+CompositeLit = IDENT [ "." IDENT [ "." IDENT ] ] [ "[" Type { "," Type } "]" ] "{" [ FieldInit { "," FieldInit } [ "," ] ] "}" ;
+
+@parse parse_primary
+@core
+FieldInit = IDENT ":" Expr ;
+
+# list[T]{ a, b }
+@parse parse_list_lit
+ListLit = 'list' "[" Type "]" "{" [ Expr { "," Expr } [ "," ] ] "}" ;
+
+# [a, b, c] and []T{ a, b }
+@parse parse_array_lit
+ArrayLit = "[" Expr { "," Expr } [ "," ] "]" | "[" "]" Type "{" [ Expr { "," Expr } [ "," ] ] "}"
+         | "[" "]" ZeroType "(" Expr ")" | "[" "]" DotType "." IDENT ;
+
+# []T.zero(n), and a field of a slice type, []T.name (the dot after the type makes it a value; a type
+# that ends in a bare name would take the dot as its own module qualifier, so DotType does not): the parser reads T.zero as a qualified name, and takes it for the literal when what
+# surrounds it is only pointers, options, slices and maps (zero_leaf)
+@parse parse_array_lit
+DotType = ( "&" | "&&" | "?" | "[" "]" ) DotType | ChanType | IDENT "." IDENT [ TArgs ] | IDENT TArgs ;
+
+@parse parse_targs
+TArgs = "[" Type { "," Type } [ "," ] "]" ;
+
+@parse parse_array_lit
+ZeroType = ( "&" | "?" | "[" "]" | "map" "[" Type "]" ) ZeroType | IDENT "." 'zero' ;
+
+@parse parse_map_lit
+MapLit = "map" "[" Type "]" Type "{" [ Expr ":" Expr { "," Expr ":" Expr } [ "," ] ] "}" ;
+
+# a function value: it captures nothing; only inside a function
+@parse parse_fn_lit
+FnLit = "fn" "(" [ Param { "," Param } [ "," ] ] ")" [ Type ] Block ;
+
+# if c { a } else { b } as an expression: one expression a branch (or a return, break, continue)
+@parse parse_cond
+IfExpr = "if" Expr~ "{" ValueArm [ SEMI ] "}" "else" ( IfExpr | "{" ValueArm [ SEMI ] "}" ) ;
+
+@parse parse_value_arm
+ValueArm = Expr | ReturnStmt | BreakStmt | ContinueStmt ;
+
+@parse parse_match
+MatchExpr = "match" Expr~ "{" { SEMI } [ ValueCase { SEMI+ ValueCase } ] { SEMI } "}" ;
+
+@parse parse_match
+ValueCase = ( "else" | Expr~ { "," Expr~ } ) "{" ValueArm [ SEMI ] "}" ;
+
+# chan[T](capacity)
+@parse parse_primary
+ChanExpr = "chan" "[" Type "]" "(" Expr ")" ;
+
+# ?&T(x): a typed nullable pointer
+@parse parse_primary
+NullPtr = "?" Type "(" Expr ")" ;

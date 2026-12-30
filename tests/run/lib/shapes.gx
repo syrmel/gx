@@ -1,0 +1,23 @@
+import "util.gx"
+
+pub enum Shape {
+	Circle { r f64 }
+	Square { side f64 }
+	Dot
+}
+
+pub struct Point {   // not util.Point: each module has its own names
+	label string
+}
+
+pub fn (s Shape) area() f64 {
+	match s {
+		Circle(c) { return util.PI * util.sq(c.r) }
+		Square(q) { return util.sq(q.side) }
+		Dot { return 0.0 }
+	}
+}
+
+pub fn unit() Shape { return Shape.Square{side: 1.0} }
+
+pub fn sq(n int) int { return n * n } // a different sq

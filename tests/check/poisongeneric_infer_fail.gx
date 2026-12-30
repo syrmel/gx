@@ -1,0 +1,4 @@
+fn gbad[T](x T, y Nope) T { return x }
+fn main() {
+	y := gbad(1, 2)
+}

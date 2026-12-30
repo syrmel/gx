@@ -1,0 +1,14 @@
+# a string made in a pool and returned from inside it is copied to the arena the function was entered with:
+# the caller may keep it (3.19; gxc: SPEC 9.6, `return v` from inside a pool)
+# expect: ok
+# fault-under: str-nocopy-return
+fn mk(s str) str {
+    pool {
+        let a = fresh()
+        return a
+    }
+}
+fn main() {
+    let o = T{s=mk("a")}
+    o.s = mk(o.s)
+}

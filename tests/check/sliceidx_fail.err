@@ -1,0 +1,1 @@
+tests/check/sliceidx_fail.gx:2:12: error: index must be an integer, got bool [E1033]

@@ -1,0 +1,17 @@
+// what is read-only can't become &void: a cast back would write it
+struct Seen { n int }
+
+fn set(ctx &void) {
+	s := &Seen(ctx)
+	s.n = 1
+}
+
+fn C.memset(p &void, c i32, n usize) &void
+
+fn main() {
+	x := &Seen{n: 0}
+	set(x)
+	C.memset(x, 0, 8)
+	mut y := &Seen{n: 0}
+	set(y)
+}

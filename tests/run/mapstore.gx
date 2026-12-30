@@ -1,0 +1,153 @@
+// Entries own their strings and slices in one block each, sized before the
+// copy and recycled by their map or slab: every shape of owned value (nested
+// slices of structs, options, enum payloads, empty strings and slices,
+// blocks past 4 KB), entries replaced, deleted and added again so blocks
+// are reused, and a borrowed entry deleted under its borrow.
+
+enum Note {
+	Text { s string }
+	Count { n int }
+	Empty
+}
+
+struct Item {
+	name string
+	tags []string
+}
+
+struct Rec {
+	id int
+	name string
+	items []Item
+	alias ?string
+	note Note
+	raw []u8
+}
+
+fn text(i int, n int) string {
+	mut b := list[u8]{}
+	for j in 0..n {
+		b.push(u8('a' + (i + j) % 26))
+	}
+	return string(b)
+}
+
+fn bytes(i int, n int) []u8 {
+	mut b := list[u8]{}
+	for j in 0..n {
+		b.push(u8%(j + i))
+	}
+	return b.take()
+}
+
+fn rec(i int) Rec {
+	n := (i * 37) % 300 // 0..299: 16-byte to 512-byte blocks
+	mut items := list[Item]{}
+	for j in 0..i % 4 {
+		items.push(Item{name: text(i + j, j * 3), tags: [text(j, 1), text(j, 0)]})
+	}
+	alias := if i % 3 == 0 { none } else { text(i, i % 7) }
+	note := if i % 3 == 0 { Note.Text{s: text(i, 5)} } else if i % 3 == 1 { Note.Count{n: i} } else { Note.Empty }
+	mut raw := bytes(i, if i % 50 == 0 { 5000 } else { n }) // some past 4 KB
+	return Rec{id: i, name: text(i, n), items: items.clone(), alias: alias, note: note, raw: raw}
+}
+
+// a checksum of everything a Rec holds, the same for an equal one
+fn sum(r Rec) int {
+	mut s := r.id + r.name.len * 7 + r.raw.len * 11
+	for c in r.name.bytes() {
+		s = (s * 31 + int(c)) % 1000000007
+	}
+	for c in r.raw {
+		s = (s * 31 + int(c)) % 1000000007
+	}
+	for it in r.items {
+		s = (s * 31 + it.name.len + it.tags.len * 3) % 1000000007
+		for t in it.tags {
+			s = (s * 31 + t.len) % 1000000007
+		}
+	}
+	if a := r.alias {
+		s = (s * 31 + a.len + 1) % 1000000007
+	}
+	s = match r.note {
+		Text(t) { (s * 31 + t.s.len) % 1000000007 }
+		Count(c) { (s * 31 + c.n) % 1000000007 }
+		Empty { (s * 31 + 99) % 1000000007 }
+	}
+	return s
+}
+
+fn main() {
+	mut m := map[string]Rec{}
+	mut want := map[string]int{}
+	for round in 0..20 {
+		pool {
+			for i in 0..300 {
+				k := "k${(i * 7 + round) % 200}"
+				mut r := rec(i + round * 300)
+				if (i + round) % 5 == 0 {
+					m.remove(k)
+					want.remove(k)
+				} else {
+					m[k] = r // a new entry or a replaced one: blocks given back and taken again
+					want[k] = sum(r)
+				}
+			}
+		}
+		for k, v in m {
+			assert_eq(sum(v), want[k])
+		}
+	}
+	println("map ${m.len}")
+
+	// a borrowed entry deleted under its borrow: its block lives until the borrow ends
+	m["held"] = rec(7)
+	x := m["held"]
+	m.remove("held")
+	for i in 0..50 {
+		pool {
+			m["new${i}"] = rec(1000 + i) // would take the block, were it given back
+		}
+	}
+	assert_eq(sum(x), sum(rec(7)))
+	println("borrow ok")
+
+	// a slab: removed and added again, entries keep their contents
+	mut s := slab[Rec]()
+	mut hs := list[id[Rec]]{}
+	for i in 0..500 {
+		pool {
+			hs.push(s.add(rec(i)))
+		}
+	}
+	for i in 0..500 {
+		if i % 3 != 0 {
+			s.remove(hs[i])
+		}
+	}
+	for i in 0..500 {
+		if i % 3 != 0 {
+			pool {
+				hs[i] = s.add(rec(i + 5000))
+			}
+		}
+	}
+	mut total := 0
+	for i in 0..500 {
+		pool {
+			want_i := if i % 3 == 0 { sum(rec(i)) } else { sum(rec(i + 5000)) }
+			assert_eq(sum(s[hs[i]]), want_i)
+			total += s[hs[i]].name.len
+		}
+	}
+	println("slab ${s.len} ${total}")
+
+	// string keys own their bytes too: the empty key, a long one
+	mut ks := map[string]int{}
+	ks[""] = 1
+	ks[text(3, 6000)] = 2
+	ks.remove("")
+	ks[""] = 3
+	println("keys ${ks.len} ${ks[""]} ${ks[text(3, 6000)]}")
+}

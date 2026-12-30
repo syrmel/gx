@@ -1,0 +1,376 @@
+// seq: print a sequence of numbers (GNU coreutils' options, C locale).
+//   seq [-f FORMAT] [-s SEP] [-w] [FIRST [INCREMENT]] LAST
+// Non-negative integers without -f or -w are counted as decimal strings, so
+// they may exceed 64 bits (GNU's fast path). Otherwise numbers are f64, where
+// GNU uses long double: values beyond 2^53 may print differently.
+#stdout full
+#include <stdlib.h>
+#include <math.h>
+import "lib/flag.gx"
+import "lib/fmt.gx"
+import "common.gx"
+import "lib/os.gx"
+
+C {
+	/* the whole of s as a number: 0 ok, 1 not a number, 2 NaN */
+	static int seq_parse(const char *s, double *out)
+	{
+		char *end;
+
+		*out = strtod(s, &end);
+		if (end == s || *end)
+			return 1;
+		return isnan(*out) ? 2 : 0;
+	}
+}
+
+fn C.seq_parse(s &C.char, out &f64) i32
+
+// a parsed operand and what its text says about the output's precision
+struct Num {
+	v f64
+	text string
+	precision int // digits after the point it implies
+	width int     // its printed width at that precision (for -w)
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'f', long: "format", arg: flag.REQUIRED},
+		flag.Opt{short: 's', long: "separator", arg: flag.REQUIRED},
+		flag.Opt{short: 'w', long: "equal-width", arg: flag.NONE},
+	]
+	p := flag.parse(specs, negative_operands(os.args())) or { return common.usage(err.msg) }
+	mut format := ?string(none)
+	mut sep := "\n"
+	mut equal := false
+	for o in p.opts {
+		match o.name {
+			"format" {
+				format = o.value
+			}
+			"separator" {
+				sep = o.value
+			}
+			"equal-width" {
+				equal = true
+			}
+			else {}
+		}
+	}
+	a := p.args
+	if a.len == 0 {
+		return common.usage("missing operand")
+	}
+	if a.len > 3 {
+		return common.usage("extra operand ${common.q(a[3])}")
+	}
+	if format != none && equal {
+		return common.usage("format string may not be specified when printing equal width strings")
+	}
+	first_s := if a.len > 1 { a[0] } else { "1" }
+	step_s := if a.len == 3 { a[1] } else { "1" }
+	last_s := a[a.len - 1]
+	if format == none && !equal && digits(first_s) && digits(step_s) && digits(last_s) && trim_zeros(step_s) != "" {
+		count(first_s, step_s, last_s, sep)
+		return 0
+	}
+	last := scan(last_s) or { return common.usage(err.msg) }
+	first := scan(first_s) or { return common.usage(err.msg) }
+	step := scan(step_s) or { return common.usage(err.msg) }
+	if step.v == 0.0 {
+		return common.usage("invalid Zero increment value: ${common.q(step_s)}")
+	}
+	mut form := Format{pre: "", sp: fmt.plain('f'), post: ""}
+	if f := format {
+		form = parse_format(f) or {
+			common.warn(err.msg)
+			return 1
+		}
+	} else {
+		prec := if first.precision > step.precision { first.precision } else { step.precision }
+		form.sp.prec = prec
+		if equal {
+			mut w := first.width + prec - first.precision
+			lw := last.width + prec - last.precision
+			if lw > w {
+				w = lw
+			}
+			form.sp.zero = true
+			form.sp.width = w
+		}
+	}
+	floats(first.v, step.v, last.v, form, sep)
+	return 0
+}
+
+// "-3" after the options is a number, not an option: seq -- is not needed
+// for negative operands (GNU's seq stops option parsing at one)
+fn negative_operands(a []string) []string {
+	mut out := list[string]{}
+	mut i := 0
+	for i < a.len {
+		x := a[i]
+		if x == "--" {
+			out.extend(a[i..])
+			break
+		}
+		if i > 0 && x.len > 1 && x[0] == '-' && ((x[1] >= '0' && x[1] <= '9') || x[1] == '.') {
+			out.push("--")
+			for i < a.len {
+				out.push(a[i])
+				i++
+			}
+			break
+		}
+		out.push(x)
+		i++
+	}
+	return out.take()
+}
+
+fn digits(s string) bool {
+	if s.len == 0 {
+		return false
+	}
+	for c in s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// s without leading zeros; "" if it is all zeros
+fn trim_zeros(s string) string {
+	mut i := 0
+	for i < s.len && s[i] == '0' {
+		i++
+	}
+	return s[i..]
+}
+
+// GNU's scan_arg: the value, and the precision and width the text implies
+fn scan(s string) !Num {
+	mut v := 0.0
+	r := C.seq_parse(s.cstr(), &v)
+	if r == 2 {
+		return error("invalid 'not-a-number' argument: ${common.q(s)}")
+	}
+	if r != 0 {
+		return error("invalid floating point argument: ${common.q(s)}")
+	}
+	mut precision := 0
+	mut width := s.len
+	e := exponent_at(s)
+	if d := s.index(".") {
+		end := e or { s.len }
+		precision = end - d - 1
+	}
+	if at := e {
+		ex := s[at + 1..].parse_int() or { 0 }
+		width -= s.len - at
+		if ex < 0 {
+			precision += -ex
+			width += -ex
+		} else {
+			cut := if precision < ex { precision } else { ex }
+			precision -= cut
+			width += ex - cut
+		}
+	}
+	if s.starts_with("+") {
+		width--
+	}
+	return Num{v: v, text: s, precision: precision, width: width}
+}
+
+fn exponent_at(s string) ?int {
+	if s.starts_with("0x") || s.starts_with("0X") {
+		return none
+	}
+	e := s.index("e")
+	if e != none {
+		return e
+	}
+	return s.index("E")
+}
+
+// a -f format: the text around its one conversion (%% as %), and the
+// conversion
+struct Format {
+	pre string
+	sp fmt.Spec
+	post string
+}
+
+// text up to its first lone %, %% as %; and where that % is (-1: none)
+fn literal(f string, from int) Lit {
+	mut b := list[u8]{}
+	mut i := from
+	for i < f.len {
+		if f[i] == '%' && i + 1 < f.len && f[i + 1] == '%' {
+			b.push('%')
+			i += 2
+			continue
+		}
+		if f[i] == '%' {
+			return Lit{text: string(b), at: i}
+		}
+		b.push(f[i])
+		i++
+	}
+	return Lit{text: string(b), at: -1}
+}
+
+struct Lit {
+	text string
+	at int
+}
+
+// GNU's check: one %[flags][width][.prec][L]{efgaEFGA}, %% anywhere
+fn parse_format(f string) !Format {
+	head := literal(f, 0)
+	if head.at < 0 {
+		return error("format ${common.q(f)} has no % directive")
+	}
+	mut sp := fmt.plain(0)
+	mut i := head.at + 1
+	for i < f.len && "-+ #0'I".contains(string(f[i])) {
+		match f[i] {
+			'-' { sp.left = true }
+			'+' { sp.plus = true }
+			' ' { sp.space = true }
+			'#' { sp.alt = true }
+			'0' { sp.zero = true }
+			else {} // ' and I: grouping and other digits, none in the C locale
+		}
+		i++
+	}
+	for i < f.len && f[i] >= '0' && f[i] <= '9' {
+		sp.width = sp.width * 10 + int(f[i] - '0')
+		i++
+	}
+	if i < f.len && f[i] == '.' {
+		sp.prec = 0
+		i++
+		for i < f.len && f[i] >= '0' && f[i] <= '9' {
+			sp.prec = sp.prec * 10 + int(f[i] - '0')
+			i++
+		}
+	}
+	if i < f.len && f[i] == 'L' {
+		return error("format ${common.q(f)} uses L, which this seq doesn't support (no long double)")
+	}
+	if i >= f.len {
+		return error("format ${common.q(f)} ends in %")
+	}
+	if !"efgaEFGA".contains(string(f[i])) {
+		return error("format ${common.q(f)} has unknown %${string(f[i])} directive")
+	}
+	sp.verb = f[i]
+	tail := literal(f, i + 1)
+	if tail.at >= 0 {
+		return error("format ${common.q(f)} has too many % directives")
+	}
+	return Format{pre: head.text, sp: sp, post: tail.text}
+}
+
+fn format_num(form Format, x f64) string {
+	return form.pre + fmt.float(x, form.sp) + form.post
+}
+
+// x = first + i*step until past last; a value past last only by rounding,
+// whose text reads back as last, is printed too (GNU does the same)
+fn floats(first f64, step f64, last f64, form Format, sep string) {
+	if (step > 0.0 && first > last) || (step < 0.0 && first < last) {
+		return
+	}
+	mut i := u64(0)
+	mut done := false
+	for !done pool {
+		mut out := list[u8]{}
+		for _ in 0..1024 {
+			x := if i == 0 { first } else { first + f64(i) * step } // first as given: -0 stays -0
+			if (step > 0.0 && x > last) || (step < 0.0 && x < last) {
+				s := format_num(form, x)
+				mut back := 0.0
+				if i > 0 && C.seq_parse(s.cstr(), &back) == 0 && back == last {
+					out.extend(sep)
+					out.extend(s)
+				}
+				out.push('\n')
+				done = true
+				break
+			}
+			if i > 0 {
+				out.extend(sep)
+			}
+			out.extend(format_num(form, x))
+			i++
+		}
+		print(out)
+	}
+}
+
+// Non-negative integers as decimal strings, of any length; the counter
+// outlives each batch's pool, so it lives in a cell.
+fn count(first string, step string, last string, sep string) {
+	start := if trim_zeros(first) == "" { "0" } else { trim_zeros(first) }
+	stop := if trim_zeros(last) == "" { "0" } else { trim_zeros(last) }
+	if less(stop, start) {
+		return
+	}
+	mut x := cell(start)
+	inc := trim_zeros(step)
+	mut done := false
+	mut started := false
+	for !done pool {
+		mut out := list[u8]{}
+		mut cur := x[]
+		for _ in 0..1024 {
+			if less(stop, cur) {
+				out.push('\n')
+				done = true
+				break
+			}
+			if started {
+				out.extend(sep)
+			}
+			started = true
+			out.extend(cur)
+			cur = add(cur, inc)
+		}
+		x[] = cur
+		print(out)
+	}
+}
+
+// a < b for decimal strings without leading zeros
+fn less(a string, b string) bool {
+	return a.len < b.len || (a.len == b.len && a < b)
+}
+
+// x + inc, decimal strings
+fn add(x string, inc string) string {
+	mut out := []u8.zero(if x.len > inc.len { x.len } else { inc.len } + 1)
+	mut carry := u8(0)
+	mut i := x.len
+	mut j := inc.len
+	mut k := out.len
+	for k > 0 {
+		k--
+		mut d := carry
+		if i > 0 {
+			i--
+			d += x[i] - '0'
+		}
+		if j > 0 {
+			j--
+			d += inc[j] - '0'
+		}
+		carry = d / 10
+		out[k] = '0' + d % 10
+	}
+	return string(if out[0] == '0' { out[1..] } else { out })
+}

@@ -1,0 +1,32 @@
+// gxc -P: a local that lives as long as the group may be given to a task, which the group waits for: declared outside the taskgroup,
+// or in the pool the whole group is in. No panic
+C {
+	#include <stdint.h>
+	static int64_t *smuggle(int64_t *p) { return p; }
+}
+fn C.smuggle(p &i64) &i64
+
+fn inc(mut n &i64) {
+	*n += 1
+}
+
+fn show(n &i64) {
+	println("${*n}")
+}
+
+fn main() {
+	mut x := i64(3)
+	inc(&x)
+	q := C.smuggle(&x)
+	taskgroup {
+		spawn show(q)
+	}
+	pool {
+		mut y := i64(7)
+		inc(&y)
+		r := C.smuggle(&y)
+		taskgroup {
+			spawn show(r)
+		}
+	}
+}

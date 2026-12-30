@@ -1,0 +1,167 @@
+// nl: print line numbers. A port to G of toybox's toys/posix/nl.c
+// (landley/toybox 6a0c0ef), Copyright 2013 CE Strake <strake888@gmail.com>;
+// toybox is under the 0BSD licence (its LICENSE: permission to use, copy,
+// modify, and/or distribute this software for any purpose with or without
+// fee is hereby granted).
+//
+//   nl [-E] [-l #] [-b MODE] [-n STYLE] [-s SEPARATOR] [-v #] [-w WIDTH] [FILE...]
+//
+//   -E  use extended regex syntax (when doing -b pREGEX)
+//   -b  which lines to number: a (all) t (non-empty, default) pREGEX (pattern)
+//   -l  only count last of this many consecutive blank lines
+//   -n  number STYLE: ln (left justified) rn (right justified) rz (zero pad)
+//   -s  separator to use between number and line (instead of TAB)
+//   -v  starting line number for each section (default 1)
+//   -w  width of line numbers (default 6)
+//
+// Deviations from posix, as in the original: one logical page, no sections,
+// -E, several FILEs, -n output is long.
+#stdout full
+import "lib/flag.gx"
+import "lib/io.gx"
+import "lib/regex.gx"
+import "lib/strings.gx"
+import "../../coreutils/common.gx"
+import "lib/os.gx"
+
+struct Nl {
+	s string
+	n string
+	b string
+	w int
+	l int
+	v int
+	// count of consecutive blank lines for -l has to persist between files
+	lcount int
+	slen int
+	re regex.Regex
+}
+
+fn number(v int, w int, style string) string {
+	text := "${v}"
+	return match style {
+		"ln" { strings.pad_right(text, w) }
+		"rz" {
+			if v < 0 {
+				"-" + strings.pad_left_with(text[1..], w - 1, '0')
+			} else {
+				strings.pad_left_with(text, w, '0')
+			}
+		}
+		else { strings.pad_left(text, w) }
+	}
+}
+
+fn do_nl(mut st &Nl, line string) {
+	// the original handles a line as a C string: it ends at a NUL
+	text := line[..(line.index("\0") or { line.len })]
+	mut matched := st.b[0] != 'n'
+	if st.b[0] == 'p' {
+		matched = st.re.matches(text)
+	}
+	if st.l != 0 || st.b[0] == 't' {
+		if line[0] == '\n' {
+			st.lcount++
+			matched = st.l != 0 && st.lcount >= st.l
+		}
+	}
+	if matched {
+		st.lcount = 0
+		print(number(st.v, st.w, st.n) + st.s)
+		st.v++
+	} else {
+		// "%*c": at least the one space
+		pad := st.w + st.slen
+		print(strings.repeat(" ", if pad > 0 { pad } else { 1 }))
+	}
+	print(text)
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'v', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 'l', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 'w', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 'b', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 'n', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 's', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 'E', long: "", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut st := &Nl{s: "\t", n: "rn", b: "t", w: 6, l: 0, v: 1, lcount: 0, slen: 0, re: regex.compile("", regex.ERE) or { return 1 }}
+	mut ere := false
+	for f in p.opts {
+		match f.name {
+			"v" {
+				st.v = f.value.parse_int() or {
+					common.warn("bad -v ${common.q(f.value)}")
+					return 1
+				}
+			}
+			"l" {
+				st.l = f.value.parse_int() or {
+					common.warn("bad -l ${common.q(f.value)}")
+					return 1
+				}
+			}
+			"w" {
+				st.w = f.value.parse_int() or { -1 }
+				if st.w < 0 {
+					common.warn("bad -w ${common.q(f.value)}")
+					return 1
+				}
+			}
+			"b" {
+				st.b = f.value
+			}
+			"n" {
+				st.n = f.value
+			}
+			"s" {
+				st.s = f.value
+			}
+			"E" {
+				ere = true
+			}
+			else {}
+		}
+	}
+	st.slen = st.s.len
+	if st.n != "rn" && st.n != "ln" && st.n != "rz" {
+		common.warn("bad -n ${common.q(st.n)}")
+		return 1
+	}
+	if st.b.len > 1 && st.b[0] == 'p' {
+		st.re = regex.compile(st.b[1..], if ere { regex.ERE } else { regex.BRE }) or {
+			common.warn("bad regex ${common.q(st.b[1..])}")
+			return 1
+		}
+	} else if st.b.len != 1 || !"atn".contains(st.b) {
+		common.warn("bad -b ${common.q(st.b)}")
+		return 1
+	}
+	files := if p.args.len == 0 { ["-"] } else { p.args }
+	mut status := 0
+	for name in files {
+		file := if name == "-" { io.stdin() } else {
+			io.open(name) or {
+				common.warn("${name}: ${err.msg}")
+				status = 1
+				continue
+			}
+		}
+		mut r := io.reader(file)
+		for {
+			pool {
+				line := r.line() or { break }
+				do_nl(st, line)
+			}
+		}
+		msg := (r.error() or { error(ErrorKind.Other, "") }).msg
+		if msg != "" {
+			common.warn("${name}: ${msg}")
+			status = 1
+		}
+	}
+	return status
+}

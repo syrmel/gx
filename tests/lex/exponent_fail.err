@@ -1,0 +1,1 @@
+tests/lex/exponent_fail.gx:1:6: error: malformed exponent: no digit after '+' [E0013]

@@ -1,0 +1,1 @@
+tests/check/prop_fail.gx:5:7: error: ? on !int needs the enclosing function to return !T [E1199]

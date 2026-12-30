@@ -1,0 +1,11 @@
+// dx: a function gives back what you gave it, as you gave it (writable)
+struct N { n int }
+fn first(xs []&N) &N {
+	return xs[0]
+}
+fn main() {
+	mut ns := [&N{n: 1}]
+	first(ns).n = 2
+	println("${ns[0].n}")
+}
+// out: 2

@@ -1,0 +1,1 @@
+tests/check/undefined_fail.gx:2:7: error: undefined: y [E1105]

@@ -1,0 +1,159 @@
+// The growth lint and the ways out of a loop. An allocation counts toward the
+// innermost loop without a bound around it, unless it is in a block that ends
+// by leaving that loop (return, panic, exit; break leaves only the innermost
+// loop) with no other break or continue out of the block. What a function
+// makes only to fail counts where its caller's `or` block doesn't leave.
+
+fn label(i int) string {
+	return "item ${i}"
+}
+
+fn next(i int) !int {
+	if i > 1000 {
+		m := "${i} is too many"
+		return error(m) // made only to fail: next's caller sees it on failure
+	}
+	return i + 1
+}
+
+fn passed_on(i int) !int {
+	n := next(i)? // next's failure is this function's
+	return n
+}
+
+fn returned(i int) !int {
+	return next(i) // the same
+}
+
+fn main() int {
+	mut i := 0
+	f := label
+	for i < 10 {
+		i = next(i) or {
+			eprintln("stopped: ${err.msg}")
+			return 1 // no warning: the message is made on the way out
+		}
+	}
+	for i < 20 {
+		if i > 15 {
+			t := "${i}"
+			eprintln(t)
+			return 1 // no warning
+		}
+		i++
+	}
+	for i < 30 {
+		if i > 25 {
+			t := "${i}"
+			eprintln(t)
+			break // no warning: break leaves this loop
+		}
+		i++
+	}
+	for i < 40 {
+		if i > 35 {
+			if i > 36 {
+				t := "${i}"
+				eprintln(t)
+			}
+			return 1 // no warning: every way through the block returns
+		}
+		i++
+	}
+	for i < 50 {
+		if i > 45 {
+			panic("bad ${i}") // no warning
+		}
+		if i > 46 {
+			m := "bad ${i}"
+			eprintln(m)
+			exit(1) // no warning
+		}
+		i++
+	}
+	for i < 60 {
+		i = passed_on(i) or { break } // no warning: f()? passes next's failure on, and break leaves
+		i = returned(i) or { return 2 } // no warning: return f() too
+	}
+	for i < 70 {
+		if i > 65 {
+			for j in 0..3 {
+				t := "${j}" // no warning: bounded, then the block returns
+				eprintln(t)
+			}
+			return 1
+		}
+		i++
+	}
+	for i < 80 { // warns: the inner loop is bounded, but this one repeats it
+		for j in 0..3 {
+			t := "${j}"
+			i += t.len
+		}
+	}
+	for i < 90 { // warns: the block returns only sometimes
+		if i > 85 {
+			t := "${i}"
+			if t.len > 5 {
+				return 1
+			}
+		}
+		i++
+	}
+	for i < 100 { // warns: continue comes round again
+		if i > 95 {
+			t := "${i}"
+			i += t.len
+			continue
+		}
+		i++
+	}
+	for i < 110 { // warns: a continue before the return
+		if i > 105 {
+			t := "${i}"
+			if t.len > 2 {
+				i++
+				continue
+			}
+			return 1
+		}
+		i++
+	}
+	for i < 120 { // warns: break leaves only the inner loop
+		for j in 0..3 {
+			t := "${j}"
+			i += t.len
+			break
+		}
+	}
+	for i < 130 { // warns: next() allocates when it fails, and continue comes round again
+		i = next(i) or {
+			i++
+			continue
+		}
+	}
+	for i < 140 { // warns: so does a function that passes next's failure on
+		i = passed_on(i) or {
+			i++
+			continue
+		}
+	}
+	for i < 150 { // warns: a call through a function value may call label()
+		t := f(i)
+		i += t.len
+	}
+	for i < 160 {
+		if i > 155 {
+			for { // warns: a loop of its own, before the block leaves
+				t := "${i}"
+				i += t.len
+				if i > 1000 {
+					break
+				}
+			}
+			panic("gave up")
+		}
+		i++
+	}
+	return 0
+}

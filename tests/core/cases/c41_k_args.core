@@ -1,0 +1,11 @@
+# E2007: two arguments name the same variable, and the callee may change one of them: it would see the
+# change through the other
+# expect: refused
+# fault-under: k-args
+fn put(mut p &N, q &N) {
+    let x = q.x
+}
+fn main() {
+    let a = new N{}
+    put(a, a)
+}

@@ -1,0 +1,35 @@
+// for tests/run/ifacemod.gx: an interface, a type that fits it with a
+// private method, and functions over it
+pub interface Sink {
+	fn (mut) write(s string) !
+}
+
+pub struct Total {
+	n int
+}
+
+pub fn (mut t &Total) write(s string) ! {
+	t.n += s.len
+}
+
+pub fn (t &Total) count() int {
+	return t.n
+}
+
+pub struct Secret {
+	n int
+}
+
+fn (mut s &Secret) write(x string) ! {
+	s.n += 1
+}
+
+pub fn twice(w Sink, s string) ! {
+	w.write(s)?
+	w.write(s)?
+}
+
+// a Secret as a Sink, made where its method is visible
+pub fn secret_sink(mut s &Secret) Sink {
+	return s
+}

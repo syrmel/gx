@@ -1,0 +1,1 @@
+tests/check/didyou_name_fail.gx:3:8: error: undefined: cuont (did you mean 'count'?) [E1105]

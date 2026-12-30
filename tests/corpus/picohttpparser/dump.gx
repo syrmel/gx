@@ -1,0 +1,226 @@
+// picohttpparser's results, printed: the driver of
+// tests/corpus/picohttpparser.sh for the port
+// (tests/corpus/ref/pico_dump.c prints the same for the original, and
+// describes the records).
+//
+//   dump FILE            every record of FILE parsed and printed
+//   dump bench N FILE    the records parsed N times, the results summed
+import "pico.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+#include <string.h>
+
+// the library has no copy into a []u8: the C's driver uses memmove
+fn C.memmove(dst &C.char, src &C.char, n usize)
+
+struct Rec {
+	mode string
+	a int
+	cap int
+	consume bool
+	data string
+	raw []u8 // a chunk record's bytes, to be copied from
+}
+
+const MAXCAP = 64
+
+fn hash(s []u8) u64 {
+	mut h := u64(14695981039346656037)
+	for c in s {
+		h = (h ^ u64(c)) *% 1099511628211
+	}
+	return h
+}
+
+fn str(name string, s ?string) {
+	if v := s {
+		print(" ${name} ${v.len}:${hash(v.bytes())}")
+	} else {
+		print(" ${name} -")
+	}
+}
+
+fn headers_out(h []pico.Header, n int) {
+	println(" n ${n}")
+	for i in 0..n {
+		print("h")
+		str("name", h[i].name)
+		str("value", h[i].value)
+		println("")
+	}
+}
+
+fn parse(r Rec, show bool) int {
+	mut h := []pico.Header.zero(r.cap)
+	mut n := r.cap
+	mut method := ?string(none)
+	mut path := ?string(none)
+	mut msg := ?string(none)
+	mut minor := 0
+	mut status := 0
+	mut sum := 0
+	if r.mode == "req" {
+		ret := pico.parse_a_request(r.data, &method, &path, &minor, h, &n, r.a)
+		m := method or { "" }
+		p := path or { "" }
+		sum = ret + minor + m.len + p.len
+		if show {
+			print("req ${ret} minor ${minor}")
+			str("method", method)
+			str("path", path)
+		}
+	} else if r.mode == "resp" {
+		ret := pico.parse_a_response(r.data, &minor, &status, &msg, h, &n, r.a)
+		m := msg or { "" }
+		sum = ret + minor + status + m.len
+		if show {
+			print("resp ${ret} minor ${minor} status ${status}")
+			str("msg", msg)
+		}
+	} else {
+		ret := pico.parse_only_headers(r.data, h, &n, r.a)
+		sum = ret
+		if show {
+			print("hdrs ${ret}")
+		}
+	}
+	for i in 0..n {
+		name := h[i].name or { "" }
+		sum += name.len + h[i].value.len
+	}
+	if show {
+		headers_out(h, n)
+	}
+	return sum + n
+}
+
+// buf holds at least r.data.len bytes
+fn chunk(mut r Rec, mut buf []u8, show bool) int {
+	mut d := pico.decoder(r.consume)
+	mut off := 0
+	mut ready := 0
+	mut sum := 0
+	for {
+		mut k := r.data.len - off
+		if r.a != 0 && r.a < k {
+			k = r.a
+		}
+		if k > 0 {
+			C.memmove(buf[ready..ready + k].cptr(), r.raw[off..off + k].cptr(), usize(k))
+		}
+		off += k
+		mut size := k
+		ret := pico.decode_chunked(d, buf[ready..buf.len], &size)
+		ready += size
+		sum += ret + size
+		if show {
+			in_data := if pico.decode_chunked_is_in_data(d) { 1 } else { 0 }
+			print("chunk ${ret} size ${size} data ${in_data} hex ${d.hex_count} state ${d.state} read ${d.total_read} over ${d.total_overhead} left ${d.bytes_left_in_chunk} hash ${hash(buf[0..ready])}")
+			if ret >= 0 {
+				print(" rest ${hash(buf[ready..ready + ret])}")
+			}
+			println("")
+		}
+		if ret != -2 || off >= r.data.len {
+			break
+		}
+	}
+	return sum + ready
+}
+
+fn number(s string) !int {
+	return s.parse_int()?
+}
+
+fn records(text string) !list[Rec] {
+	mut out := list[Rec]{}
+	mut rest := text
+	for rest.len > 0 {
+		nl := rest.index("\n") or { return error("bad record ${out.len}") }
+		mut mode := ""
+		mut a := 0
+		mut cap := 0
+		mut consume := false
+		mut len := 0
+		pool { // the line's fields
+			f := rest[0..nl].split(" ")
+			if f.len != 5 {
+				return error("bad record ${out.len}")
+			}
+			mode = rest[0..f[0].len] // not f[0], which counts as the pool's
+			a = number(f[1])?
+			cap = number(f[2])?
+			consume = number(f[3])? != 0
+			len = number(f[4])?
+		}
+		if cap < 0 || cap > MAXCAP || len < 0 || len >= rest.len - nl - 1 {
+			return error("bad record ${out.len}")
+		}
+		data := rest[nl + 1..nl + 1 + len]
+		mut raw := list[u8]{}
+		if mode == "chunk" {
+			raw.extend(data)
+		}
+		out.push(Rec{mode: mode, a: a, cap: cap, consume: consume, data: data, raw: raw.take()})
+		rest = rest[nl + len + 2..rest.len]
+	}
+	return out
+}
+
+fn main() int {
+	a := os.args()
+	bench := a.len == 4 && a[1] == "bench"
+	if !bench && a.len != 2 {
+		eprintln("usage: dump FILE | bench N FILE")
+		return 2
+	}
+	mut times := 1
+	if bench {
+		times = number(a[2]) or {
+			eprintln("dump: bad count ${a[2]}")
+			return 2
+		}
+	}
+	path := a[a.len - 1]
+	text := io.read_file(path) or {
+		eprintln("dump: ${path}: ${err.msg}")
+		return 2
+	}
+	mut recs := records(text) or {
+		eprintln("dump: ${path}: ${err.msg}")
+		return 2
+	}
+	mut big := 1
+	for r in recs {
+		if r.data.len > big {
+			big = r.data.len
+		}
+	}
+	mut scratch := []u8.zero(big)
+	mut sum := 0
+	for _ in 0..times {
+		for mut r in recs {
+			if r.mode == "chunk" {
+				if bench {
+					pool {
+						sum += chunk(r, scratch, false)
+					}
+				} else {
+					pool {
+						mut b := []u8.zero(r.data.len)
+						chunk(r, b, true)
+					}
+				}
+			} else {
+				pool {
+					sum += parse(r, !bench)
+				}
+			}
+		}
+	}
+	if bench {
+		println("records ${recs.len} sum ${sum}")
+	}
+	return 0
+}

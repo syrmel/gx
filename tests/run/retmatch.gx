@@ -1,0 +1,25 @@
+// a returned match or if expression gives its read-only branches on as they were given, as `return x.f` does
+enum Json {
+	Obj { fields map[string]int }
+	Arr { items []int }
+	Nil
+}
+fn fields(v &Json) ?map[string]int {
+	return match *v {
+		Obj(o) { o.fields }
+		else { none }
+	}
+}
+fn items(v &Json) ?[]int {
+	return match *v {
+		Arr(a) { a.items }
+		else { none }
+	}
+}
+fn pick(v &Json, w &Json, c bool) ?[]int {
+	return if c { items(v) } else { items(w) }
+}
+fn main() {
+	mut j := Json.Arr{items: [1, 2]}
+	println("${(items(&j) or { []int{} }).len} ${fields(&Json.Nil) == none}")
+}

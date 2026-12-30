@@ -1,0 +1,7 @@
+struct N { v int }
+fn main() {
+	mut keep_me := ?&N(none)
+	pool {
+		keep_me = &N{v: 1}
+	}
+}

@@ -1,0 +1,7 @@
+readers got 46 in all
+task: fails -1, errno 13
+main: fails -1, errno 22
+no args: errno 2
+napper: the call returned 300
+napper: the next wait fails: true
+group: timed out: true

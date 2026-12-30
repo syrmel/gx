@@ -1,0 +1,16 @@
+// a result read-only because the argument it may come from is
+struct Bag {
+	xs list[int]
+}
+fn same(b Bag) Bag {
+	return b
+}
+fn grow(mut b Bag) {
+	mut c := same(b)
+	c.xs.push(1)
+}
+fn main() {
+	mut b := Bag{xs: list[int]{}}
+	grow(b)
+	print("${b.xs.len}\n")
+}

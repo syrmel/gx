@@ -1,0 +1,2 @@
+tests/check/noalloc_fail.gx:16:9: error: width allocates in its caller's arena (label()), but is declared noalloc: make it in a pool { } inside, or drop noalloc [E2022]
+tests/check/noalloc_fail.gx:9:9: note: width is declared noalloc here

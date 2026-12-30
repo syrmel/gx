@@ -1,0 +1,2340 @@
+// math: f64 functions that give the same bits on every C library and target.
+//   import "lib/math.gx"
+//   println(math.floor(-2.5))        // -3
+//   r := math.frexp(8.0)             // Frexp{frac: 0.5, exp: 4}
+//   println(math.gcd(12, 18))        // 6
+// Written in G after the FreeBSD msun library (as musl has it), with each
+// operation rounding on its own (SPEC 5.2: no fused multiply-add), so a
+// program prints the same on glibc, musl, tcc and aarch64. The one C call is
+// sqrt, which IEEE 754 rounds correctly on every machine. Results follow
+// C99 Annex F: a domain error is NaN (check with is_nan), an overflow is
+// an infinity, and the sign of zero is kept. f64 only; f32 callers convert.
+#link m
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+C {
+	static uint64_t gxm_bits(double x)
+	{
+		uint64_t u;
+
+		memcpy(&u, &x, sizeof u);
+		return u;
+	}
+	static double gxm_from(uint64_t u)
+	{
+		double x;
+
+		memcpy(&x, &u, sizeof x);
+		return x;
+	}
+}
+
+fn C.gxm_bits(x f64) u64
+fn C.gxm_from(u u64) f64
+fn C.sqrt(x f64) f64
+
+pub const PI f64 = 3.141592653589793
+pub const TAU f64 = 6.283185307179586
+pub const E f64 = 2.718281828459045
+pub const LN2 f64 = 0.6931471805599453
+pub const LN10 f64 = 2.302585092994046
+pub const SQRT2 f64 = 1.4142135623730951
+
+const SIGN u64 = 0x8000000000000000
+const FRAC u64 = 0x000fffffffffffff
+const HIDDEN u64 = 0x0010000000000000
+
+// ---- bits, classes ----
+
+// the 64 bits of x, and the float of 64 bits
+pub nowait fn bits(x f64) u64 {
+	return C.gxm_bits(x)
+}
+
+pub nowait fn from_bits(u u64) f64 {
+	return C.gxm_from(u)
+}
+
+pub nowait fn inf() f64 {
+	return from_bits(0x7ff0000000000000)
+}
+
+pub nowait fn nan() f64 {
+	return from_bits(0x7ff8000000000000)
+}
+
+pub nowait fn is_nan(x f64) bool {
+	return (bits(x) & ~SIGN) > 0x7ff0000000000000
+}
+
+pub nowait fn is_inf(x f64) bool {
+	return (bits(x) & ~SIGN) == 0x7ff0000000000000
+}
+
+pub nowait fn is_finite(x f64) bool {
+	return (bits(x) & ~SIGN) < 0x7ff0000000000000
+}
+
+// true for a negative number, -0 and a NaN with the sign bit
+pub nowait fn signbit(x f64) bool {
+	return bits(x) & SIGN != 0
+}
+
+pub nowait fn abs(x f64) f64 {
+	return from_bits(bits(x) & ~SIGN)
+}
+
+// the magnitude of x with the sign of s
+pub nowait fn copysign(x f64, s f64) f64 {
+	return from_bits((bits(x) & ~SIGN) | (bits(s) & SIGN))
+}
+
+// 2^n for n from -1022 to 1023, exactly
+nowait fn pow2(n int) f64 {
+	return from_bits(u64(n + 1023) << 52)
+}
+
+// ---- rounding ----
+
+// x without its fraction, toward zero
+pub nowait fn trunc(x f64) f64 {
+	u := bits(x)
+	e := int((u >> 52) & 0x7ff) - 0x3ff
+	if e >= 52 {
+		return x // an integer already, an infinity, a NaN
+	}
+	if e < 0 {
+		return from_bits(u & SIGN) // |x| < 1: a zero with x's sign
+	}
+	return from_bits(u & ~(FRAC >> u64(e)))
+}
+
+pub nowait fn floor(x f64) f64 {
+	t := trunc(x)
+	if x < 0.0 && t != x {
+		return t - 1.0
+	}
+	return t
+}
+
+pub nowait fn ceil(x f64) f64 {
+	t := trunc(x)
+	if x > 0.0 && t != x {
+		return t + 1.0
+	}
+	return t
+}
+
+// the nearest integer, halves away from zero
+pub nowait fn round(x f64) f64 {
+	t := trunc(x)
+	if abs(x - t) >= 0.5 {
+		return t + copysign(1.0, x)
+	}
+	return t
+}
+
+// ---- splitting and scaling ----
+
+pub struct Frexp {
+	frac f64 // 0.5 <= |frac| < 1, or 0, an infinity, a NaN
+	exp int  // x = frac * 2^exp; 0 when frac is not a finite nonzero
+}
+
+pub nowait fn frexp(x f64) Frexp {
+	mut u := bits(x)
+	ee := int((u >> 52) & 0x7ff)
+	if ee == 0 {
+		if x == 0.0 {
+			return Frexp{frac: x, exp: 0}
+		}
+		r := frexp(x * 18446744073709551616.0) // 2^64
+		return Frexp{frac: r.frac, exp: r.exp - 64}
+	}
+	if ee == 0x7ff {
+		return Frexp{frac: x, exp: 0}
+	}
+	u = (u & 0x800fffffffffffff) | 0x3fe0000000000000
+	return Frexp{frac: from_bits(u), exp: ee - 0x3fe}
+}
+
+// x * 2^n, rounded once even into the subnormals
+pub nowait fn ldexp(x f64, n int) f64 {
+	mut y := x
+	mut k := n
+	if k > 1023 {
+		y *= pow2(1023)
+		k -= 1023
+		if k > 1023 {
+			y *= pow2(1023)
+			k -= 1023
+			if k > 1023 {
+				k = 1023
+			}
+		}
+	} else if k < -1022 {
+		// 2^-969 = 2^-1022 * 2^53: scaling in two steps keeps one rounding
+		y *= pow2(-969)
+		k += 969
+		if k < -1022 {
+			y *= pow2(-969)
+			k += 969
+			if k < -1022 {
+				k = -1022
+			}
+		}
+	}
+	return y * pow2(k)
+}
+
+pub struct Modf {
+	whole f64 // the integer part, toward zero
+	frac f64  // x - whole, with x's sign
+}
+
+pub nowait fn modf(x f64) Modf {
+	if is_inf(x) {
+		return Modf{whole: x, frac: copysign(0.0, x)}
+	}
+	if is_nan(x) {
+		return Modf{whole: x, frac: x}
+	}
+	t := trunc(x)
+	return Modf{whole: t, frac: copysign(x - t, x)}
+}
+
+// the remainder of x / y with x's sign, exactly (C's fmod)
+pub nowait fn fmod(x f64, y f64) f64 {
+	mut ux := bits(x)
+	mut uy := bits(y)
+	mut ex := int((ux >> 52) & 0x7ff)
+	mut ey := int((uy >> 52) & 0x7ff)
+	sx := ux & SIGN
+	if (uy << 1) == 0 || is_nan(y) || ex == 0x7ff {
+		return nan()
+	}
+	if (ux << 1) <= (uy << 1) {
+		if (ux << 1) == (uy << 1) {
+			return from_bits(sx) // a zero with x's sign
+		}
+		return x
+	}
+	// the significands as integers, subnormals shifted up
+	if ex == 0 {
+		mut i := ux << 12
+		for i >> 63 == 0 {
+			ex -= 1
+			i <<= 1
+		}
+		ux <<= u64(-ex + 1)
+	} else {
+		ux = (ux & (FRAC)) | HIDDEN
+	}
+	if ey == 0 {
+		mut i := uy << 12
+		for i >> 63 == 0 {
+			ey -= 1
+			i <<= 1
+		}
+		uy <<= u64(-ey + 1)
+	} else {
+		uy = (uy & FRAC) | HIDDEN
+	}
+	// long division, one bit a step
+	for ex > ey {
+		i := ux -% uy
+		if i >> 63 == 0 {
+			if i == 0 {
+				return from_bits(sx)
+			}
+			ux = i
+		}
+		ux <<= 1
+		ex -= 1
+	}
+	i := ux -% uy
+	if i >> 63 == 0 {
+		if i == 0 {
+			return from_bits(sx)
+		}
+		ux = i
+	}
+	for ux >> 52 == 0 {
+		ux <<= 1
+		ex -= 1
+	}
+	if ex > 0 {
+		ux = (ux - HIDDEN) | (u64(ex) << 52)
+	} else {
+		ux >>= u64(-ex + 1)
+	}
+	return from_bits(ux | sx)
+}
+
+// ---- roots ----
+
+// the square root, rounded correctly (IEEE 754); NaN below zero
+pub nowait fn sqrt(x f64) f64 {
+	return C.sqrt(x)
+}
+
+// ---- exp and log family (FreeBSD msun: e_exp.c s_expm1.c e_log.c k_log.h
+// e_log2.c e_log10.c s_log1p.c e_pow.c s_cbrt.c e_hypot.c) ----
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+// Developed at SunSoft, a Sun Microsystems, Inc. business. Permission to
+// use, copy, modify, and distribute this software is freely granted,
+// provided that this notice is preserved.
+
+// the high word of x as a signed 32-bit number, the low word as 0..2^32-1,
+// and x with a word replaced (C's GET_HIGH_WORD, SET_LOW_WORD, ...)
+nowait fn hw(x f64) int {
+	return int(i32%(bits(x) >> 32))
+}
+
+nowait fn lw(x f64) int {
+	return int(bits(x) & 0xffffffff)
+}
+
+nowait fn set_hw(x f64, h int) f64 {
+	return from_bits((u64(h & 0xffffffff) << 32) | (bits(x) & 0xffffffff))
+}
+
+nowait fn set_lw(x f64, l int) f64 {
+	return from_bits((bits(x) & 0xffffffff00000000) | u64(l & 0xffffffff))
+}
+
+nowait fn words(h int, l int) f64 {
+	return from_bits((u64(h & 0xffffffff) << 32) | u64(l & 0xffffffff))
+}
+
+const O_THRESHOLD f64 = 7.09782712893383973096e+02
+const U_THRESHOLD f64 = -7.45133219101941108420e+02
+const LN2HI f64 = 6.93147180369123816490e-01
+const LN2LO f64 = 1.90821492927058770002e-10
+const INVLN2 f64 = 1.44269504088896338700e+00
+const P1 f64 = 1.66666666666666019037e-01
+const P2 f64 = -2.77777777770155933842e-03
+const P3 f64 = 6.61375632143793436117e-05
+const P4 f64 = -1.65339022054652515390e-06
+const P5 f64 = 4.13813679705723846039e-08
+const Q1 f64 = -3.33333333333331316428e-02
+const Q2 f64 = 1.58730158725481460165e-03
+const Q3 f64 = -7.93650757867487942473e-05
+const Q4 f64 = 4.00821782732936239552e-06
+const Q5 f64 = -2.01099218183624371326e-07
+const LG1 f64 = 6.666666666666735130e-01
+const LG2 f64 = 3.999999999940941908e-01
+const LG3 f64 = 2.857142874366239149e-01
+const LG4 f64 = 2.222219843214978396e-01
+const LG5 f64 = 1.818357216161805012e-01
+const LG6 f64 = 1.531383769920937332e-01
+const LG7 f64 = 1.479819860511658591e-01
+const TWO54 f64 = 1.80143985094819840000e+16
+const TWO53 f64 = 9007199254740992.0
+
+// e^x
+pub nowait fn exp(x0 f64) f64 {
+	mut x := x0
+	hxs := hw(x)
+	xsb := (hxs >> 31) & 1
+	hx := hxs & 0x7fffffff
+	if hx >= 0x40862E42 {
+		if hx >= 0x7ff00000 {
+			if ((hx & 0xfffff) | lw(x)) != 0 {
+				return x + x
+			}
+			if xsb == 0 {
+				return x
+			}
+			return 0.0
+		}
+		if x > O_THRESHOLD {
+			return inf()
+		}
+		if x < U_THRESHOLD {
+			return 0.0
+		}
+	}
+	mut hi := 0.0
+	mut lo := 0.0
+	mut k := 0
+	if hx > 0x3fd62e42 {
+		if hx < 0x3FF0A2B2 {
+			if xsb == 0 {
+				hi = x - LN2HI
+				lo = LN2LO
+				k = 1
+			} else {
+				hi = x + LN2HI
+				lo = -LN2LO
+				k = -1
+			}
+		} else {
+			k = int(INVLN2 * x + (if xsb == 0 { 0.5 } else { -0.5 }))
+			t := f64(k)
+			hi = x - t * LN2HI
+			lo = t * LN2LO
+		}
+		x = hi - lo
+	} else if hx < 0x3e300000 {
+		return 1.0 + x
+	}
+	t := x * x
+	twopk := if k >= -1021 { words((0x3ff + k) << 20, 0) } else { words((0x3ff + (k + 1000)) << 20, 0) }
+	c := x - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))))
+	if k == 0 {
+		return 1.0 - ((x * c) / (c - 2.0) - x)
+	}
+	y := 1.0 - ((lo - (x * c) / (2.0 - c)) - hi)
+	if k >= -1021 {
+		if k == 1024 {
+			return y * 2.0 * pow2(1023)
+		}
+		return y * twopk
+	}
+	return y * twopk * pow2(-1000)
+}
+
+// e^x - 1, exact for small x
+pub nowait fn expm1(x0 f64) f64 {
+	mut x := x0
+	hxs := hw(x)
+	neg := hxs < 0
+	hx := hxs & 0x7fffffff
+	if hx >= 0x4043687A {
+		if hx >= 0x40862E42 {
+			if hx >= 0x7ff00000 {
+				if ((hx & 0xfffff) | lw(x)) != 0 {
+					return x + x
+				}
+				if !neg {
+					return x
+				}
+				return -1.0
+			}
+			if x > O_THRESHOLD {
+				return inf()
+			}
+		}
+		if neg {
+			return 1.0e-300 - 1.0
+		}
+	}
+	mut c := 0.0
+	mut k := 0
+	if hx > 0x3fd62e42 {
+		mut hi := 0.0
+		mut lo := 0.0
+		if hx < 0x3FF0A2B2 {
+			if !neg {
+				hi = x - LN2HI
+				lo = LN2LO
+				k = 1
+			} else {
+				hi = x + LN2HI
+				lo = -LN2LO
+				k = -1
+			}
+		} else {
+			k = int(INVLN2 * x + (if !neg { 0.5 } else { -0.5 }))
+			t := f64(k)
+			hi = x - t * LN2HI
+			lo = t * LN2LO
+		}
+		x = hi - lo
+		c = (hi - x) - lo
+	} else if hx < 0x3c900000 {
+		return x
+	}
+	hfx := 0.5 * x
+	hxs2 := x * hfx
+	r1 := 1.0 + hxs2 * (Q1 + hxs2 * (Q2 + hxs2 * (Q3 + hxs2 * (Q4 + hxs2 * Q5))))
+	mut t := 3.0 - r1 * hfx
+	mut e := hxs2 * ((r1 - t) / (6.0 - x * t))
+	if k == 0 {
+		return x - (x * e - hxs2)
+	}
+	twopk := words((0x3ff + k) << 20, 0)
+	e = x * (e - c) - c
+	e -= hxs2
+	if k == -1 {
+		return 0.5 * (x - e) - 0.5
+	}
+	if k == 1 {
+		if x < -0.25 {
+			return -2.0 * (e - (x + 0.5))
+		}
+		return 1.0 + 2.0 * (x - e)
+	}
+	if k <= -2 || k > 56 {
+		y := 1.0 - (e - x)
+		return (if k == 1024 { y * 2.0 * pow2(1023) } else { y * twopk }) - 1.0
+	}
+	mut y := 0.0
+	t = 1.0
+	if k < 20 {
+		t = set_hw(t, 0x3ff00000 - (0x200000 >> k))
+		y = t - (e - x)
+		y *= twopk
+	} else {
+		t = set_hw(t, (0x3ff - k) << 20)
+		y = x - (e + t)
+		y += 1.0
+		y *= twopk
+	}
+	return y
+}
+
+// log(1 + f) - f + f*f/2 for f in about [-0.2929, 0.4142]
+nowait fn k_log1p(f f64) f64 {
+	s := f / (2.0 + f)
+	z := s * s
+	w := z * z
+	t1 := w * (LG2 + w * (LG4 + w * LG6))
+	t2 := z * (LG1 + w * (LG3 + w * (LG5 + w * LG7)))
+	r := t2 + t1
+	hfsq := 0.5 * f * f
+	return s * (hfsq + r)
+}
+
+// the natural logarithm
+pub nowait fn log(x0 f64) f64 {
+	mut x := x0
+	mut hx := hw(x)
+	lx := lw(x)
+	mut k := 0
+	if hx < 0x00100000 {
+		if ((hx & 0x7fffffff) | lx) == 0 {
+			return -inf()
+		}
+		if hx < 0 {
+			return nan()
+		}
+		k -= 54
+		x *= TWO54
+		hx = hw(x)
+	}
+	if hx >= 0x7ff00000 {
+		return x + x
+	}
+	k += (hx >> 20) - 1023
+	hx &= 0x000fffff
+	mut i := (hx + 0x95f64) & 0x100000
+	x = set_hw(x, hx | (i ^ 0x3ff00000))
+	k += i >> 20
+	f := x - 1.0
+	if (0x000fffff & (2 + hx)) < 3 {
+		if f == 0.0 {
+			if k == 0 {
+				return 0.0
+			}
+			dk := f64(k)
+			return dk * LN2HI + dk * LN2LO
+		}
+		r := f * f * (0.5 - 0.33333333333333333 * f)
+		if k == 0 {
+			return f - r
+		}
+		dk := f64(k)
+		return dk * LN2HI - ((r - dk * LN2LO) - f)
+	}
+	s := f / (2.0 + f)
+	dk := f64(k)
+	z := s * s
+	i = hx - 0x6147a
+	w := z * z
+	j := 0x6b851 - hx
+	t1 := w * (LG2 + w * (LG4 + w * LG6))
+	t2 := z * (LG1 + w * (LG3 + w * (LG5 + w * LG7)))
+	i |= j
+	r := t2 + t1
+	if i > 0 {
+		hfsq := 0.5 * f * f
+		if k == 0 {
+			return f - (hfsq - s * (hfsq + r))
+		}
+		return dk * LN2HI - ((hfsq - (s * (hfsq + r) + dk * LN2LO)) - f)
+	}
+	if k == 0 {
+		return f - s * (f - r)
+	}
+	return dk * LN2HI - ((s * (f - r) - dk * LN2LO) - f)
+}
+
+const IVLN2HI f64 = 1.44269504072144627571e+00
+const IVLN2LO f64 = 1.67517131648865118353e-10
+const IVLN10HI f64 = 4.34294481878168880939e-01
+const IVLN10LO f64 = 2.50829467116452752298e-11
+const LOG10_2HI f64 = 3.01029995663611771306e-01
+const LOG10_2LO f64 = 3.69423907715893078616e-13
+
+// the base-2 logarithm
+pub nowait fn log2(x0 f64) f64 {
+	mut x := x0
+	mut hx := hw(x)
+	lx := lw(x)
+	mut k := 0
+	if hx < 0x00100000 {
+		if ((hx & 0x7fffffff) | lx) == 0 {
+			return -inf()
+		}
+		if hx < 0 {
+			return nan()
+		}
+		k -= 54
+		x *= TWO54
+		hx = hw(x)
+	}
+	if hx >= 0x7ff00000 {
+		return x + x
+	}
+	if hx == 0x3ff00000 && lx == 0 {
+		return 0.0
+	}
+	k += (hx >> 20) - 1023
+	hx &= 0x000fffff
+	i := (hx + 0x95f64) & 0x100000
+	x = set_hw(x, hx | (i ^ 0x3ff00000))
+	k += i >> 20
+	y := f64(k)
+	f := x - 1.0
+	hfsq := 0.5 * f * f
+	r := k_log1p(f)
+	mut hi := f - hfsq
+	hi = set_lw(hi, 0)
+	lo := (f - hi) - hfsq + r
+	mut val_hi := hi * IVLN2HI
+	mut val_lo := (lo + hi) * IVLN2LO + lo * IVLN2HI
+	w := y + val_hi
+	val_lo += (y - w) + val_hi
+	val_hi = w
+	return val_lo + val_hi
+}
+
+// the base-10 logarithm
+pub nowait fn log10(x0 f64) f64 {
+	mut x := x0
+	mut hx := hw(x)
+	lx := lw(x)
+	mut k := 0
+	if hx < 0x00100000 {
+		if ((hx & 0x7fffffff) | lx) == 0 {
+			return -inf()
+		}
+		if hx < 0 {
+			return nan()
+		}
+		k -= 54
+		x *= TWO54
+		hx = hw(x)
+	}
+	if hx >= 0x7ff00000 {
+		return x + x
+	}
+	if hx == 0x3ff00000 && lx == 0 {
+		return 0.0
+	}
+	k += (hx >> 20) - 1023
+	hx &= 0x000fffff
+	i := (hx + 0x95f64) & 0x100000
+	x = set_hw(x, hx | (i ^ 0x3ff00000))
+	k += i >> 20
+	y := f64(k)
+	f := x - 1.0
+	hfsq := 0.5 * f * f
+	r := k_log1p(f)
+	mut hi := f - hfsq
+	hi = set_lw(hi, 0)
+	lo := (f - hi) - hfsq + r
+	mut val_hi := hi * IVLN10HI
+	y2 := y * LOG10_2HI
+	mut val_lo := y * LOG10_2LO + (lo + hi) * IVLN10LO + lo * IVLN10HI
+	w := y2 + val_hi
+	val_lo += (y2 - w) + val_hi
+	val_hi = w
+	return val_lo + val_hi
+}
+
+// log(1 + x), exact for small x
+pub nowait fn log1p(x f64) f64 {
+	hx := hw(x)
+	ax := hx & 0x7fffffff
+	mut k := 1
+	mut f := 0.0
+	mut hu := 0
+	mut c := 0.0
+	if hx < 0x3FDA827A {
+		if ax >= 0x3ff00000 {
+			if x == -1.0 {
+				return -inf()
+			}
+			return nan()
+		}
+		if ax < 0x3e200000 {
+			if TWO54 + x > 0.0 && ax < 0x3c900000 {
+				return x
+			}
+			return x - x * x * 0.5
+		}
+		if hx > 0 || hx <= -1076707644 { // (int32_t)0xbfd2bec4
+			k = 0
+			f = x
+			hu = 1
+		}
+	}
+	if hx >= 0x7ff00000 {
+		return x + x
+	}
+	if k != 0 {
+		mut u := 0.0
+		if hx < 0x43400000 {
+			u = 1.0 + x
+			hu = hw(u)
+			k = (hu >> 20) - 1023
+			c = if k > 0 { 1.0 - (u - x) } else { x - (u - 1.0) }
+			c /= u
+		} else {
+			u = x
+			hu = hw(u)
+			k = (hu >> 20) - 1023
+			c = 0.0
+		}
+		hu &= 0x000fffff
+		if hu < 0x6a09e {
+			u = set_hw(u, hu | 0x3ff00000)
+		} else {
+			k += 1
+			u = set_hw(u, hu | 0x3fe00000)
+			hu = (0x00100000 - hu) >> 2
+		}
+		f = u - 1.0
+	}
+	hfsq := 0.5 * f * f
+	dk := f64(k)
+	if hu == 0 {
+		if f == 0.0 {
+			if k == 0 {
+				return 0.0
+			}
+			c += dk * LN2LO
+			return dk * LN2HI + c
+		}
+		r := hfsq * (1.0 - 0.66666666666666666 * f)
+		if k == 0 {
+			return f - r
+		}
+		return dk * LN2HI - ((r - (dk * LN2LO + c)) - f)
+	}
+	s := f / (2.0 + f)
+	z := s * s
+	r := z * (LG1 + z * (LG2 + z * (LG3 + z * (LG4 + z * (LG5 + z * (LG6 + z * LG7))))))
+	if k == 0 {
+		return f - (hfsq - s * (hfsq + r))
+	}
+	return dk * LN2HI - ((hfsq - (s * (hfsq + r) + (dk * LN2LO + c))) - f)
+}
+
+const CB1 = 715094163
+const CB2 = 696219795
+const CP0 f64 = 1.87595182427177009643
+const CP1 f64 = -1.88497979543377169875
+const CP2 f64 = 1.621429720105354466140
+const CP3 f64 = -0.758397934778766047437
+const CP4 f64 = 0.145996192886612446982
+
+// the cube root, negative for negative x
+pub nowait fn cbrt(x f64) f64 {
+	hxs := hw(x)
+	low := lw(x)
+	sign := if hxs < 0 { 0x80000000 } else { 0 }
+	hx := hxs & 0x7fffffff
+	if hx >= 0x7ff00000 {
+		return x + x
+	}
+	mut t := 0.0
+	if hx < 0x00100000 {
+		if (hx | low) == 0 {
+			return x
+		}
+		t = set_hw(0.0, 0x43500000)
+		t *= x
+		high := hw(t)
+		t = words(sign | ((high & 0x7fffffff) / 3 + CB2), 0)
+	} else {
+		t = words(sign | (hx / 3 + CB1), 0)
+	}
+	mut r := (t * t) * (t / x)
+	t = t * ((CP0 + r * (CP1 + r * CP2)) + ((r * r) * r) * (CP3 + r * CP4))
+	t = from_bits((bits(t) +% 0x80000000) & 0xffffffffc0000000)
+	s := t * t
+	r = x / s
+	w := t + t
+	r = (r - t) / (w + r)
+	t = t + t * r
+	return t
+}
+
+// sqrt(x*x + y*y) without undue overflow or underflow
+pub nowait fn hypot(x f64, y f64) f64 {
+	mut ha := hw(x) & 0x7fffffff
+	mut hb := hw(y) & 0x7fffffff
+	mut a := 0.0
+	mut b := 0.0
+	if hb > ha {
+		a = y
+		b = x
+		j := ha
+		ha = hb
+		hb = j
+	} else {
+		a = x
+		b = y
+	}
+	a = abs(a)
+	b = abs(b)
+	if (ha - hb) > 0x3c00000 {
+		return a + b
+	}
+	mut k := 0
+	if ha > 0x5f300000 {
+		if ha >= 0x7ff00000 {
+			mut w := abs(x) - abs(y)
+			if ((ha & 0xfffff) | lw(a)) == 0 {
+				w = a
+			}
+			if ((hb ^ 0x7ff00000) | lw(b)) == 0 {
+				w = b
+			}
+			return w
+		}
+		ha -= 0x25800000
+		hb -= 0x25800000
+		k += 600
+		a = set_hw(a, ha)
+		b = set_hw(b, hb)
+	}
+	if hb < 0x20b00000 {
+		if hb <= 0x000fffff {
+			if (hb | lw(b)) == 0 {
+				return a
+			}
+			t1 := set_hw(0.0, 0x7fd00000)
+			b *= t1
+			a *= t1
+			k -= 1022
+		} else {
+			ha += 0x25800000
+			hb += 0x25800000
+			k -= 600
+			a = set_hw(a, ha)
+			b = set_hw(b, hb)
+		}
+	}
+	mut w := a - b
+	if w > b {
+		t1 := set_hw(0.0, ha)
+		t2 := a - t1
+		w = sqrt(t1 * t1 - (b * (-b) - t2 * (a + t1)))
+	} else {
+		a += a
+		y1 := set_hw(0.0, hb)
+		y2 := b - y1
+		t1 := set_hw(0.0, ha + 0x00100000)
+		t2 := a - t1
+		w = sqrt(t1 * y1 - (w * (-w) - (t1 * y2 + t2 * b)))
+	}
+	if k != 0 {
+		return set_hw(0.0, (1023 + k) << 20) * w
+	}
+	return w
+}
+
+const THRD f64 = 3.3333333333333331e-01
+const PL1 f64 = 5.99999999999994648725e-01
+const PL2 f64 = 4.28571428578550184252e-01
+const PL3 f64 = 3.33333329818377432918e-01
+const PL4 f64 = 2.72728123808534006489e-01
+const PL5 f64 = 2.30660745775561754067e-01
+const PL6 f64 = 2.06975017800338417784e-01
+const LG2_ f64 = 6.93147180559945286227e-01
+const LG2_H f64 = 6.93147182464599609375e-01
+const LG2_L f64 = -1.90465429995776804525e-09
+const OVT f64 = 8.0085662595372944372e-17
+const CP f64 = 9.61796693925975554329e-01
+const CP_H f64 = 9.61796700954437255859e-01
+const CP_L f64 = -7.02846165095275826516e-09
+const IVLN2_H f64 = 1.44269502162933349609e+00
+const IVLN2_L f64 = 1.92596299112661746887e-08
+const DP_H1 f64 = 5.84962487220764160156e-01
+const DP_L1 f64 = 1.35003920212974897128e-08
+
+// x to the power y, C99 Annex F's special cases
+pub nowait fn pow(x f64, y f64) f64 {
+	hx := hw(x)
+	lx := lw(x)
+	hy := hw(y)
+	ly := lw(y)
+	mut ix := hx & 0x7fffffff
+	iy := hy & 0x7fffffff
+	if (iy | ly) == 0 {
+		return 1.0
+	}
+	if hx == 0x3ff00000 && lx == 0 {
+		return 1.0
+	}
+	if ix > 0x7ff00000 || (ix == 0x7ff00000 && lx != 0) || iy > 0x7ff00000 || (iy == 0x7ff00000 && ly != 0) {
+		return x + y
+	}
+	// yisint: 0 not an integer, 1 odd, 2 even (only needed for x < 0)
+	mut yisint := 0
+	if hx < 0 {
+		if iy >= 0x43400000 {
+			yisint = 2
+		} else if iy >= 0x3ff00000 {
+			k := (iy >> 20) - 0x3ff
+			if k > 20 {
+				j := ly >> (52 - k)
+				if ((j << (52 - k)) & 0xffffffff) == ly {
+					yisint = 2 - (j & 1)
+				}
+			} else if ly == 0 {
+				j := iy >> (20 - k)
+				if (j << (20 - k)) == iy {
+					yisint = 2 - (j & 1)
+				}
+			}
+		}
+	}
+	if ly == 0 {
+		if iy == 0x7ff00000 {
+			if ((ix - 0x3ff00000) | lx) == 0 {
+				return 1.0 // (+-1) ** +-inf
+			}
+			if ix >= 0x3ff00000 { // |x| > 1
+				return if hy >= 0 { y } else { 0.0 }
+			}
+			return if hy < 0 { -y } else { 0.0 } // |x| < 1
+		}
+		if iy == 0x3ff00000 {
+			if hy < 0 {
+				return 1.0 / x
+			}
+			return x
+		}
+		if hy == 0x40000000 {
+			return x * x
+		}
+		if hy == 0x3fe00000 {
+			if hx >= 0 {
+				return sqrt(x)
+			}
+		}
+	}
+	mut ax := abs(x)
+	if lx == 0 {
+		if ix == 0x7ff00000 || ix == 0 || ix == 0x3ff00000 {
+			mut z := ax
+			if hy < 0 {
+				z = 1.0 / z
+			}
+			if hx < 0 {
+				if ((ix - 0x3ff00000) | yisint) == 0 {
+					z = nan()
+				} else if yisint == 1 {
+					z = -z
+				}
+			}
+			return z
+		}
+	}
+	n0 := if hx < 0 { 0 } else { -1 }
+	if (n0 | yisint) == 0 {
+		return nan() // (x < 0) ** (a non-integer)
+	}
+	mut s := 1.0
+	if (n0 | (yisint - 1)) == 0 {
+		s = -1.0 // (negative) ** (odd integer)
+	}
+	mut t1 := 0.0
+	mut t2 := 0.0
+	if iy > 0x41e00000 {
+		// |y| > 2^31
+		if iy > 0x43f00000 {
+			// |y| > 2^64: over/underflow if x is not close to one
+			if ix <= 0x3fefffff {
+				return if hy < 0 { inf() } else { 0.0 }
+			}
+			if ix >= 0x3ff00000 {
+				return if hy > 0 { inf() } else { 0.0 }
+			}
+		}
+		if ix < 0x3fefffff {
+			return if hy < 0 { s * inf() } else { s * 0.0 }
+		}
+		if ix > 0x3ff00000 {
+			return if hy > 0 { s * inf() } else { s * 0.0 }
+		}
+		// x is close to one: log(x) from a short series
+		t := ax - 1.0
+		w := (t * t) * (0.5 - t * (THRD - t * 0.25))
+		u := IVLN2_H * t
+		v := t * IVLN2_L - w * INVLN2
+		t1 = u + v
+		t1 = set_lw(t1, 0)
+		t2 = v - (t1 - u)
+	} else {
+		mut nn := 0
+		if ix < 0x00100000 {
+			ax *= TWO53
+			nn -= 53
+			ix = hw(ax)
+		}
+		nn += (ix >> 20) - 0x3ff
+		j := ix & 0x000fffff
+		ix = j | 0x3ff00000
+		mut k := 0
+		if j <= 0x3988E {
+			k = 0
+		} else if j < 0xBB67A {
+			k = 1
+		} else {
+			k = 0
+			nn += 1
+			ix -= 0x00100000
+		}
+		ax = set_hw(ax, ix)
+		bpk := if k == 1 { 1.5 } else { 1.0 }
+		dph := if k == 1 { DP_H1 } else { 0.0 }
+		dpl := if k == 1 { DP_L1 } else { 0.0 }
+		u := ax - bpk
+		v := 1.0 / (ax + bpk)
+		ss := u * v
+		s_h := set_lw(ss, 0)
+		t_h := set_hw(0.0, ((ix >> 1) | 0x20000000) + 0x00080000 + (k << 18))
+		t_l := ax - (t_h - bpk)
+		s_l := v * ((u - s_h * t_h) - s_h * t_l)
+		mut s2 := ss * ss
+		mut r := s2 * s2 * (PL1 + s2 * (PL2 + s2 * (PL3 + s2 * (PL4 + s2 * (PL5 + s2 * PL6)))))
+		r += s_l * (s_h + ss)
+		s2 = s_h * s_h
+		mut t_h2 := 3.0 + s2 + r
+		t_h2 = set_lw(t_h2, 0)
+		t_l2 := r - ((t_h2 - 3.0) - s2)
+		u2 := s_h * t_h2
+		v2 := s_l * t_h2 + t_l2 * ss
+		mut p_h := u2 + v2
+		p_h = set_lw(p_h, 0)
+		p_l := v2 - (p_h - u2)
+		z_h := CP_H * p_h
+		z_l := CP_L * p_h + p_l * CP + dpl
+		t := f64(nn)
+		t1 = ((z_h + z_l) + dph) + t
+		t1 = set_lw(t1, 0)
+		t2 = z_l - (((t1 - t) - dph) - z_h)
+	}
+	// split y into y1 + y2 and compute (y1 + y2) * (t1 + t2)
+	y1 := set_lw(y, 0)
+	p_l := (y - y1) * t1 + y * t2
+	mut p_h := y1 * t1
+	mut z := p_l + p_h
+	j := hw(z)
+	i := lw(z)
+	if j >= 0x40900000 {
+		// z >= 1024
+		if ((j - 0x40900000) | i) != 0 {
+			return s * inf()
+		}
+		if p_l + OVT > z - p_h {
+			return s * inf()
+		}
+	} else if (j & 0x7fffffff) >= 0x4090cc00 {
+		// z <= -1075
+		if (((j & 0xffffffff) - 0xc090cc00) | i) != 0 {
+			return s * 0.0
+		}
+		if p_l <= z - p_h {
+			return s * 0.0
+		}
+	}
+	// 2^(p_h + p_l)
+	i2 := j & 0x7fffffff
+	mut k := (i2 >> 20) - 0x3ff
+	mut n := 0
+	if i2 > 0x3fe00000 {
+		n = j + (0x00100000 >> (k + 1))
+		k = ((n & 0x7fffffff) >> 20) - 0x3ff
+		t := set_hw(0.0, n & ~(0x000fffff >> k))
+		n = ((n & 0x000fffff) | 0x00100000) >> (20 - k)
+		if j < 0 {
+			n = -n
+		}
+		p_h -= t
+	}
+	mut t := p_l + p_h
+	t = set_lw(t, 0)
+	u := t * LG2_H
+	v := (p_l - (t - p_h)) * LG2_ + t * LG2_L
+	z = u + v
+	w := v - (z - u)
+	t = z * z
+	t1 = z - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))))
+	r := (z * t1) / (t1 - 2.0) - (w + z * w)
+	z = 1.0 - (r - z)
+	mut jj := hw(z)
+	jj += n * 1048576
+	return s * (if (jj >> 20) <= 0 { ldexp(z, n) } else { set_hw(z, jj) })
+}
+
+// ---- trigonometry (FreeBSD msun: e_rem_pio2.c k_rem_pio2.c k_sin.c k_cos.c
+// k_tan.c s_sin.c s_cos.c s_tan.c e_asin.c e_acos.c s_atan.c e_atan2.c) ----
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+// Permission to use, copy, modify, and distribute this software is freely
+// granted, provided that this notice is preserved.
+
+const TWO24 f64 = 1.67772160000000000000e+07
+const TWON24 f64 = 5.96046447753906250000e-08
+const INVPIO2 f64 = 6.36619772367581382433e-01
+const PIO2_1 f64 = 1.57079632673412561417e+00
+const PIO2_1T f64 = 6.07710050650619224932e-11
+const PIO2_2 f64 = 6.07710050630396597660e-11
+const PIO2_2T f64 = 2.02226624879595063154e-21
+const PIO2_3 f64 = 2.02226624871116645580e-21
+const PIO2_3T f64 = 8.47842766036889956997e-32
+const PIO2_HI f64 = 1.57079632679489655800e+00
+const PIO2_LO f64 = 6.12323399573676603587e-17
+const PIO4_HI f64 = 7.85398163397448278999e-01
+const PI_LO f64 = 1.2246467991473531772e-16
+const TINY f64 = 1.0e-300
+
+// 2/pi in 24-bit pieces, as many as an f64's exponent range needs
+const IPIO2 = [
+	0xA2F983, 0x6E4E44, 0x1529FC, 0x2757D1, 0xF534DD, 0xC0DB62,
+	0x95993C, 0x439041, 0xFE5163, 0xABDEBB, 0xC561B7, 0x246E3A,
+	0x424DD2, 0xE00649, 0x2EEA09, 0xD1921C, 0xFE1DEB, 0x1CB129,
+	0xA73EE8, 0x8235F5, 0x2EBB44, 0x84E99C, 0x7026B4, 0x5F7E41,
+	0x3991D6, 0x398353, 0x39F49C, 0x845F8B, 0xBDF928, 0x3B1FF8,
+	0x97FFDE, 0x05980F, 0xEF2F11, 0x8B5A0A, 0x6D1F6D, 0x367ECF,
+	0x27CB09, 0xB74F46, 0x3F669E, 0x5FEA2D, 0x7527BA, 0xC7EBE5,
+	0xF17B3D, 0x0739F7, 0x8A5292, 0xEA6BFB, 0x5FB11F, 0x8D5D08,
+	0x560330, 0x46FC7B, 0x6BABF0, 0xCFBC20, 0x9AF436, 0x1DA9E3,
+	0x91615E, 0xE61B08, 0x659985, 0x5F14A0, 0x68408D, 0xFFD880,
+	0x4D7327, 0x310606, 0x1556CA, 0x73A8C9, 0x60E27B, 0xC08C6B,
+]
+
+// pi/2 in 24-bit pieces
+const PIO2 = [
+	1.57079625129699707031e+00,
+	7.54978941586159635335e-08,
+	5.39030252995776476554e-15,
+	3.28200341580791294123e-22,
+	1.27065575308067607349e-29,
+	1.22933308981111328932e-36,
+	2.73370053816464559624e-44,
+	2.16741683877804819444e-51,
+]
+
+struct KRem {
+	n int
+	y0 f64
+	y1 f64
+}
+
+// the last 3 bits of the integer part of x * 2/pi, and the rest as y0 + y1
+// (the large-argument case of the reduction: x is tx[0] + tx[1]*2^24 + ...
+// scaled by 2^e0, nx pieces; msun's __kernel_rem_pio2 with prec = 1)
+nowait fn kernel_rem_pio2(x []f64, e0 int, nx int) KRem {
+	jk := 4
+	jp := jk
+	jx := nx - 1
+	mut jv := (e0 - 3) / 24
+	if jv < 0 {
+		jv = 0
+	}
+	mut q0 := e0 - 24 * (jv + 1)
+	mut f := list[f64]{}
+	mut q := list[f64]{}
+	mut fq := list[f64]{}
+	mut iq := list[int]{}
+	for i in 0..20 {
+		f.push(0.0)
+		q.push(0.0)
+		fq.push(0.0)
+		iq.push(0)
+	}
+	mut j := jv - jx
+	m := jx + jk
+	for i in 0..(m + 1) {
+		f[i] = if j < 0 { 0.0 } else { f64(IPIO2[j]) }
+		j += 1
+	}
+	for i in 0..(jk + 1) {
+		mut fw := 0.0
+		for jj in 0..(jx + 1) {
+			fw += x[jj] * f[jx + i - jj]
+		}
+		q[i] = fw
+	}
+	mut jz := jk
+	mut z := 0.0
+	mut n := 0
+	mut ih := 0
+	for {
+		// recompute: split q[jz] into 24-bit integers iq
+		z = q[jz]
+		mut i := 0
+		mut jj := jz
+		for jj > 0 {
+			fw := f64(int(TWON24 * z))
+			iq[i] = int(z - TWO24 * fw)
+			z = q[jj - 1] + fw
+			i += 1
+			jj -= 1
+		}
+		z = ldexp(z, q0)
+		z -= 8.0 * floor(z * 0.125)
+		n = int(z)
+		z -= f64(n)
+		ih = 0
+		if q0 > 0 {
+			i2 := iq[jz - 1] >> (24 - q0)
+			n += i2
+			iq[jz - 1] -= i2 << (24 - q0)
+			ih = iq[jz - 1] >> (23 - q0)
+		} else if q0 == 0 {
+			ih = iq[jz - 1] >> 23
+		} else if z >= 0.5 {
+			ih = 2
+		}
+		if ih > 0 {
+			n += 1
+			mut carry := 0
+			for i3 in 0..jz {
+				jq := iq[i3]
+				if carry == 0 {
+					if jq != 0 {
+						carry = 1
+						iq[i3] = 0x1000000 - jq
+					}
+				} else {
+					iq[i3] = 0xffffff - jq
+				}
+			}
+			if q0 > 0 {
+				if q0 == 1 {
+					iq[jz - 1] &= 0x7fffff
+				} else if q0 == 2 {
+					iq[jz - 1] &= 0x3fffff
+				}
+			}
+			if ih == 2 {
+				z = 1.0 - z
+				if carry != 0 {
+					z -= ldexp(1.0, q0)
+				}
+			}
+		}
+		if z == 0.0 {
+			mut jor := 0
+			mut i4 := jz - 1
+			for i4 >= jk {
+				jor |= iq[i4]
+				i4 -= 1
+			}
+			if jor == 0 {
+				// the integer part used up every piece: more bits of 2/pi
+				mut k := 1
+				for iq[jk - k] == 0 {
+					k += 1
+				}
+				for i5 in (jz + 1)..(jz + k + 1) {
+					f[jx + i5] = f64(IPIO2[jv + i5])
+					mut fw := 0.0
+					for j2 in 0..(jx + 1) {
+						fw += x[j2] * f[jx + i5 - j2]
+					}
+					q[i5] = fw
+				}
+				jz += k
+				continue
+			}
+		}
+		break
+	}
+	// chop off zero terms
+	if z == 0.0 {
+		jz -= 1
+		q0 -= 24
+		for iq[jz] == 0 {
+			jz -= 1
+			q0 -= 24
+		}
+	} else {
+		z = ldexp(z, -q0)
+		if z >= TWO24 {
+			fw := f64(int(TWON24 * z))
+			iq[jz] = int(z - TWO24 * fw)
+			jz += 1
+			q0 += 24
+			iq[jz] = int(fw)
+		} else {
+			iq[jz] = int(z)
+		}
+	}
+	// the radix 2^24 digits as floats, then times pi/2
+	mut fw := ldexp(1.0, q0)
+	mut i6 := jz
+	for i6 >= 0 {
+		q[i6] = fw * f64(iq[i6])
+		fw *= TWON24
+		i6 -= 1
+	}
+	i6 = jz
+	for i6 >= 0 {
+		mut fw2 := 0.0
+		mut k2 := 0
+		for k2 <= jp && k2 <= jz - i6 {
+			fw2 += PIO2[k2] * q[i6 + k2]
+			k2 += 1
+		}
+		fq[jz - i6] = fw2
+		i6 -= 1
+	}
+	mut fw3 := 0.0
+	i6 = jz
+	for i6 >= 0 {
+		fw3 += fq[i6]
+		i6 -= 1
+	}
+	y0 := if ih == 0 { fw3 } else { -fw3 }
+	mut fw4 := fq[0] - fw3
+	for i7 in 1..(jz + 1) {
+		fw4 += fq[i7]
+	}
+	y1 := if ih == 0 { fw4 } else { -fw4 }
+	return KRem{n: n & 7, y0: y0, y1: y1}
+}
+
+struct Rem {
+	n int // x = n * pi/2 + (y0 + y1), |y0 + y1| <= pi/4 (n is only good to its low 3 bits for big x)
+	y0 f64
+	y1 f64
+}
+
+// x for n = +-m, m = 1 to 4 (x within a few pi/2): by a few multiples of pi/2
+nowait fn rem_small(x f64, hx int, m int) Rem {
+	t := f64(m)
+	if hx > 0 {
+		z := x - t * PIO2_1
+		y0 := z - t * PIO2_1T
+		return Rem{n: m, y0: y0, y1: (z - y0) - t * PIO2_1T}
+	}
+	z := x + t * PIO2_1
+	y0 := z + t * PIO2_1T
+	return Rem{n: -m, y0: y0, y1: (z - y0) + t * PIO2_1T}
+}
+
+// x reduced by multiples of pi/2, from msun's __ieee754_rem_pio2; x finite, |x| > pi/4
+nowait fn rem_pio2(x f64) Rem {
+	hx := hw(x)
+	ix := hx & 0x7fffffff
+	mut med := false
+	if ix <= 0x400f6a7a { // |x| ~<= 5pi/4
+		if (ix & 0xfffff) == 0x921fb { // |x| ~= pi/2 or 2pi/2: cancellation is possible
+			med = true
+		} else if ix <= 0x4002d97c { // |x| ~<= 3pi/4
+			return rem_small(x, hx, 1)
+		} else {
+			return rem_small(x, hx, 2)
+		}
+	} else if ix <= 0x401c463b { // |x| ~<= 9pi/4
+		if ix <= 0x4015fdbc { // |x| ~<= 7pi/4
+			if ix == 0x4012d97c { // |x| ~= 3pi/2
+				med = true
+			} else {
+				return rem_small(x, hx, 3)
+			}
+		} else {
+			if ix == 0x401921fb { // |x| ~= 4pi/2
+				med = true
+			} else {
+				return rem_small(x, hx, 4)
+			}
+		}
+	}
+	if med || ix < 0x413921fb { // |x| ~< 2^20 * pi/2
+		fnn := (x * INVPIO2 + 6755399441055744.0) - 6755399441055744.0 // the nearest integer
+		n := int(fnn)
+		mut r := x - fnn * PIO2_1
+		mut w := fnn * PIO2_1T // first round: good to 85 bits
+		j := ix >> 20
+		mut y0 := r - w
+		mut high := hw(y0)
+		mut i := j - ((high >> 20) & 0x7ff)
+		if i > 16 { // second round: good to 118 bits
+			t := r
+			w = fnn * PIO2_2
+			r = t - w
+			w = fnn * PIO2_2T - ((t - r) - w)
+			y0 = r - w
+			high = hw(y0)
+			i = j - ((high >> 20) & 0x7ff)
+			if i > 49 { // third round: good to 151 bits
+				t2 := r
+				w = fnn * PIO2_3
+				r = t2 - w
+				w = fnn * PIO2_3T - ((t2 - r) - w)
+				y0 = r - w
+			}
+		}
+		return Rem{n: n, y0: y0, y1: (r - y0) - w}
+	}
+	if ix >= 0x7ff00000 { // infinity or NaN
+		v := x - x
+		return Rem{n: 0, y0: v, y1: v}
+	}
+	// huge: x as 3 pieces of 24 bits, scaled by 2^e0
+	low := lw(x)
+	e0 := (ix >> 20) - 1046
+	mut z := words(ix - (e0 << 20), low)
+	mut tx := list[f64]{}
+	for i in 0..2 {
+		t := f64(int(z))
+		tx.push(t)
+		z = (z - t) * TWO24
+	}
+	tx.push(z)
+	mut nx := 3
+	for tx[nx - 1] == 0.0 {
+		nx -= 1
+	}
+	kr := kernel_rem_pio2(tx, e0, nx)
+	if hx < 0 {
+		return Rem{n: -kr.n, y0: -kr.y0, y1: -kr.y1}
+	}
+	return Rem{n: kr.n, y0: kr.y0, y1: kr.y1}
+}
+
+const KS1 f64 = -1.66666666666666324348e-01
+const KS2 f64 = 8.33333333332248946124e-03
+const KS3 f64 = -1.98412698298579493134e-04
+const KS4 f64 = 2.75573137070700676789e-06
+const KS5 f64 = -2.50507602534068634195e-08
+const KS6 f64 = 1.58969099521155010221e-10
+
+// sin(x + y) for |x| <= pi/4; iy = 0: y is zero
+nowait fn k_sin(x f64, y f64, iy int) f64 {
+	z := x * x
+	w := z * z
+	r := KS2 + z * (KS3 + z * KS4) + z * w * (KS5 + z * KS6)
+	v := z * x
+	if iy == 0 {
+		return x + v * (KS1 + z * r)
+	}
+	return x - ((z * (0.5 * y - v * r) - y) - v * KS1)
+}
+
+const KC1 f64 = 4.16666666666666019037e-02
+const KC2 f64 = -1.38888888888741095749e-03
+const KC3 f64 = 2.48015872894767294178e-05
+const KC4 f64 = -2.75573143513906633035e-07
+const KC5 f64 = 2.08757232129817482790e-09
+const KC6 f64 = -1.13596475577881948265e-11
+
+// cos(x + y) for |x| <= pi/4
+nowait fn k_cos(x f64, y f64) f64 {
+	z := x * x
+	mut w := z * z
+	r := z * (KC1 + z * (KC2 + z * KC3)) + w * w * (KC4 + z * (KC5 + z * KC6))
+	hz := 0.5 * z
+	w = 1.0 - hz
+	return w + (((1.0 - w) - hz) + (z * r - x * y))
+}
+
+const KT = [
+	3.33333333333334091986e-01,
+	1.33333333333201242699e-01,
+	5.39682539762260521377e-02,
+	2.18694882948595424599e-02,
+	8.86323982359930005737e-03,
+	3.59207910759131235356e-03,
+	1.45620945432529025516e-03,
+	5.88041240820264096874e-04,
+	2.46463134818469906812e-04,
+	7.81794442939557092300e-05,
+	7.14072491382608190305e-05,
+	-1.85586374855275456654e-05,
+	2.59073051863633712884e-05,
+]
+const PIO4 f64 = 7.85398163397448278999e-01
+const PIO4LO f64 = 3.06161699786838301793e-17
+
+// tan(x + y) for |x| <= pi/4 when iy = 1, -1/tan(x + y) when iy = -1
+nowait fn k_tan(x0 f64, y0 f64, iy int) f64 {
+	mut x := x0
+	mut y := y0
+	hx := hw(x)
+	ix := hx & 0x7fffffff
+	big := ix >= 0x3FE59428 // |x| >= 0.6744
+	if big {
+		if hx < 0 {
+			x = -x
+			y = -y
+		}
+		z := PIO4 - x
+		w := PIO4LO - y
+		x = z + w
+		y = 0.0
+	}
+	mut z := x * x
+	mut w := z * z
+	mut r := KT[1] + w * (KT[3] + w * (KT[5] + w * (KT[7] + w * (KT[9] + w * KT[11]))))
+	mut v := z * (KT[2] + w * (KT[4] + w * (KT[6] + w * (KT[8] + w * (KT[10] + w * KT[12])))))
+	mut s := z * x
+	r = y + z * (s * (r + v) + y)
+	r += KT[0] * s
+	w = x + r
+	if big {
+		v = f64(iy)
+		return f64(1 - ((hx >> 30) & 2)) * (v - 2.0 * (x - (w * w / (w + v) - r)))
+	}
+	if iy == 1 {
+		return w
+	}
+	// -1/(x + r) computed with a little extra precision
+	z = set_lw(w, 0)
+	v = r - (z - x)
+	a := -1.0 / w
+	t := set_lw(a, 0)
+	s = 1.0 + t * z
+	return t + a * (s + t * v)
+}
+
+// the sine of x radians
+pub nowait fn sin(x f64) f64 {
+	ix := hw(x) & 0x7fffffff
+	if ix <= 0x3fe921fb { // |x| ~<= pi/4: no reduction
+		if ix < 0x3e500000 { // |x| < 2^-26
+			return x
+		}
+		return k_sin(x, 0.0, 0)
+	}
+	if ix >= 0x7ff00000 {
+		return x - x // NaN, or an infinity
+	}
+	r := rem_pio2(x)
+	q := r.n & 3
+	if q == 0 {
+		return k_sin(r.y0, r.y1, 1)
+	}
+	if q == 1 {
+		return k_cos(r.y0, r.y1)
+	}
+	if q == 2 {
+		return -k_sin(r.y0, r.y1, 1)
+	}
+	return -k_cos(r.y0, r.y1)
+}
+
+// the cosine of x radians
+pub nowait fn cos(x f64) f64 {
+	ix := hw(x) & 0x7fffffff
+	if ix <= 0x3fe921fb {
+		if ix < 0x3e46a09e { // |x| < 2^-27 * sqrt(2)
+			return 1.0
+		}
+		return k_cos(x, 0.0)
+	}
+	if ix >= 0x7ff00000 {
+		return x - x
+	}
+	r := rem_pio2(x)
+	q := r.n & 3
+	if q == 0 {
+		return k_cos(r.y0, r.y1)
+	}
+	if q == 1 {
+		return -k_sin(r.y0, r.y1, 1)
+	}
+	if q == 2 {
+		return -k_cos(r.y0, r.y1)
+	}
+	return k_sin(r.y0, r.y1, 1)
+}
+
+// the tangent of x radians
+pub nowait fn tan(x f64) f64 {
+	ix := hw(x) & 0x7fffffff
+	if ix <= 0x3fe921fb {
+		if ix < 0x3e400000 { // |x| < 2^-27
+			return x
+		}
+		return k_tan(x, 0.0, 1)
+	}
+	if ix >= 0x7ff00000 {
+		return x - x
+	}
+	r := rem_pio2(x)
+	return k_tan(r.y0, r.y1, 1 - ((r.n & 1) << 1))
+}
+
+pub struct SinCos {
+	sin f64
+	cos f64
+}
+
+// sin(x) and cos(x), the argument reduced once; the same bits as sin and cos
+pub nowait fn sin_cos(x f64) SinCos {
+	ix := hw(x) & 0x7fffffff
+	if ix <= 0x3fe921fb {
+		return SinCos{sin: sin(x), cos: cos(x)}
+	}
+	if ix >= 0x7ff00000 {
+		v := x - x
+		return SinCos{sin: v, cos: v}
+	}
+	r := rem_pio2(x)
+	s := k_sin(r.y0, r.y1, 1)
+	c := k_cos(r.y0, r.y1)
+	q := r.n & 3
+	if q == 0 {
+		return SinCos{sin: s, cos: c}
+	}
+	if q == 1 {
+		return SinCos{sin: c, cos: -s}
+	}
+	if q == 2 {
+		return SinCos{sin: -s, cos: -c}
+	}
+	return SinCos{sin: -c, cos: s}
+}
+
+const AP0 f64 = 1.66666666666666657415e-01
+const AP1 f64 = -3.25565818622400915405e-01
+const AP2 f64 = 2.01212532134862925881e-01
+const AP3 f64 = -4.00555345006794114027e-02
+const AP4 f64 = 7.91534994289814532176e-04
+const AP5 f64 = 3.47933107596021167570e-05
+const AQ1 f64 = -2.40339491173441421878e+00
+const AQ2 f64 = 2.02094576023350569471e+00
+const AQ3 f64 = -6.88283971605453293030e-01
+const AQ4 f64 = 7.70381505559019352791e-02
+
+// the arcsine, in [-pi/2, pi/2]; NaN outside [-1, 1]
+pub nowait fn asin(x f64) f64 {
+	hx := hw(x)
+	ix := hx & 0x7fffffff
+	mut t := 0.0
+	if ix >= 0x3ff00000 { // |x| >= 1
+		if ((ix - 0x3ff00000) | lw(x)) == 0 {
+			return x * PIO2_HI + x * PIO2_LO
+		}
+		return nan()
+	} else if ix < 0x3fe00000 { // |x| < 0.5
+		if ix < 0x3e500000 { // |x| < 2^-26
+			return x
+		}
+		t = x * x
+		p := t * (AP0 + t * (AP1 + t * (AP2 + t * (AP3 + t * (AP4 + t * AP5)))))
+		q := 1.0 + t * (AQ1 + t * (AQ2 + t * (AQ3 + t * AQ4)))
+		w := p / q
+		return x + x * w
+	}
+	// 1 > |x| >= 0.5
+	mut w := 1.0 - abs(x)
+	t = w * 0.5
+	mut p := t * (AP0 + t * (AP1 + t * (AP2 + t * (AP3 + t * (AP4 + t * AP5)))))
+	mut q := 1.0 + t * (AQ1 + t * (AQ2 + t * (AQ3 + t * AQ4)))
+	s := sqrt(t)
+	if ix >= 0x3FEF3333 { // |x| > 0.975
+		w = p / q
+		t = PIO2_HI - (2.0 * (s + s * w) - PIO2_LO)
+	} else {
+		w = set_lw(s, 0)
+		c := (t - w * w) / (s + w)
+		r := p / q
+		p = 2.0 * s * r - (PIO2_LO - 2.0 * c)
+		q = PIO4_HI - 2.0 * w
+		t = PIO4_HI - (p - q)
+	}
+	if hx > 0 {
+		return t
+	}
+	return -t
+}
+
+// the arccosine, in [0, pi]; NaN outside [-1, 1]
+pub nowait fn acos(x f64) f64 {
+	hx := hw(x)
+	ix := hx & 0x7fffffff
+	if ix >= 0x3ff00000 { // |x| >= 1
+		if ((ix - 0x3ff00000) | lw(x)) == 0 {
+			if hx > 0 {
+				return 0.0 // acos(1) = 0
+			}
+			return PI + 2.0 * PIO2_LO // acos(-1) = pi
+		}
+		return nan()
+	}
+	if ix < 0x3fe00000 { // |x| < 0.5
+		if ix <= 0x3c600000 { // |x| < 2^-57
+			return PIO2_HI + PIO2_LO
+		}
+		z := x * x
+		p := z * (AP0 + z * (AP1 + z * (AP2 + z * (AP3 + z * (AP4 + z * AP5)))))
+		q := 1.0 + z * (AQ1 + z * (AQ2 + z * (AQ3 + z * AQ4)))
+		r := p / q
+		return PIO2_HI - (x - (PIO2_LO - x * r))
+	} else if hx < 0 { // x < -0.5
+		z := (1.0 + x) * 0.5
+		p := z * (AP0 + z * (AP1 + z * (AP2 + z * (AP3 + z * (AP4 + z * AP5)))))
+		q := 1.0 + z * (AQ1 + z * (AQ2 + z * (AQ3 + z * AQ4)))
+		s := sqrt(z)
+		r := p / q
+		w := r * s - PIO2_LO
+		return PI - 2.0 * (s + w)
+	}
+	// x > 0.5
+	z := (1.0 - x) * 0.5
+	s := sqrt(z)
+	df := set_lw(s, 0)
+	c := (z - df * df) / (s + df)
+	p := z * (AP0 + z * (AP1 + z * (AP2 + z * (AP3 + z * (AP4 + z * AP5)))))
+	q := 1.0 + z * (AQ1 + z * (AQ2 + z * (AQ3 + z * AQ4)))
+	r := p / q
+	w := r * s + c
+	return 2.0 * (df + w)
+}
+
+const ATANHI = [
+	4.63647609000806093515e-01,
+	7.85398163397448278999e-01,
+	9.82793723247329054082e-01,
+	1.57079632679489655800e+00,
+]
+const ATANLO = [
+	2.26987774529616870924e-17,
+	3.06161699786838301793e-17,
+	1.39033110312309984516e-17,
+	6.12323399573676603587e-17,
+]
+const AT = [
+	3.33333333333329318027e-01,
+	-1.99999999998764832476e-01,
+	1.42857142725034663711e-01,
+	-1.11111104054623557880e-01,
+	9.09088713343650656196e-02,
+	-7.69187620504482999495e-02,
+	6.66107313738753120669e-02,
+	-5.83357013379057348645e-02,
+	4.97687799461593236017e-02,
+	-3.65315727442169155270e-02,
+	1.62858201153657823623e-02,
+]
+
+// the arctangent, in [-pi/2, pi/2]
+pub nowait fn atan(x0 f64) f64 {
+	mut x := x0
+	hx := hw(x)
+	ix := hx & 0x7fffffff
+	mut id := 0
+	if ix >= 0x44100000 { // |x| >= 2^66
+		if ix > 0x7ff00000 || (ix == 0x7ff00000 && lw(x) != 0) {
+			return x + x
+		}
+		if hx > 0 {
+			return ATANHI[3] + ATANLO[3]
+		}
+		return -ATANHI[3] - ATANLO[3]
+	}
+	if ix < 0x3fdc0000 { // |x| < 0.4375
+		if ix < 0x3e400000 { // |x| < 2^-27
+			return x
+		}
+		id = -1
+	} else {
+		x = abs(x)
+		if ix < 0x3ff30000 { // |x| < 1.1875
+			if ix < 0x3fe60000 { // 7/16 <= |x| < 11/16
+				id = 0
+				x = (2.0 * x - 1.0) / (2.0 + x)
+			} else { // 11/16 <= |x| < 19/16
+				id = 1
+				x = (x - 1.0) / (x + 1.0)
+			}
+		} else {
+			if ix < 0x40038000 { // |x| < 2.4375
+				id = 2
+				x = (x - 1.5) / (1.0 + 1.5 * x)
+			} else { // 2.4375 <= |x| < 2^66
+				id = 3
+				x = -1.0 / x
+			}
+		}
+	}
+	z := x * x
+	w := z * z
+	s1 := z * (AT[0] + w * (AT[2] + w * (AT[4] + w * (AT[6] + w * (AT[8] + w * AT[10])))))
+	s2 := w * (AT[1] + w * (AT[3] + w * (AT[5] + w * (AT[7] + w * AT[9]))))
+	if id < 0 {
+		return x - x * (s1 + s2)
+	}
+	zz := ATANHI[id] - ((x * (s1 + s2) - ATANLO[id]) - x)
+	if hx < 0 {
+		return -zz
+	}
+	return zz
+}
+
+const PI_O_4 f64 = 7.8539816339744827900e-01
+const PI_O_2 f64 = 1.5707963267948965580e+00
+
+// the angle of the point (x, y), in [-pi, pi]: atan(y/x) put in the right quadrant
+pub nowait fn atan2(y f64, x f64) f64 {
+	hx := hw(x)
+	lx := lw(x)
+	ix := hx & 0x7fffffff
+	hy := hw(y)
+	ly := lw(y)
+	iy := hy & 0x7fffffff
+	if ix > 0x7ff00000 || (ix == 0x7ff00000 && lx != 0) || iy > 0x7ff00000 || (iy == 0x7ff00000 && ly != 0) {
+		return x + y
+	}
+	if hx == 0x3ff00000 && lx == 0 {
+		return atan(y) // x = 1
+	}
+	mut m := ((hy >> 31) & 1) | ((hx >> 30) & 2) // 2 * sign(x) + sign(y)
+	if (iy | ly) == 0 {                          // y = 0
+		if m == 0 || m == 1 {
+			return y
+		}
+		if m == 2 {
+			return PI + TINY
+		}
+		return -PI - TINY
+	}
+	if (ix | lx) == 0 { // x = 0
+		return if hy < 0 { -PI_O_2 - TINY } else { PI_O_2 + TINY }
+	}
+	if ix == 0x7ff00000 { // x is an infinity
+		if iy == 0x7ff00000 {
+			if m == 0 {
+				return PI_O_4 + TINY
+			}
+			if m == 1 {
+				return -PI_O_4 - TINY
+			}
+			if m == 2 {
+				return 3.0 * PI_O_4 + TINY
+			}
+			return -3.0 * PI_O_4 - TINY
+		}
+		if m == 0 {
+			return 0.0
+		}
+		if m == 1 {
+			return copysign(0.0, -1.0)
+		}
+		if m == 2 {
+			return PI + TINY
+		}
+		return -PI - TINY
+	}
+	if iy == 0x7ff00000 { // y is an infinity
+		return if hy < 0 { -PI_O_2 - TINY } else { PI_O_2 + TINY }
+	}
+	k := (iy - ix) >> 20 // the difference of the exponents
+	mut z := 0.0
+	if k > 60 { // |y / x| > 2^60
+		z = PI_O_2 + 0.5 * PI_LO
+		m &= 1
+	} else if hx < 0 && k < -60 { // 0 > |y| / x > -2^-60
+		z = 0.0
+	} else {
+		z = atan(abs(y / x))
+	}
+	if m == 0 {
+		return z
+	}
+	if m == 1 {
+		return -z
+	}
+	if m == 2 {
+		return PI - (z - PI_LO)
+	}
+	return (z - PI_LO) - PI
+}
+
+// ---- hyperbolic functions and exp2 (FreeBSD msun: k_exp.c e_sinh.c e_cosh.c
+// s_tanh.c s_asinh.c e_acosh.c e_atanh.c) ----
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+// Permission to use, copy, modify, and distribute this software is freely
+// granted, provided that this notice is preserved.
+
+const KLN2 f64 = 1246.97177782734161156
+
+// exp(x) * 2^expt, for x up to about 2 * 710, without an intermediate overflow
+nowait fn ldexp_exp(x f64, expt int) f64 {
+	e := exp(x - KLN2)
+	hx := hw(e)
+	ex_expt := (hx >> 20) - (0x3ff + 1023) + 1799
+	m := set_hw(e, (hx & 0xfffff) | ((0x3ff + 1023) << 20))
+	scale := words((0x3ff + expt + ex_expt) << 20, 0)
+	return m * scale
+}
+
+// 2^x, as pow(2, x): exact for integers
+pub nowait fn exp2(x f64) f64 {
+	return pow(2.0, x)
+}
+
+pub nowait fn sinh(x f64) f64 {
+	jx := hw(x)
+	ix := jx & 0x7fffffff
+	if ix >= 0x7ff00000 {
+		return x + x
+	}
+	h := if jx < 0 { -0.5 } else { 0.5 }
+	if ix < 0x40360000 { // |x| < 22
+		if ix < 0x3e300000 { // |x| < 2^-28
+			return x
+		}
+		t := expm1(abs(x))
+		if ix < 0x3ff00000 {
+			return h * (2.0 * t - t * t / (t + 1.0))
+		}
+		return h * (t + t / (t + 1.0))
+	}
+	if ix < 0x40862E42 { // |x| in [22, log(maxdouble)]
+		return h * exp(abs(x))
+	}
+	if ix <= 0x408633CE { // |x| in [log(maxdouble), overflow threshold]
+		return h * 2.0 * ldexp_exp(abs(x), -1)
+	}
+	return x * 1.0e307 // overflow
+}
+
+pub nowait fn cosh(x f64) f64 {
+	ix := hw(x) & 0x7fffffff
+	if ix >= 0x7ff00000 {
+		return x * x
+	}
+	if ix < 0x3fd62e43 { // |x| in [0, 0.5 * ln2]
+		t := expm1(abs(x))
+		w := 1.0 + t
+		if ix < 0x3c800000 { // cosh(tiny) = 1
+			return w
+		}
+		return 1.0 + (t * t) / (w + w)
+	}
+	if ix < 0x40360000 { // |x| in [0.5 * ln2, 22]
+		t := exp(abs(x))
+		return 0.5 * t + 0.5 / t
+	}
+	if ix < 0x40862E42 { // |x| in [22, log(maxdouble)]
+		return 0.5 * exp(abs(x))
+	}
+	if ix <= 0x408633CE { // |x| in [log(maxdouble), overflow threshold]
+		return ldexp_exp(abs(x), -1)
+	}
+	return inf()
+}
+
+pub nowait fn tanh(x f64) f64 {
+	jx := hw(x)
+	ix := jx & 0x7fffffff
+	if ix >= 0x7ff00000 {
+		if jx >= 0 {
+			return 1.0 / x + 1.0 // tanh(+-inf) = +-1, NaN stays NaN
+		}
+		return 1.0 / x - 1.0
+	}
+	mut z := 0.0
+	if ix < 0x40360000 { // |x| < 22
+		if ix < 0x3e300000 { // |x| < 2^-28
+			return x
+		}
+		if ix >= 0x3ff00000 { // |x| >= 1
+			t := expm1(2.0 * abs(x))
+			z = 1.0 - 2.0 / (t + 2.0)
+		} else {
+			t := expm1(-2.0 * abs(x))
+			z = -t / (t + 2.0)
+		}
+	} else {
+		z = 1.0 // |x| >= 22: 1 - tiny
+	}
+	if jx >= 0 {
+		return z
+	}
+	return -z
+}
+
+pub nowait fn asinh(x f64) f64 {
+	hx := hw(x)
+	ix := hx & 0x7fffffff
+	if ix >= 0x7ff00000 {
+		return x + x
+	}
+	if ix < 0x3e300000 { // |x| < 2^-28
+		return x
+	}
+	mut w := 0.0
+	if ix > 0x41b00000 { // |x| > 2^28
+		w = log(abs(x)) + 0.693147180559945286227
+	} else if ix > 0x40000000 { // 2^28 > |x| > 2
+		t := abs(x)
+		w = log(2.0 * t + 1.0 / (sqrt(x * x + 1.0) + t))
+	} else { // 2 > |x| > 2^-28
+		t := x * x
+		w = log1p(abs(x) + t / (1.0 + sqrt(1.0 + t)))
+	}
+	if hx > 0 {
+		return w
+	}
+	return -w
+}
+
+// NaN below 1
+pub nowait fn acosh(x f64) f64 {
+	hx := hw(x)
+	lx := lw(x)
+	if hx < 0x3ff00000 { // x < 1, or a negative number
+		return nan()
+	}
+	if hx >= 0x41b00000 { // x >= 2^28
+		if hx >= 0x7ff00000 {
+			return x + x
+		}
+		return log(x) + 0.693147180559945286227
+	}
+	if ((hx - 0x3ff00000) | lx) == 0 {
+		return 0.0 // acosh(1) = 0
+	}
+	if hx > 0x40000000 { // 2^28 > x > 2
+		t := x * x
+		return log(2.0 * x - 1.0 / (x + sqrt(t - 1.0)))
+	}
+	t := x - 1.0 // 1 < x < 2
+	return log1p(t + sqrt(2.0 * t + t * t))
+}
+
+// NaN outside [-1, 1], an infinity at +-1
+pub nowait fn atanh(x0 f64) f64 {
+	hx := hw(x0)
+	lx := lw(x0)
+	ix := hx & 0x7fffffff
+	if ix > 0x3ff00000 || (ix == 0x3ff00000 && lx != 0) {
+		return nan()
+	}
+	if ix == 0x3ff00000 {
+		return if hx < 0 { -inf() } else { inf() }
+	}
+	if ix < 0x3e300000 { // |x| < 2^-28
+		return x0
+	}
+	x := set_hw(x0, ix)
+	mut t := 0.0
+	if ix < 0x3fe00000 { // |x| < 0.5
+		t = x + x
+		t = 0.5 * log1p(t + t * x / (1.0 - x))
+	} else {
+		t = 0.5 * log1p((x + x) / (1.0 - x))
+	}
+	if hx >= 0 {
+		return t
+	}
+	return -t
+}
+
+// ---- integers ----
+
+pub nowait fn gcd(a u64, b u64) u64 {
+	mut x := a
+	mut y := b
+	for y != 0 {
+		t := x % y
+		x = y
+		y = t
+	}
+	return x
+}
+
+// panics on overflow; 0 if either is 0
+pub nowait fn lcm(a u64, b u64) u64 {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	return a / gcd(a, b) * b
+}
+
+// the floor of the square root, exactly
+pub nowait fn isqrt(n u64) u64 {
+	if n < 2 {
+		return n
+	}
+	mut x := u64(C.sqrt(f64(n)))
+	for x > n / x {
+		x -= 1
+	}
+	for x + 1 <= n / (x + 1) {
+		x += 1
+	}
+	return x
+}
+
+// ---- tests ----
+
+fn same(got f64, want f64) bool {
+	if is_nan(want) {
+		return is_nan(got)
+	}
+	return bits(got) == bits(want)
+}
+
+fn eq(got f64, want f64, what string) {
+	assert(same(got, want), "${what}: got ${got} (${bits(got)}), want ${want} (${bits(want)})")
+}
+
+test "classes and signs" {
+	nz := from_bits(SIGN)
+	assert(is_nan(nan()) && !is_nan(1.0) && !is_nan(inf()))
+	assert(is_inf(inf()) && is_inf(-inf()) && !is_inf(nan()) && !is_inf(1e308))
+	assert(is_finite(1.0) && is_finite(nz) && !is_finite(inf()) && !is_finite(nan()))
+	assert(signbit(nz) && signbit(-1.0) && !signbit(0.0) && !signbit(inf()))
+	eq(abs(-3.5), 3.5, "abs")
+	eq(abs(nz), 0.0, "abs -0")
+	eq(copysign(3.0, nz), -3.0, "copysign -0")
+	eq(copysign(-3.0, 1.0), 3.0, "copysign +")
+}
+
+test "trunc floor ceil round" {
+	nz := from_bits(SIGN)
+	eq(trunc(2.7), 2.0, "trunc 2.7")
+	eq(trunc(-2.7), -2.0, "trunc -2.7")
+	eq(trunc(-0.5), nz, "trunc -0.5")
+	eq(floor(2.5), 2.0, "floor 2.5")
+	eq(floor(-2.5), -3.0, "floor -2.5")
+	eq(floor(-0.5), -1.0, "floor -0.5")
+	eq(floor(nz), nz, "floor -0")
+	eq(ceil(2.5), 3.0, "ceil 2.5")
+	eq(ceil(-2.5), -2.0, "ceil -2.5")
+	eq(ceil(-0.5), nz, "ceil -0.5")
+	eq(round(2.5), 3.0, "round 2.5")
+	eq(round(-2.5), -3.0, "round -2.5")
+	eq(round(0.49999999999999994), 0.0, "round 0.49999999999999994")
+	eq(round(-0.2), nz, "round -0.2")
+	eq(floor(4503599627370496.5), 4503599627370496.0, "floor 2^52")
+	eq(floor(1e300), 1e300, "floor 1e300")
+	eq(floor(inf()), inf(), "floor inf")
+	eq(ceil(-inf()), -inf(), "ceil -inf")
+	assert(is_nan(round(nan())))
+}
+
+test "frexp ldexp modf" {
+	r := frexp(8.0)
+	eq(r.frac, 0.5, "frexp 8 frac")
+	assert(r.exp == 4)
+	r2 := frexp(-0.75)
+	eq(r2.frac, -0.75, "frexp -0.75 frac")
+	assert(r2.exp == 0)
+	r3 := frexp(from_bits(1)) // the least subnormal, 2^-1074
+	eq(r3.frac, 0.5, "frexp subnormal frac")
+	assert(r3.exp == -1073)
+	assert(frexp(0.0).exp == 0 && frexp(inf()).exp == 0)
+	eq(ldexp(1.0, 10), 1024.0, "ldexp 10")
+	eq(ldexp(1.0, -1074), from_bits(1), "ldexp -1074")
+	eq(ldexp(1.0, -1075), 0.0, "ldexp -1075 underflows to 0 (half rounds to even)")
+	eq(ldexp(1.0, 1024), inf(), "ldexp 1024")
+	eq(ldexp(1.0, 5000), inf(), "ldexp 5000")
+	eq(ldexp(1.0, -5000), 0.0, "ldexp -5000")
+	eq(ldexp(0.75, -1073), from_bits(2), "ldexp rounds once, half to even")
+	m := modf(-3.25)
+	eq(m.whole, -3.0, "modf whole")
+	eq(m.frac, -0.25, "modf frac")
+	m2 := modf(-inf())
+	eq(m2.whole, -inf(), "modf inf whole")
+	eq(m2.frac, from_bits(SIGN), "modf inf frac")
+	eq(modf(5.0).frac, 0.0, "modf 5 frac")
+}
+
+test "fmod" {
+	eq(fmod(5.5, 2.0), 1.5, "fmod 5.5 2")
+	eq(fmod(-5.5, 2.0), -1.5, "fmod -5.5 2")
+	eq(fmod(5.5, -2.0), 1.5, "fmod 5.5 -2")
+	eq(fmod(6.0, 2.0), 0.0, "fmod 6 2")
+	eq(fmod(-6.0, 2.0), from_bits(SIGN), "fmod -6 2")
+	eq(fmod(1.0, 3.0), 1.0, "fmod 1 3")
+	assert(fmod(1e300, 7.0) >= 0.0 && fmod(1e300, 7.0) < 7.0)
+	eq(fmod(from_bits(3), from_bits(2)), from_bits(1), "fmod subnormals")
+	eq(fmod(3.0, inf()), 3.0, "fmod x inf")
+	assert(is_nan(fmod(inf(), 3.0)) && is_nan(fmod(3.0, 0.0)) && is_nan(fmod(nan(), 1.0)) && is_nan(fmod(1.0, nan())))
+}
+
+test "sqrt and integers" {
+	eq(sqrt(2.0), 1.4142135623730951, "sqrt 2")
+	eq(sqrt(from_bits(SIGN)), from_bits(SIGN), "sqrt -0")
+	assert(is_nan(sqrt(-1.0)))
+	assert(gcd(12, 18) == 6 && gcd(0, 5) == 5 && gcd(5, 0) == 5 && gcd(0, 0) == 0 && gcd(17, 13) == 1)
+	assert(lcm(4, 6) == 12 && lcm(0, 6) == 0)
+	assert(isqrt(0) == 0 && isqrt(1) == 1 && isqrt(3) == 1 && isqrt(4) == 2 && isqrt(99) == 9 && isqrt(100) == 10)
+	assert(isqrt(18446744073709551615) == 4294967295)
+	assert(isqrt(4294967295 * 4294967295) == 4294967295)
+	assert(isqrt(4294967295 * 4294967295 - 1) == 4294967294)
+	assert(isqrt(9007199254740993) == 94906265)
+}
+
+// a and b agree to within a few ulps (the functions are msun's: under 1 ulp from the true value)
+fn near(a f64, b f64, what string) {
+	assert(abs(a - b) <= 4.0 * abs(b) * 2.220446049250313e-16 + 1.0e-300, "${what}: got ${a}, want ${b}")
+}
+
+test "exp and log" {
+	nz := from_bits(SIGN)
+	eq(exp(0.0), 1.0, "exp 0")
+	eq(exp(nz), 1.0, "exp -0")
+	eq(exp(-inf()), 0.0, "exp -inf")
+	eq(exp(inf()), inf(), "exp inf")
+	eq(exp(710.0), inf(), "exp 710 overflows")
+	eq(exp(-746.0), 0.0, "exp -746 underflows")
+	near(exp(1.0), E, "exp 1")
+	near(exp(-1.0), 0.36787944117144233, "exp -1")
+	near(exp(709.0), 8.218407461554972e307, "exp 709")
+	eq(expm1(0.0), 0.0, "expm1 0")
+	eq(expm1(nz), nz, "expm1 -0")
+	eq(expm1(-inf()), -1.0, "expm1 -inf")
+	near(expm1(1.0e-10), 1.00000000005e-10, "expm1 small")
+	near(expm1(1.0), 1.718281828459045, "expm1 1")
+	eq(log(1.0), 0.0, "log 1")
+	eq(log(0.0), -inf(), "log 0")
+	eq(log(nz), -inf(), "log -0")
+	assert(is_nan(log(-1.0)))
+	eq(log(inf()), inf(), "log inf")
+	near(log(E), 1.0, "log e")
+	near(log(10.0), LN10, "log 10")
+	near(log(from_bits(1)), -744.4400719213812, "log of the least subnormal")
+	eq(log2(8.0), 3.0, "log2 8")
+	eq(log2(0.125), -3.0, "log2 1/8")
+	eq(log10(1000.0), 3.0, "log10 1000")
+	near(log10(2.0), 0.3010299956639812, "log10 2")
+	eq(log1p(0.0), 0.0, "log1p 0")
+	eq(log1p(-1.0), -inf(), "log1p -1")
+	assert(is_nan(log1p(-2.0)))
+	near(log1p(1.0e-10), 9.9999999995e-11, "log1p small")
+	near(log1p(1.0), LN2, "log1p 1")
+}
+
+test "pow cbrt hypot" {
+	nz := from_bits(SIGN)
+	eq(pow(2.0, 10.0), 1024.0, "pow 2 10")
+	eq(pow(2.0, -2.0), 0.25, "pow 2 -2")
+	eq(pow(9.0, 0.5), 3.0, "pow 9 1/2")
+	eq(pow(-2.0, 3.0), -8.0, "pow -2 3")
+	eq(pow(-2.0, 2.0), 4.0, "pow -2 2")
+	assert(is_nan(pow(-2.0, 0.5)))
+	eq(pow(nan(), 0.0), 1.0, "pow nan 0")
+	eq(pow(1.0, nan()), 1.0, "pow 1 nan")
+	eq(pow(0.0, -1.0), inf(), "pow 0 -1")
+	eq(pow(nz, -1.0), -inf(), "pow -0 -1")
+	eq(pow(nz, 3.0), nz, "pow -0 3")
+	eq(pow(-1.0, inf()), 1.0, "pow -1 inf")
+	eq(pow(0.5, inf()), 0.0, "pow 0.5 inf")
+	eq(pow(2.0, inf()), inf(), "pow 2 inf")
+	eq(pow(inf(), -1.0), 0.0, "pow inf -1")
+	eq(pow(-inf(), 3.0), -inf(), "pow -inf 3")
+	eq(pow(10.0, 308.0), 1e308, "pow 10 308")
+	eq(pow(2.0, 1024.0), inf(), "pow 2 1024")
+	eq(pow(2.0, -1075.0), 0.0, "pow 2 -1075")
+	eq(pow(2.0, -1074.0), from_bits(1), "pow 2 -1074")
+	eq(cbrt(27.0), 3.0, "cbrt 27")
+	eq(cbrt(-8.0), -2.0, "cbrt -8")
+	eq(cbrt(nz), nz, "cbrt -0")
+	eq(cbrt(inf()), inf(), "cbrt inf")
+	near(cbrt(2.0), 1.2599210498948732, "cbrt 2")
+	eq(hypot(3.0, 4.0), 5.0, "hypot 3 4")
+	eq(hypot(-3.0, 4.0), 5.0, "hypot -3 4")
+	eq(hypot(1.0e200, 1.0e200), 1.4142135623730951e200, "hypot no overflow")
+	eq(hypot(1.0e-200, 1.0e-200), 1.4142135623730951e-200, "hypot no underflow")
+	eq(hypot(inf(), nan()), inf(), "hypot inf nan")
+	eq(hypot(nan(), -inf()), inf(), "hypot nan -inf")
+	assert(is_nan(hypot(nan(), 1.0)))
+}
+
+test "trigonometry" {
+	nz := from_bits(SIGN)
+	eq(sin(0.0), 0.0, "sin 0")
+	eq(sin(nz), nz, "sin -0")
+	eq(cos(0.0), 1.0, "cos 0")
+	eq(tan(nz), nz, "tan -0")
+	assert(is_nan(sin(inf())) && is_nan(cos(-inf())) && is_nan(tan(nan())))
+	eq(sin(PI), 1.2246467991473532e-16, "sin pi")
+	eq(cos(PI / 2.0), 6.123233995736766e-17, "cos pi/2")
+	eq(cos(PI), -1.0, "cos pi")
+	near(sin(1.0), 0.8414709848078965, "sin 1")
+	near(cos(1.0), 0.5403023058681398, "cos 1")
+	near(tan(1.0), 1.5574077246549023, "tan 1")
+	near(tan(PI / 4.0), 1.0, "tan pi/4")
+	near(sin(1.0e22), -0.8522008497671888, "sin 1e22 (Payne-Hanek)")
+	near(cos(1.0e22), 0.5232147853951389, "cos 1e22")
+	near(sin(1.0e300), -0.8178819121159085, "sin 1e300")
+	near(sin(-1.0), -sin(1.0), "sin is odd")
+	sc := sin_cos(12345.678)
+	eq(sc.sin, sin(12345.678), "sin_cos sin")
+	eq(sc.cos, cos(12345.678), "sin_cos cos")
+	eq(asin(1.0), PI / 2.0, "asin 1")
+	eq(asin(-1.0), -PI / 2.0, "asin -1")
+	eq(asin(nz), nz, "asin -0")
+	assert(is_nan(asin(1.5)) && is_nan(acos(-1.5)) && is_nan(asin(nan())))
+	eq(acos(1.0), 0.0, "acos 1")
+	eq(acos(-1.0), PI, "acos -1")
+	near(acos(0.5), 1.0471975511965979, "acos 0.5")
+	near(asin(0.5), 0.5235987755982989, "asin 0.5")
+	eq(atan(inf()), PI / 2.0, "atan inf")
+	eq(atan(-inf()), -PI / 2.0, "atan -inf")
+	near(atan(1.0), PI / 4.0, "atan 1")
+	eq(atan2(0.0, 1.0), 0.0, "atan2 0 1")
+	eq(atan2(nz, 1.0), nz, "atan2 -0 1")
+	eq(atan2(0.0, -1.0), PI, "atan2 0 -1")
+	eq(atan2(nz, -1.0), -PI, "atan2 -0 -1")
+	eq(atan2(1.0, 0.0), PI / 2.0, "atan2 1 0")
+	eq(atan2(-1.0, nz), -PI / 2.0, "atan2 -1 -0")
+	eq(atan2(inf(), inf()), PI / 4.0, "atan2 inf inf")
+	eq(atan2(inf(), -inf()), 3.0 * PI / 4.0, "atan2 inf -inf")
+	eq(atan2(1.0, inf()), 0.0, "atan2 1 inf")
+	eq(atan2(1.0, -inf()), PI, "atan2 1 -inf")
+	near(atan2(1.0, 1.0), PI / 4.0, "atan2 1 1")
+	near(atan2(-1.0, -1.0), -3.0 * PI / 4.0, "atan2 -1 -1")
+	assert(is_nan(atan2(nan(), 1.0)) && is_nan(atan2(1.0, nan())))
+}
+
+test "hyperbolic functions" {
+	nz := from_bits(SIGN)
+	eq(sinh(0.0), 0.0, "sinh 0")
+	eq(sinh(nz), nz, "sinh -0")
+	eq(cosh(0.0), 1.0, "cosh 0")
+	eq(tanh(nz), nz, "tanh -0")
+	eq(sinh(inf()), inf(), "sinh inf")
+	eq(sinh(-inf()), -inf(), "sinh -inf")
+	eq(cosh(-inf()), inf(), "cosh -inf")
+	eq(tanh(inf()), 1.0, "tanh inf")
+	eq(tanh(-inf()), -1.0, "tanh -inf")
+	eq(tanh(30.0), 1.0, "tanh 30")
+	eq(sinh(1000.0), inf(), "sinh overflows")
+	eq(cosh(1000.0), inf(), "cosh overflows")
+	near(sinh(1.0), 1.1752011936438014, "sinh 1")
+	near(cosh(1.0), 1.5430806348152437, "cosh 1")
+	near(tanh(1.0), 0.7615941559557649, "tanh 1")
+	near(sinh(710.4), 1.4398889161584233e308, "sinh near the overflow threshold")
+	near(asinh(1.0), 0.881373587019543, "asinh 1")
+	near(acosh(2.0), 1.3169578969248166, "acosh 2")
+	near(atanh(0.5), 0.5493061443340548, "atanh 0.5")
+	eq(acosh(1.0), 0.0, "acosh 1")
+	eq(atanh(1.0), inf(), "atanh 1")
+	eq(atanh(-1.0), -inf(), "atanh -1")
+	assert(is_nan(acosh(0.5)) && is_nan(atanh(1.5)) && is_nan(asinh(nan())))
+	eq(asinh(nz), nz, "asinh -0")
+	eq(exp2(10.0), 1024.0, "exp2 10")
+	eq(exp2(-1074.0), from_bits(1), "exp2 -1074")
+	eq(exp2(0.5), SQRT2, "exp2 1/2")
+}

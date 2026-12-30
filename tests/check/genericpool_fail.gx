@@ -1,0 +1,15 @@
+// escape analysis runs on each instance: put[int] is fine, put[string] lets pool data escape
+struct Box[T] { v T }
+fn put[T](mut b &Box[T], keep x T) {
+	b.v = x
+}
+fn main() {
+	mut nums := &Box[int]{v: 0}
+	mut strs := &Box[string]{v: ""}
+	pool {
+		put(nums, 42)                 // fine: an int carries no pool memory
+		put(strs, "made ${nums.v}")   // escapes: strs outlives the pool
+
+	}
+	println("${nums.v} ${strs.v}")
+}

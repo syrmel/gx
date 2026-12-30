@@ -1,0 +1,41 @@
+// a value held in an interface, and what a method stores or keeps
+interface Fill {
+	fn fill(xs []int)
+}
+struct Seven {
+	n int
+}
+fn (s Seven) fill(mut xs []int) {
+	xs[0] = s.n
+}
+interface Namer {
+	fn name(out list[string])
+}
+struct Bob {
+	n int
+}
+fn (mut b &Bob) name(into out list[string]) {
+	out.push("bob ${b.n}")
+}
+interface Holder {
+	fn hold(s string)
+}
+struct Last {
+	s string
+}
+fn (mut l &Last) hold(keep s string) {
+	l.s = s
+}
+fn use(f Fill, mut n Namer, mut h Holder) {
+	mut xs := [0]
+	f.fill(xs)
+	mut names := list[string]{}
+	n.name(names)
+	h.hold("x")
+	print("${xs[0]} ${names[0]}\n")
+}
+fn main() {
+	mut b := &Bob{n: 1}
+	mut l := &Last{s: ""}
+	use(Seven{n: 7}, b, l)
+}

@@ -1,0 +1,290 @@
+// hole 11 (0.40.0): a store through a place that starts at no local (a literal,
+// a call's result, an if) was recorded against no local; gxc 0.39.1 accepted
+// every function here, and each dangles when run
+struct Sub {
+	tags list[string]
+}
+
+struct Wrap {
+	s &Sub
+}
+
+struct Name {
+	v string
+}
+
+struct State {
+	last string
+}
+
+fn put(mut s &Sub, keep t string) {
+	s.tags.push(t)
+}
+
+fn wrap(keep mut s &Sub) Wrap {
+	return Wrap{s: s}
+}
+
+fn same(s &Sub) !&Sub {
+	return s
+}
+
+fn id[T](x T) T {
+	return x
+}
+
+fn set(mut s &Sub, keep mut l list[string]) {
+	s.tags = l
+}
+
+fn setw(mut w Wrap, keep mut l list[string]) {
+	mut z := w.s
+	z.tags = l
+}
+
+fn (mut w Wrap) put_list(keep mut l list[string]) {
+	mut z := w.s
+	z.tags = l
+}
+
+fn setall(mut a []&Sub, keep mut l list[string]) {
+	a[0].tags = l
+}
+
+fn setname(mut n &Name, keep v string) {
+	n.v = v
+}
+
+fn pass(n &Name) &Name {
+	return n
+}
+
+fn recv_lit(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		Wrap{s: h}.put_list(outer)
+		put(h, t)
+	}
+}
+
+fn arg_lit(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		setw(Wrap{s: h}, outer)
+		put(h, t)
+	}
+}
+
+fn recv_call(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		wrap(h).put_list(outer)
+		put(h, t)
+	}
+}
+
+fn arg_if(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		set(if r > 0 { h } else { h }, outer)
+		put(h, t)
+	}
+}
+
+fn arg_or(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		mut o := ?&Sub(none)
+		set(o or { h }, outer)
+		put(h, t)
+	}
+}
+
+fn arg_array(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		setall([h], outer)
+		put(h, t)
+	}
+}
+
+fn arg_match(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		set(match r {
+			0 { h }
+			else { h }
+		}, outer)
+		put(h, t)
+	}
+}
+
+fn arg_prop(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		set(same(h)?, outer)
+		put(h, t)
+	}
+}
+
+fn arg_litfield(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		set(Wrap{s: h}.s, outer)
+		put(h, t)
+	}
+}
+
+fn arg_index(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		set([h][0], outer)
+		put(h, t)
+	}
+}
+
+fn arg_generic(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		set(id(h), outer)
+		put(h, t)
+	}
+}
+
+fn assign_call(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		wrap(h).s.tags = outer
+		put(h, t)
+	}
+}
+
+fn assign_lit(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		Wrap{s: h}.s.tags = outer
+		put(h, t)
+	}
+}
+
+fn assign_index(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		[h][0].tags = outer
+		put(h, t)
+	}
+}
+
+fn assign_if(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		(if r > 0 { h } else { h }).tags = outer
+		put(h, t)
+	}
+}
+
+fn assign_cell(keep into outer list[string], r int) ! {
+	pool {
+		t := "value-${r}"
+		mut h := &Sub{tags: list[string]{}}
+		cell(h)[].tags = outer
+		put(h, t)
+	}
+}
+
+// the same shape for the other fact: whose data the local holds, so s must be keep
+
+fn keep_if(mut st &State, keep s string, r int) {
+	mut h := Name{v: ""}
+	setname(if r > 0 { &h } else { &h }, s)
+	st.last = h.v
+}
+
+fn keep_call(mut st &State, keep s string, r int) {
+	mut h := Name{v: ""}
+	setname(pass(&h), s)
+	st.last = h.v
+}
+
+fn keep_assign_if(mut st &State, keep s string, r int) {
+	mut h := Name{v: ""}
+	(if r > 0 { &h } else { &h }).v = s
+	st.last = h.v
+}
+
+fn keep_assign_call(mut st &State, keep s string, r int) {
+	mut h := Name{v: ""}
+	pass(&h).v = s
+	st.last = h.v
+}
+
+fn use_keep_if(mut st &State, r int) {
+	pool {
+		t := "value-${r}"
+		keep_if(st, t, r)
+	}
+}
+
+fn use_keep_call(mut st &State, r int) {
+	pool {
+		t := "value-${r}"
+		keep_call(st, t, r)
+	}
+}
+
+fn use_keep_assign_if(mut st &State, r int) {
+	pool {
+		t := "value-${r}"
+		keep_assign_if(st, t, r)
+	}
+}
+
+fn use_keep_assign_call(mut st &State, r int) {
+	pool {
+		t := "value-${r}"
+		keep_assign_call(st, t, r)
+	}
+}
+
+fn main() {
+	mut outer := list[string]{}
+	mut st := &State{last: ""}
+	for r in 0..3 {
+		recv_lit(outer, r) or { panic("x") }
+		arg_lit(outer, r) or { panic("x") }
+		recv_call(outer, r) or { panic("x") }
+		arg_if(outer, r) or { panic("x") }
+		arg_or(outer, r) or { panic("x") }
+		arg_array(outer, r) or { panic("x") }
+		arg_match(outer, r) or { panic("x") }
+		arg_prop(outer, r) or { panic("x") }
+		arg_litfield(outer, r) or { panic("x") }
+		arg_index(outer, r) or { panic("x") }
+		arg_generic(outer, r) or { panic("x") }
+		assign_call(outer, r) or { panic("x") }
+		assign_lit(outer, r) or { panic("x") }
+		assign_index(outer, r) or { panic("x") }
+		assign_if(outer, r) or { panic("x") }
+		assign_cell(outer, r) or { panic("x") }
+		use_keep_if(st, r)
+		use_keep_call(st, r)
+		use_keep_assign_if(st, r)
+		use_keep_assign_call(st, r)
+	}
+	println(st.last)
+}

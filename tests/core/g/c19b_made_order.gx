@@ -1,0 +1,28 @@
+// c19b: the same with f written first: accepted (a made function reached through another)
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+fn f() &N {
+	return &N{g: &N{g: none, x: 1}, x: 2}
+}
+
+fn g() &N {
+	return f()
+}
+
+fn note(into p &N) {
+	if q := p.g {
+		q.g = &N{g: none, x: 7}
+	}
+}
+
+fn main() {
+	pool {
+		mut x := g()
+		note(x)
+		println("${x.x}")
+	}
+}

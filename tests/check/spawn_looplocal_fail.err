@@ -1,0 +1,1 @@
+tests/check/spawn_looplocal_fail.gx:12:16: error: a pointer to a local variable ('p') can't be given to a task (only &x of a variable declared outside the taskgroup) (sentence 3: borrows don't outlive the call or scope that made them) [E2028]

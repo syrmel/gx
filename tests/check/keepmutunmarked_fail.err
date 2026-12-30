@@ -1,0 +1,2 @@
+tests/check/keepmutunmarked_fail.gx:21:7: error: cannot use fn(mut &Box, keep mut &Box) as fn(&Box, &Box) in argument to run [E1087]
+tests/check/keepmutunmarked_fail.gx:21:7: note: the type asked for lacks marks this function has: where it is declared, write fn(mut &Box, keep mut &Box) (by hand: gx fix doesn't change a type)

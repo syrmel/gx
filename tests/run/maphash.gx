@@ -1,0 +1,37 @@
+// #maphash fast: string keys of every length the hash reads differently (0,
+// 1 to 3, 4 to 16, 17 to 48, longer), and decimal keys, stored and found
+#maphash fast
+
+fn key(n int, salt int) string {
+	mut b := list[u8]{}
+	for j in 0..n {
+		b.push(u8('a' + (j * 7 + salt) % 26))
+	}
+	return string(b)
+}
+
+fn main() {
+	mut m := map[string]int{}
+	for n in 0..120 {
+		for salt in 0..20 {
+			pool {
+				m[key(n, salt)] = n * 100 + salt
+			}
+		}
+	}
+	mut found := 0
+	for n in 0..120 {
+		for salt in 0..20 {
+			pool {
+				if v := m.get(key(n, salt)) {
+					if v == n * 100 + salt || n == 0 {
+						found++
+					}
+				}
+			}
+		}
+	}
+	mut d := map[decimal]string{}
+	d[1.50] = "one and a half"
+	println("${m.len} ${found} ${d[1.5]}")
+}

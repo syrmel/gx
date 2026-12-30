@@ -1,0 +1,259 @@
+// du: estimate file space usage (GNU coreutils' options).
+//   du [-0abcDhHklLmsSx] [-B SIZE] [-d N] [--apparent-size] [--inodes] [FILE]...
+// Sizes are summed in bytes (blocks of 512, or apparent sizes) and
+// rounded up to the output unit per line, as GNU does. Directories are
+// walked depth first in the order the system lists them, each one's names
+// in a pool of its own; files with several links (and with several
+// operands, everything) are counted once, by device and inode.
+#stdout full
+import "lib/os.gx"
+import "lib/flag.gx"
+import "common.gx"
+
+struct Opts {
+	all bool // -a: files too
+	apparent bool
+	unit int         // bytes per output unit; 0: human (-h)
+	si bool          // --si: human in powers of 1000
+	total bool       // -c
+	max_depth int    // -1: no limit
+	separate bool    // -S
+	follow bool      // -L
+	follow_args bool // -D, -H
+	inodes bool
+	count_links bool // -l
+	one_fs bool      // -x
+	eol string
+	hash_all bool
+}
+
+struct State {
+	seen map[string]bool // "dev:ino" of what was counted
+	status int
+	dev u64 // the operand's device, for -x
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: '0', long: "null", arg: flag.NONE},
+		flag.Opt{short: 'a', long: "all", arg: flag.NONE},
+		flag.Opt{short: 0, long: "apparent-size", arg: flag.NONE},
+		flag.Opt{short: 'B', long: "block-size", arg: flag.REQUIRED},
+		flag.Opt{short: 'b', long: "bytes", arg: flag.NONE},
+		flag.Opt{short: 'c', long: "total", arg: flag.NONE},
+		flag.Opt{short: 'D', long: "dereference-args", arg: flag.NONE},
+		flag.Opt{short: 'd', long: "max-depth", arg: flag.REQUIRED},
+		flag.Opt{short: 'H', long: "", arg: flag.NONE},
+		flag.Opt{short: 'h', long: "human-readable", arg: flag.NONE},
+		flag.Opt{short: 0, long: "inodes", arg: flag.NONE},
+		flag.Opt{short: 'k', long: "", arg: flag.NONE},
+		flag.Opt{short: 'l', long: "count-links", arg: flag.NONE},
+		flag.Opt{short: 'L', long: "dereference", arg: flag.NONE},
+		flag.Opt{short: 'm', long: "", arg: flag.NONE},
+		flag.Opt{short: 'P', long: "no-dereference", arg: flag.NONE},
+		flag.Opt{short: 'S', long: "separate-dirs", arg: flag.NONE},
+		flag.Opt{short: 0, long: "si", arg: flag.NONE},
+		flag.Opt{short: 's', long: "summarize", arg: flag.NONE},
+		flag.Opt{short: 'x', long: "one-file-system", arg: flag.NONE},
+	]
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut o := Opts{all: false, apparent: false, unit: 1024, si: false, total: false, max_depth: -1, separate: false,
+		follow: false, follow_args: false, inodes: false, count_links: false, one_fs: false, eol: "\n", hash_all: false}
+	mut summarize := false
+	mut depth_given := false
+	for f in p.opts {
+		match f.name {
+			"null" {
+				o.eol = "\x00"
+			}
+			"all" {
+				o.all = true
+			}
+			"apparent-size" {
+				o.apparent = true
+			}
+			"bytes" {
+				o.apparent = true
+				o.unit = 1
+			}
+			"block-size" {
+				n := flag.count(f.value) or {
+					common.warn("invalid -B argument ${common.q(f.value)}")
+					return 1
+				}
+				if n == 0 {
+					common.warn("invalid -B argument ${common.q(f.value)}")
+					return 1
+				}
+				o.unit = int(n)
+			}
+			"total" {
+				o.total = true
+			}
+			"dereference-args", "H" {
+				o.follow_args = true
+			}
+			"max-depth" {
+				n := flag.count(f.value) or {
+					return common.usage("invalid maximum depth ${common.q(f.value)}")
+				}
+				o.max_depth = int(n)
+				depth_given = true
+			}
+			"human-readable" {
+				o.unit = 0
+				o.si = false
+			}
+			"si" {
+				o.unit = 0
+				o.si = true
+			}
+			"inodes" {
+				o.inodes = true
+			}
+			"k" {
+				o.unit = 1024
+			}
+			"m" {
+				o.unit = 1048576
+			}
+			"count-links" {
+				o.count_links = true
+			}
+			"dereference" {
+				o.follow = true
+			}
+			"no-dereference" {
+				o.follow = false
+			}
+			"separate-dirs" {
+				o.separate = true
+			}
+			"summarize" {
+				summarize = true
+			}
+			"one-file-system" {
+				o.one_fs = true
+			}
+			else {}
+		}
+	}
+	if summarize {
+		if depth_given && o.max_depth != 0 {
+			common.warn("warning: summarizing conflicts with --max-depth=${o.max_depth}")
+			return common.usage("")
+		}
+		if depth_given {
+			common.warn("warning: summarizing is the same as using --max-depth=0")
+		}
+		o.max_depth = 0
+	}
+	mut files := p.args
+	if files.len == 0 {
+		files = ["."]
+	}
+	o.hash_all = files.len > 1 || o.follow
+	mut st := State{seen: map[string]bool{}, status: 0, dev: 0}
+	mut sum := 0
+	for name in files {
+		if name == "" {
+			common.warn("invalid zero-length file name")
+			st.status = 1
+			continue
+		}
+		pool {
+			sum += operand(name, &o, &st)
+		}
+	}
+	if o.total {
+		print("${size_text(sum, &o)}\ttotal${o.eol}")
+	}
+	return st.status
+}
+
+fn operand(name string, o &Opts, mut st &State) int {
+	s := stat_of(name, o.follow || o.follow_args) or {
+		common.warn("cannot access ${common.qa(name)}: ${err.msg}")
+		st.status = 1
+		return 0
+	}
+	st.dev = s.dev
+	return walk(name, s, 0, o, st)
+}
+
+fn stat_of(path string, follow bool) !os.Stat {
+	return if follow { os.stat(path) } else { os.lstat(path) }
+}
+
+// the size of one file by itself
+fn own(s os.Stat, o &Opts) int {
+	if o.inodes {
+		return 1
+	}
+	if o.apparent { // as GNU: only files and symlinks have a size of their own
+		return if s.is_reg() || s.is_link() { s.size } else { 0 }
+	}
+	return s.blocks * 512
+}
+
+// path's total, printing what the options show; depth: below an operand
+fn walk(path string, s os.Stat, depth int, o &Opts, mut st &State) int {
+	if !o.count_links && (o.hash_all || (!s.is_dir() && s.nlink > 1)) {
+		key := "${s.dev}:${s.ino}"
+		if st.seen.has(key) {
+			return 0
+		}
+		st.seen[key] = true
+	}
+	mut total := own(s, o)
+	if !s.is_dir() {
+		if o.all || depth == 0 {
+			show(path, total, depth, o)
+		}
+		return total
+	}
+	mut sub := 0 // what subdirectories hold (left out of the line with -S)
+	pool {
+		names := os.read_dir(path) or {
+			common.warn("cannot read directory ${common.qa(path)}: ${err.msg}")
+			st.status = 1
+			[]string{}
+		}
+		for n in names {
+			child := os.join(path, n)
+			cs := stat_of(child, o.follow) or {
+				common.warn("cannot access ${common.qa(child)}: ${err.msg}")
+				st.status = 1
+				continue
+			}
+			if o.one_fs && cs.dev != st.dev {
+				continue
+			}
+			t := walk(child, cs, depth + 1, o, st)
+			if cs.is_dir() {
+				sub += t
+			} else {
+				total += t
+			}
+		}
+	}
+	shown := if o.separate { total } else { total + sub }
+	show(path, shown, depth, o)
+	return total + sub
+}
+
+fn show(path string, n int, depth int, o &Opts) {
+	if o.max_depth < 0 || depth <= o.max_depth {
+		print("${size_text(n, o)}\t${path}${o.eol}")
+	}
+}
+
+fn size_text(n int, o &Opts) string {
+	if o.inodes {
+		return "${n}"
+	}
+	if o.unit == 0 {
+		return common.human(n, if o.si { 1000 } else { 1024 })
+	}
+	return "${(n + o.unit - 1) / o.unit}"
+}

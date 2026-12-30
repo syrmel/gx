@@ -1,0 +1,13 @@
+# into on a list parameter: what the callee adds is made in the caller's current arena, so a list from
+# outside the pool is refused, as for any non-flat place
+# expect: refused
+# fault-under: call-into
+fn push2(into c &L_N) {
+    c.add(new N{})
+}
+fn main() {
+    let outer = new L_N{e=nil}
+    pool {
+        push2(outer)
+    }
+}

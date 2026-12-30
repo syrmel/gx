@@ -1,0 +1,17 @@
+1:1	KW_FN	fn
+1:4	IDENT	main
+1:8	LPAREN	(
+1:9	RPAREN	)
+1:11	LBRACE	{
+2:2	IDENT	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2:258	DECLARE	:=
+2:261	INT	1
+2:262	SEMI	(newline)
+3:2	IDENT	println
+3:9	LPAREN	(
+3:10	STRING	"${aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+3:270	RPAREN	)
+3:271	SEMI	(newline)
+4:1	RBRACE	}
+4:2	SEMI	(newline)
+5:1	END	

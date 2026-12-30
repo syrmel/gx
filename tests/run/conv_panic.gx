@@ -1,0 +1,4 @@
+fn main() {
+	f := 1e20
+	x := int(f)
+}

@@ -1,0 +1,4 @@
+fn f() {
+	xs := list[int]{1}
+	xs.push(2)
+}

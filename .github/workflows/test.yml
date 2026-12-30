@@ -1,0 +1,35 @@
+# make test (about a minute) with each C compiler gxc's output is built with.
+# Required check on main. The tests' own network namespace (unshare -rn) may be
+# refused on a runner; tests/e2e.sh then runs those programs on the host's
+# loopback, and the log says which.
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: test (${{ matrix.cc }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install what the tests use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3 clang tcc iproute2
+      - name: Network namespaces
+        run: |
+          if unshare -rn sh -c 'ip link set lo up'; then echo "unshare -rn works"; else echo "unshare -rn refused: network-namespace tests run on the host loopback"; fi
+      - name: make test
+        # chez-scheme is not installed (tests/skip.sh): that skip is allowed, any other is a failure
+        run: make test CC=${{ matrix.cc }} ALLOW_SKIP=chez

@@ -1,0 +1,5 @@
+tests/check/slab_escape_fail.gx:12:3: error: 's' outlives this pool, but this pointer's memory is freed with it; allocate outside the pool (sentence 2: nothing points at a home that dies sooner) [E2004]
+tests/check/slab_escape_fail.gx:12:3: note: the value is in this pool (level 1), the place it is stored in is in memory that may be older than any pool here: a place must live at least as long as what is stored in it
+tests/check/slab_escape_fail.gx:19:3: error: 'out' outlives this pool, but the value was made inside it; store lift(...) instead, a copy in the arena under the pool, kept until that is freed (sentence 2: nothing points at a home that dies sooner) [E2005]
+tests/check/slab_escape_fail.gx:19:3: note: the value is in this pool (level 1), the place it is stored in is in the arena this function was entered with (level 0): a place must live at least as long as what is stored in it
+tests/check/slab_escape_fail.gx:26:8: error: cannot store a pointer to a local variable ('b') in a slab: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2017]

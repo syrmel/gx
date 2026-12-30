@@ -1,0 +1,1 @@
+tests/check/readfile_fail.gx:4:7: error: unhandled result from read_file: use or { } or ? [E1237]

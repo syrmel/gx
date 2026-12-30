@@ -1,0 +1,20 @@
+// gx test -t: a test that runs past its limit fails, and the next still runs
+fn spin() int {
+	mut n := 0
+	for {
+		n = (n + 1) % 7
+	}
+	return n
+}
+
+test "before" {
+	assert(true)
+}
+
+test "hangs" {
+	spin()
+}
+
+test "after" {
+	assert(true)
+}

@@ -1,0 +1,15 @@
+// dx: a function value that writes can't be called out of something read-only
+struct Cfg { n int; on fn (mut)() }
+struct S { n int }
+fn (mut s &S) inc() {
+	s.n++
+}
+fn run(c &Cfg) {
+	c.on() // want error
+}
+fn main() {
+	mut s := &S{n: 0}
+	cfg := &Cfg{n: 1, on: s.inc}
+	run(cfg)
+	println("${s.n}")
+}

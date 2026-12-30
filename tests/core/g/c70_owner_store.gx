@@ -1,0 +1,11 @@
+// c70: a string made in a pool goes into an outer map without lift: the map copies it
+// expect: ok
+
+fn main() {
+	mut o := map[int]string{0: ""}
+	pool {
+		a := "f${1}"
+		o[1] = a
+	}
+	println(o[1])
+}

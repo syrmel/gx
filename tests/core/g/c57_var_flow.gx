@@ -1,0 +1,40 @@
+// c57: a use before an assignment in a loop: the second time round x is p, which is not keep
+// expect: refused E2026
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn f(mut o &N, keep mut q &N, mut p &N) {
+	mut x := q
+	for i1_ in 0..3 {
+		o.g = x
+		x = p
+	}
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	mut b := &N{g: none, l: none, x: 0}
+	pool {
+		mut c := &N{g: none, l: none, x: 0}
+		f(a, b, c)
+	}
+}

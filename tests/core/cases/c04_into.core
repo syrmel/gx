@@ -1,0 +1,10 @@
+# a callee makes data in the pool and stores it in an outer value
+# expect: refused
+# fault-under: call-into
+fn mk(into p &N) {
+    p.g = new N{}
+}
+fn main() {
+    let outer = new N{}
+    pool { mk(outer) }
+}

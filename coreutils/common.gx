@@ -1,0 +1,190 @@
+// common: what the utilities share: GNU's message formats and quoting.
+#include <stdlib.h>
+
+// the name the program was run by, as GNU's messages give it
+import "lib/os.gx"
+
+pub fn prog() string {
+	return os.args()[0]
+}
+
+// "prog: msg" on stderr
+pub fn warn(msg string) {
+	eprintln("${prog()}: ${msg}")
+}
+
+// a usage error: the message, the hint GNU gives, and status 1
+pub fn usage(msg string) int {
+	if msg != "" {
+		warn(msg)
+	}
+	eprintln("Try '${prog()} --help' for more information.")
+	return 1
+}
+
+// GNU's quote() in the C locale: 'x', with ' and \ escaped by a backslash
+pub fn q(s string) string {
+	if !s.contains("'") && !s.contains("\\") {
+		return "'${s}'"
+	}
+	return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+}
+
+// A file name as GNU's messages quote it (quotef, the shell-escape style):
+// as it is when the shell wouldn't need quotes, else in '' (or "" when it
+// holds a ' and nothing special inside ""), control bytes as $'\n'.
+pub fn qf(s string) string {
+	return quote(s, false)
+}
+
+// quoteaf: the same, but always quoted
+pub fn qa(s string) string {
+	return quote(s, true)
+}
+
+fn quote(s string, always bool) string {
+	if s == "" {
+		return "''"
+	}
+	mut plain := true
+	mut ctrl := false
+	mut squote := false
+	mut dq_special := false
+	for i, c in s {
+		if c < 32 || c == 127 {
+			ctrl = true
+			plain = false
+		} else if c == '\'' {
+			squote = true
+			plain = false
+		} else if special(c) || (i == 0 && (c == '#' || c == '~')) {
+			plain = false
+			if c == '$' || c == '`' || c == '\\' || c == '"' || c == '!' {
+				dq_special = true
+			}
+		}
+	}
+	if plain && !always {
+		return s
+	}
+	if squote && !ctrl && !dq_special {
+		return "\"${s}\""
+	}
+	mut b := list[u8]{}
+	b.push('\'')
+	mut open := true
+	for c in s {
+		if c == '\'' {
+			b.extend(if open { "'\\''" } else { "\\''" })
+			open = true
+		} else if c < 32 || c == 127 {
+			if open {
+				b.push('\'')
+			}
+			b.extend("$'")
+			b.extend(escape(c))
+			b.push('\'')
+			open = false
+		} else {
+			if !open {
+				b.push('\'')
+				open = true
+			}
+			b.push(c)
+		}
+	}
+	if open {
+		b.push('\'')
+	}
+	return string(b)
+}
+
+fn special(c u8) bool {
+	return " \t!\"$&'()*;<>?[\\]^`{|}".contains(string(c))
+}
+
+fn escape(c u8) string {
+	return match c {
+		'\n' { "\\n" }
+		'\t' { "\\t" }
+		'\r' { "\\r" }
+		'\x07' { "\\a" }
+		'\x08' { "\\b" }
+		'\x0b' { "\\v" }
+		'\x0c' { "\\f" }
+		'\x1b' { "\\E" }
+		else { "\\${(c >> 6) & 7:o}${(c >> 3) & 7:o}${c & 7:o}" }
+	}
+}
+
+// gnulib's human_readable with ceiling rounding and autoscale: below 10 one
+// decimal ("4.0K"), else whole units, always rounded up
+pub fn human(n int, base int) string {
+	mut amt := n
+	mut tenths := 0
+	mut rounding := 0 // 0 exact, 1 below half, 2 half, 3 above half
+	mut exp := 0
+	for amt >= base && exp < 8 {
+		r10 := (amt % base) * 10 + tenths
+		r2 := (r10 % base) * 2 + (rounding >> 1)
+		amt /= base
+		tenths = r10 / base
+		rounding = if r2 < base { if r2 != 0 { 1 } else { 0 } } else { 2 + (if base < r2 { 1 } else { 0 }) }
+		exp++
+	}
+	suffix := if exp == 0 { "" } else { string("KMGTPEZY"[exp - 1]) }
+	sfx := if base == 1000 && exp == 1 { "k" } else { suffix }
+	if exp > 0 && amt < 10 {
+		if rounding > 0 {
+			tenths++
+			rounding = 0
+			if tenths == 10 {
+				amt++
+				tenths = 0
+			}
+		}
+		if amt < 10 {
+			return "${amt}.${tenths}${sfx}"
+		}
+	}
+	if tenths + rounding > 0 {
+		amt++
+		if amt == base && exp < 8 {
+			exp++
+			return "1.0${if base == 1000 && exp == 1 { "k" } else { string("KMGTPEZY"[exp - 1]) }}"
+		}
+	}
+	return "${amt}${sfx}"
+}
+
+C {
+	/* strtod of s into *v: how many bytes it read */
+	static int64_t gxcu_strtod(const char *s, double *v)
+	{
+		char *e;
+
+		*v = strtod(s, &e);
+		return (int64_t)(e - s);
+	}
+}
+
+fn C.gxcu_strtod(s &C.char, v &f64) i64
+
+// the seconds a duration operand of sleep or timeout stands for: NUMBER
+// (as C's strtod reads it: decimals, exponents, hex, inf) and a suffix s
+// (the default), m, h or d; none if it isn't one
+pub fn duration(s string) ?f64 {
+	mut v := 0.0
+	used := C.gxcu_strtod(s.cstr(), &v)
+	if used == 0 || v < 0 || v != v {
+		return none
+	}
+	rest := s[used..]
+	return match rest {
+		"", "s" { v }
+		"m" { v * 60 }
+		"h" { v * 3600 }
+		"d" { v * 86400 }
+		else { none }
+	}
+}

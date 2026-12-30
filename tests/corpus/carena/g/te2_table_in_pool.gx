@@ -1,0 +1,19 @@
+// the variable table, made while one expression is compiled and used by the
+// later ones (te_bugs.c, BUG=2)
+struct Var {
+	name string
+	value f64
+}
+
+fn main() {
+	mut vars := []Var{}
+	for line in ["x+1", "x*2", "x"] {
+		pool {
+			if vars.len == 0 {
+				vars = [Var{name: "x", value: 2.0}, Var{name: "y", value: 3.0}] // BUG
+			}
+			println("${line} ${vars[0].name} ${vars[0].value}")
+		}
+	}
+	println(vars[1].name)
+}

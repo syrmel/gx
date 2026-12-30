@@ -1,0 +1,1 @@
+tests/check/ifexpr_fail.gx:2:7: error: the branches of an if expression have different types, int and string [E1243]

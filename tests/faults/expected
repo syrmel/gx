@@ -1,0 +1,8 @@
+# finds of tests/faults.sh reviewed as right: NAME FUNC  # why (not counted)
+# The program prints the error it handles, so a fault shows in its stdout.
+mmap open        # opens a missing file and prints the error: strerror differs (EMFILE)
+errorkind open   # the same: prints the errno of the failed open
+errorkind malloc # the same: the open fails for want of memory
+proc write       # a worker whose write fails exits 3 and proc.run says so, ahead of the test's own failing worker
+iface write      # writes through an io.Writer and ignores the error it is given; the test's own line is lost
+mmap malloc       # the same: mmap.file("/dev/null") fails for want of memory and the program prints its fallback

@@ -1,0 +1,11 @@
+fn f(x int) {
+	println("${x}")
+}
+
+fn main() {
+	taskgroup {
+		spawn f(1)
+		yield()
+		sleep(5) or {}
+	}
+}

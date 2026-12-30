@@ -1,0 +1,17 @@
+// a struct tm held by value in C, declared as another C struct
+#include <time.h>
+#include <stdlib.h>
+
+C {
+	struct when { struct tm at; };
+}
+
+type C.div_t struct {
+	quot i32
+}
+struct C.when {
+	at C.div_t
+}
+
+fn main() {
+}

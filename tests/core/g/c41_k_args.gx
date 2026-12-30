@@ -1,0 +1,15 @@
+// c41: E2007: two arguments name the same variable, and the callee may change one of them
+// expect: refused E2007
+struct N {
+	g ?&N
+	x int
+}
+
+fn put(mut p &N, q &N) {
+	println(q.x)
+}
+
+fn main() {
+	mut a := &N{g: none, x: 1}
+	put(a, a)
+}

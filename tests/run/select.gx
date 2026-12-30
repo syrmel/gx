@@ -1,0 +1,271 @@
+// select: waits on several channel operations at once and runs the arm of
+// the first that can go on. Arms: v := ch.recv() (v a ?T: none once
+// closed), ch.send(x) (x evaluated before waiting, copied only if sent),
+// after ms, default (nothing ready: no waiting). When several are ready
+// the arm tried first turns with each run of the statement, so none
+// starves and a run repeats. A select that waits fails when the task is
+// cancelled (or { }, ?).
+#include <stdlib.h>
+fn C.getenv(name &C.char) ?&C.char
+
+fn show(v ?int) string {
+	x := v or { return "closed" }
+	return "${x}"
+}
+
+fn later_send(c chan[int], ms i64, v int) {
+	sleep(ms) or { return }
+	c.send(v) or { return }
+}
+
+fn later_recv(c chan[string], ms i64, out chan[string]) {
+	sleep(ms) or { return }
+	v := c.recv() or { return } or { "closed" }
+	out.send("taker got ${v}") or { return }
+}
+
+fn plain_receiver(c chan[int], out chan[string]) {
+	v := c.recv() or { return } or { -1 }
+	out.send("plain receiver got ${v}") or { return }
+}
+
+// waits in a select on b and a, trying b first
+fn picky(a chan[int], b chan[int], out chan[string]) {
+	select {
+		v := b.recv() {
+			out.send("picky took b ${show(v)}") or { return }
+		}
+		v := a.recv() {
+			out.send("picky took a ${show(v)}") or { return }
+		}
+	} or {
+		return
+	}
+}
+
+// cancelled, it can't send (every wait fails): it prints
+fn waiter(c chan[int]) {
+	select {
+		v := c.recv() {
+			println("waiter got ${show(v)} (wrong)")
+		}
+	} or {
+		println("waiter: ${if err.kind == ErrorKind.Cancelled { "cancelled" } else { "other" }}")
+	}
+}
+
+fn pinger(ping chan[int], pong chan[int], n int) {
+	for i in 0..n {
+		select {
+			ping.send(i) {}
+		} or {
+			return
+		}
+		select {
+			v := pong.recv() {
+				if x := v {
+					assert(x == i * 10)
+				}
+			}
+		} or {
+			return
+		}
+	}
+}
+
+fn ponger(ping chan[int], pong chan[int], n int) {
+	for i in 0..n {
+		select {
+			v := ping.recv() {
+				x := v or { -1 }
+				select {
+					pong.send(x * 10) {}
+				} or {
+					return
+				}
+			}
+		} or {
+			return
+		}
+	}
+}
+
+fn relay(i int) ! {
+	c := chan[int](0)
+	select {
+		v := c.recv() {
+			println("relay ${i}: ${show(v)} (wrong)")
+		}
+		after 5 {
+			println("relay ${i}: nothing in 5 ms")
+		}
+	}?
+}
+
+fn main() {
+	run() or { println("failed: ${err.msg}") }
+}
+
+fn run() ! {
+	a := chan[int](4)
+	b := chan[int](4)
+	out := chan[string](16)
+	// both ready every time: the arms take turns
+	mut got := ""
+	for i in 0..6 {
+		a.send(i)?
+		b.send(i + 100)?
+		select {
+			v := a.recv() {
+				got += "a${show(v)} "
+			}
+			v := b.recv() {
+				got += "b${show(v)} "
+			}
+		}?
+	}
+	println("turns: ${got}")
+	// drain what is left
+	for a.len > 0 {
+		a.recv()? or { 0 }
+	}
+	for b.len > 0 {
+		b.recv()? or { 0 }
+	}
+	// default: nothing ready
+	select {
+		v := a.recv() {
+			println("default: got ${show(v)} (wrong)")
+		}
+		default {
+			println("default: nothing ready")
+		}
+	}
+	// a send arm with room
+	select {
+		a.send(7) {
+			println("send arm: sent, a holds ${a.len}")
+		}
+		after 1000 {
+			println("send arm: late (wrong)")
+		}
+	}?
+	a.recv()? or { 0 }
+	// after: nothing comes in time
+	select {
+		v := a.recv() {
+			println("after: got ${show(v)} (wrong)")
+		}
+		after 10 {
+			println("after: 10 ms passed")
+		}
+	}?
+	// waiting on two; a task sends on the second
+	taskgroup {
+		spawn later_send(b, 5, 42)
+		select {
+			v := a.recv() {
+				println("two: a ${show(v)} (wrong)")
+			}
+			v := b.recv() {
+				println("two: b ${show(v)}")
+			}
+		}?
+	}
+	// a closed channel is ready: none
+	c := chan[int](1)
+	c.close()
+	select {
+		v := c.recv() {
+			println("closed: ${show(v)}")
+		}
+	}?
+	// owned values both ways: strings copied out and in
+	s := chan[string](1)
+	s.send("hello")?
+	select {
+		v := s.recv() {
+			println("string: ${v or { "none" }}")
+		}
+	}?
+	word := "copied"
+	select {
+		s.send(word + " in") {}
+	}?
+	println("string sent: ${s.recv()? or { "none" }}")
+	// unbuffered: a send arm goes once a receiver waits; a receive arm
+	// takes from a waiting sender
+	u := chan[string](0)
+	taskgroup {
+		spawn later_recv(u, 5, out)
+		select {
+			u.send("by select") {}
+			after 1000 {
+				println("unbuffered send: late (wrong)")
+			}
+		}?
+	}
+	println(out.recv()? or { "?" })
+	ui := chan[int](0)
+	taskgroup {
+		spawn later_send(ui, 5, 9)
+		select {
+			v := ui.recv() {
+				println("unbuffered recv: ${show(v)}")
+			}
+		}?
+	}
+	// no lost wake-up: a select waiting on b and a, and a plain receiver on
+	// a behind it. a's send wakes the select (first in a's queue), b's then
+	// finds it woken already; the select takes b, and passes a's wake-up on
+	// to the plain receiver, which gets a's value
+	taskgroup {
+		spawn picky(a, b, out)
+		spawn plain_receiver(a, out)
+		yield() // both wait now
+		a.send(2)?
+		b.send(1)?
+		// under GX_SCHED_SEED both may not be waiting yet, and picky may take
+		// a's value: the plain receiver is released (select.sched blanks who
+		// got what)
+		if C.getenv("GX_SCHED_SEED".cstr()) != none {
+			a.close()
+		}
+	}
+	mut two := [out.recv()? or { "?" }, out.recv()? or { "?" }]
+	two.sort() // in either order under GX_SCHED_SEED
+	println(two[0])
+	println(two[1])
+	// two selects talking over unbuffered channels
+	ping := chan[int](0)
+	pong := chan[int](0)
+	taskgroup {
+		spawn pinger(ping, pong, 1000)
+		spawn ponger(ping, pong, 1000)
+	}
+	println("ping-pong: 1000 rounds")
+	// cancellation reaches a waiting select
+	never := chan[int](0)
+	taskgroup(20) {
+		spawn waiter(never)
+		spawn waiter(never)
+	} or {
+		println("group: ${err.msg}")
+	}
+	// in a loop, ? passing the failure on
+	for i in 0..2 {
+		relay(i)?
+	}
+	// many waits in a pool stay flat
+	for i in 0..10000 {
+		pool {
+			s.send("x${i}")?
+			select {
+				v := s.recv() {
+					assert((v or { "" }).len > 0)
+				}
+			}?
+		}
+	}
+	println("10000 selects in a pool")
+}

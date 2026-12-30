@@ -1,0 +1,24 @@
+// c16: a local that a call stores another argument through is not clean (the callee joins outer in its memory)
+// expect: refused E2011
+// (until 0.39.0 f took keep mut q, which was wrong: it stores what it makes in
+// q, through p.g. With q into, as it must be, the call is refused for outer
+// before x is judged, so E2037 is no longer what this case shows.)
+struct N {
+	g ?&N
+	x int
+}
+
+fn f(keep into q &N, into p &N) {
+	p.g = q
+	if r := p.g {
+		r.g = &N{g: none, x: 1}
+	}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		mut x := &N{g: none, x: 1}
+		f(outer, x)
+	}
+}

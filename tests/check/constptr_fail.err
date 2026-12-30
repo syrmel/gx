@@ -1,0 +1,2 @@
+tests/check/constptr_fail.gx:3:2: error: cannot write through read-only &int [E1270]
+tests/check/constptr_fail.gx:2:6: note: 'x' isn't mut, so it is read-only: declare it `mut x []&int` to write through it or hand it to a writer (gx fix writes it)

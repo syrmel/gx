@@ -1,0 +1,13 @@
+struct Cfg { n int }
+fn peek(c &Cfg, i int) int { return c.n + i }
+fn poke(mut c &Cfg, i int) int { c.n = i; return i }
+struct Job { f fn(&Cfg, int) int; cfg &Cfg }
+fn work(j Job, i int, n int) int { return j.f(j.cfg, i) }
+fn main() {
+	mut cfg := &Cfg{n: 1}
+	g := poke
+	println("${g(cfg, 2)}")
+	j := Job{f: peek, cfg: cfg}
+	r := parallel(4, bind(work, j))
+	println("${r.len}")
+}

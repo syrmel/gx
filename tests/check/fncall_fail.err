@@ -1,0 +1,1 @@
+tests/check/fncall_fail.gx:3:7: error: x is not a function [E1123]

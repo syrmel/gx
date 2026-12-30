@@ -1,0 +1,15 @@
+// under #marks, writing through what isn't mut is refused
+struct Cfg { n int; xs []int }
+
+fn w1(c &Cfg) { c.n = 1 }
+fn w2(xs []int) { xs[0] = 1 }
+fn w3(c Cfg) { c.xs[0] = 1 }
+fn w4(m map[string]int) { m["a"] = 1 }
+fn (r &Cfg) w5() { r.n = 2 }
+fn w6(c &Cfg) { poke(c) }
+fn poke(mut c &Cfg) { c.n = 3 }
+fn w7(xs list[int]) { xs.push(1) }
+fn w8(xs []int) []int { return xs }
+fn w9(c &Cfg) { s := bind(poke, c) }
+
+fn main() {}

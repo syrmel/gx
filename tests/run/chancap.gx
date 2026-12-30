@@ -1,0 +1,26 @@
+// chan[T](n) with a capacity that is a mut variable, inside a struct
+// literal with fields after it, used to crash gxc (the emitter took the
+// constructor's type for a receiver to hoist).
+struct Svc {
+	conns chan[i32]
+	requests i64
+	verbose bool
+}
+
+fn main() int {
+	mut n := 4
+	mut verbose := false
+	n = 3
+	verbose = true
+	mut svc := Svc{conns: chan[i32](n), requests: 0, verbose: verbose}
+	for k in 0..n {
+		svc.conns.send(i32(k)) or { return 1 }
+	}
+	mut sum := 0
+	for _ in 0..n {
+		v := svc.conns.recv() or { return 1 } or { return 1 }
+		sum += int(v)
+	}
+	println("capacity ${n}, sum ${sum}, verbose ${svc.verbose}")
+	return 0
+}

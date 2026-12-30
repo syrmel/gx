@@ -1,0 +1,39 @@
+// stage D at run time: keep on a parameter, a receiver, a function type's
+// parameter and an interface method's; `keep` is still a name elsewhere
+struct Node { n int; next ?&Node }
+struct Log { lines list[string]; last ?&Node }
+
+interface Keeper { fn (mut) put(keep s string) }
+
+fn (mut l &Log) put(keep s string) { l.lines.push(s) }
+fn store(mut l &Log, keep s string) { l.lines.push(s) }
+fn show(l &Log, s string) { println("show ${s}") }
+fn link(mut l &Log, keep mut n &Node) { l.last = n }
+fn (n &Node) self() &Node { return n }      // a receiver returned
+fn each(mut l &Log, f fn(mut &Log, keep string), keep xs []string) {
+	for x in xs {
+		f(l, x)
+	}
+}
+fn feed(k Keeper) { k.put("fed") }
+fn twice(keep int) int { return keep * 2 }           // a parameter called keep
+
+fn main() {
+	mut log := &Log{lines: list[string]{}, last: none}
+	each(log, store, ["a", "b"])
+	k := Keeper(log)
+	k.put("c")
+	feed(log)
+	mut n := &Node{n: 7, next: none}
+	link(log, n.self())
+	mut f := show
+	f = show                         // (changed: the call goes through f's type, not known to be show)
+	pool {
+		s := "pool ${twice(2)}"
+		f(log, s)                    // show keeps nothing: s may be the pool's
+	}
+	keep := log.lines.len
+	if last := log.last {
+		println("${keep} ${log.lines.join(", ")} ${last.n}")
+	}
+}

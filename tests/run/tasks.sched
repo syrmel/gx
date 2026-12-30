@@ -1,0 +1,2 @@
+# the parent reads the count while its sibling may not have bumped it yet
+s/children done, count [0-9]*/children done, count N/

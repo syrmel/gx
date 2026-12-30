@@ -1,0 +1,123 @@
+// the collector: mark what the roots reach, remove the rest. Marks are an
+// epoch stamped on each entry (a number, so changed in place), never
+// cleared. Worklists instead of recursion: a long list is deep.
+import "val.gx"
+
+// collects unless little was made since the last time; roots: the
+// globals and the machine's registers (what it holds that the heap
+// doesn't: an expression or value, an environment, a continuation)
+pub nowait fn maybe(mut it &val.Interp, r val.Regs) {
+	if it.heap.made < 10000 || it.heap.made < it.heap.live {
+		return
+	}
+	collect(it, r)
+}
+
+pub nowait fn collect(mut it &val.Interp, r val.Regs) {
+	pool {
+		it.heap.epoch +%= 1
+		e := it.heap.epoch
+		mut vals := list[val.Val]{}
+		mut frames := list[id[val.Frame]]{}
+		mut konts := list[id[val.Kont]]{}
+		for _, v in it.globals {
+			vals.push(v)
+		}
+		vals.push(r.x)
+		if f := r.env {
+			frames.push(f)
+		}
+		if k := r.k {
+			konts.push(k)
+		}
+		for vals.len > 0 || frames.len > 0 || konts.len > 0 {
+			if k := konts.pop() {
+				if it.heap.konts[k].mark != e {
+					it.heap.konts[k].mark = e
+					vals.push(it.heap.konts[k].v)
+					if f := it.heap.konts[k].env {
+						frames.push(f)
+					}
+					if n := it.heap.konts[k].next {
+						konts.push(n)
+					}
+				}
+				continue
+			}
+			if v := vals.pop() {
+				match v {
+					Pair(p) {
+						if it.heap.cons[p.h].mark != e {
+							it.heap.cons[p.h].mark = e
+							vals.push(it.heap.cons[p.h].car)
+							vals.push(it.heap.cons[p.h].cdr)
+						}
+					}
+					Proc(p) {
+						if it.heap.lambdas[p.h].mark != e {
+							it.heap.lambdas[p.h].mark = e
+							if f := it.heap.lambdas[p.h].env {
+								frames.push(f)
+							}
+						}
+					}
+					else {}
+				}
+				continue
+			}
+			f := frames.pop() or { break }
+			if it.heap.frames[f].mark != e {
+				it.heap.frames[f].mark = e
+				for v in it.heap.frames[f].vals {
+					vals.push(v)
+				}
+				if p := it.heap.frames[f].parent {
+					frames.push(p)
+				}
+			}
+		}
+		it.heap.live = sweep(it, e)
+		it.heap.made = 0
+	}
+}
+
+// removes what wasn't marked e; the number of entries left
+nowait fn sweep(mut it &val.Interp, e u32) int {
+	mut dc := list[id[val.Cons]]{}
+	for h, c in it.heap.cons {
+		if c.mark != e {
+			dc.push(h)
+		}
+	}
+	for h in dc {
+		it.heap.cons.remove(h)
+	}
+	mut dl := list[id[val.Lambda]]{}
+	for h, l in it.heap.lambdas {
+		if l.mark != e {
+			dl.push(h)
+		}
+	}
+	for h in dl {
+		it.heap.lambdas.remove(h)
+	}
+	mut df := list[id[val.Frame]]{}
+	for h, f in it.heap.frames {
+		if f.mark != e {
+			df.push(h)
+		}
+	}
+	for h in df {
+		it.heap.frames.remove(h)
+	}
+	mut dk := list[id[val.Kont]]{}
+	for h, k in it.heap.konts {
+		if k.mark != e {
+			dk.push(h)
+		}
+	}
+	for h in dk {
+		it.heap.konts.remove(h)
+	}
+	return it.heap.cons.len + it.heap.lambdas.len + it.heap.frames.len + it.heap.konts.len
+}

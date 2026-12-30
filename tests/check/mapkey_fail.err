@@ -1,0 +1,1 @@
+tests/check/mapkey_fail.gx:2:11: error: map keys must be integers, strings, bools, pointers or ids, got f64 [E1025]

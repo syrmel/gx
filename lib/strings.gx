@@ -1,0 +1,194 @@
+// strings: padding, ASCII case, hex digits, and a Builder that is a Writer.
+//
+//   import "lib/strings.gx"
+//   strings.pad_left("7", 3)          // "  7": by characters (UTF-8), as ${x:3}
+//   strings.pad_right_bytes(name, 20) // by bytes, as C's %-20s
+//   strings.ascii_upper("a-z")        // "A-Z": ASCII letters only
+//   strings.hex_value('f')            // 15; -1 for a byte that isn't a hex digit
+//   mut b := strings.builder()
+//   b.write("x = ")?                  // a &Builder is an io.Writer
+//   s := b.str()
+//
+// What returns a string returns a new one in the current arena (or s
+// itself when nothing changes).
+
+// UTF-8 characters in s: the bytes that don't continue a character
+pub nowait fn chars(s string) int {
+	mut n := 0
+	for c in s {
+		if c & 0xC0 != 0x80 {
+			n++
+		}
+	}
+	return n
+}
+
+// s and n copies of c, before (left) or after it
+fn fill(s string, n int, c u8, before bool) string {
+	if n <= 0 {
+		return s
+	}
+	mut b := list[u8]{}
+	if !before {
+		b.extend(s)
+	}
+	for i in 0..n {
+		b.push(c)
+	}
+	if before {
+		b.extend(s)
+	}
+	return string(b)
+}
+
+// s right-aligned in width characters: spaces before it
+pub nowait fn pad_left(s string, width int) string {
+	return fill(s, width - chars(s), ' ', true)
+}
+
+// s left-aligned in width characters: spaces after it
+pub nowait fn pad_right(s string, width int) string {
+	return fill(s, width - chars(s), ' ', false)
+}
+
+// as pad_left, counting bytes (C's %5s)
+pub nowait fn pad_left_bytes(s string, width int) string {
+	return fill(s, width - s.len, ' ', true)
+}
+
+// as pad_right, counting bytes (C's %-5s)
+pub nowait fn pad_right_bytes(s string, width int) string {
+	return fill(s, width - s.len, ' ', false)
+}
+
+// s made width bytes long with c before it (zeros before a number, say)
+pub nowait fn pad_left_with(s string, width int, c u8) string {
+	return fill(s, width - s.len, c, true)
+}
+
+// n copies of s
+pub nowait fn repeat(s string, n int) string {
+	mut b := list[u8]{}
+	for i in 0..n {
+		b.extend(s)
+	}
+	return string(b)
+}
+
+pub nowait fn ascii_upper_byte(c u8) u8 {
+	return if c >= 'a' && c <= 'z' { c - 32 } else { c }
+}
+
+pub nowait fn ascii_lower_byte(c u8) u8 {
+	return if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+}
+
+// s with its ASCII letters upper-cased (other bytes as they are)
+pub nowait fn ascii_upper(s string) string {
+	mut b := list[u8]{}
+	for c in s {
+		b.push(ascii_upper_byte(c))
+	}
+	return string(b)
+}
+
+// s with its ASCII letters lower-cased
+pub nowait fn ascii_lower(s string) string {
+	mut b := list[u8]{}
+	for c in s {
+		b.push(ascii_lower_byte(c))
+	}
+	return string(b)
+}
+
+// the value of hex digit c (0-9, a-f, A-F), or -1
+pub nowait fn hex_value(c u8) int {
+	if c >= '0' && c <= '9' {
+		return int(c - '0')
+	}
+	if c >= 'a' && c <= 'f' {
+		return int(c - 'a') + 10
+	}
+	if c >= 'A' && c <= 'F' {
+		return int(c - 'A') + 10
+	}
+	return -1
+}
+
+// the hex digit of v (0-15), lower or upper case
+pub nowait fn hex_digit(v int, upper bool) u8 {
+	if v < 10 {
+		return u8(v) + '0'
+	}
+	return u8(v - 10) + if upper { 'A' } else { 'a' }
+}
+
+// b as hex, two lower-case digits a byte
+pub nowait fn hex(b []u8) string {
+	mut out := list[u8]{}
+	for c in b {
+		out.push(hex_digit(int(c >> 4), false))
+		out.push(hex_digit(int(c & 15), false))
+	}
+	return string(out)
+}
+
+// A string made piece by piece: write appends (in the arena the buffer is
+// in), str copies what is there. A &Builder fits io.Writer. Make one with
+// builder(), not a literal: what a Builder holds may change.
+pub struct Builder {
+	buf list[u8]
+}
+
+// an empty Builder
+pub nowait fn builder() Builder {
+	return Builder{buf: list[u8]{}}
+}
+
+pub nowait fn (mut b &Builder) write(s string) ! {
+	b.buf.extend(s)
+}
+
+pub nowait fn (b &Builder) str() string {
+	return string(b.buf)
+}
+
+pub nowait fn (b &Builder) len() int {
+	return b.buf.len
+}
+
+// empty again (the buffer's memory is reused)
+pub nowait fn (mut b &Builder) reset() {
+	b.buf.clear()
+}
+
+test "padding by characters and by bytes" {
+	assert_eq(pad_left("7", 3), "  7")
+	assert_eq(pad_right("ab", 4), "ab  ")
+	assert_eq(pad_left("é", 3), "  é") // two bytes, one character
+	assert_eq(pad_left_bytes("é", 3), " é")
+	assert_eq(pad_right_bytes("long", 2), "long")
+	assert_eq(pad_left_with("42", 5, '0'), "00042")
+	assert_eq(repeat("ab", 3), "ababab")
+	assert_eq(chars("héllo"), 5)
+}
+
+test "case and hex" {
+	assert_eq(ascii_upper("a-z é"), "A-Z é")
+	assert_eq(ascii_lower("ÀBC"), "Àbc")
+	assert_eq(hex_value('f'), 15)
+	assert_eq(hex_value('G'), -1)
+	assert_eq(string(hex_digit(11, true)), "B")
+	assert_eq(hex([u8(0), 171, 255]), "00abff")
+}
+
+test "a builder" {
+	mut b := builder()
+	b.write("x = ")?
+	b.write("1")?
+	assert_eq(b.str(), "x = 1")
+	assert_eq(b.len(), 5)
+	b.reset()
+	b.write("y")?
+	assert_eq(b.str(), "y")
+}

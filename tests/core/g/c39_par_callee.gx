@@ -1,0 +1,21 @@
+// c39: a worker that writes through a callee: the callee's mut passes up, so the worker needs mut on its
+// parameter, and a worker that writes what it is bound to is refused
+// expect: refused E2018
+struct N {
+	g ?&N
+	x int
+}
+
+fn bump(mut p &N) {
+	p.x = 1
+}
+
+fn work(mut p &N, i int, n int) int {
+	bump(p)
+	return i
+}
+
+fn main() {
+	mut a := &N{g: none, x: 0}
+	r := parallel(2, bind(work, a))
+}

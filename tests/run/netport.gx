@@ -1,0 +1,19 @@
+// lib/net: a port is 0 to 65535. The C side takes the low 16 bits, so 70000
+// used to bind 4464 and -1 bound 65535: each call must fail with Invalid and
+// touch nothing (a missing line below is a call that went through).
+import "lib/net.gx"
+
+fn main() {
+	d := net.listen_udp(0) or { panic(err.msg) }
+	println("port 0 picks one: ${d.port > 0}")
+	net.listen(70000) or { println("listen 70000: ${err.kind == ErrorKind.Invalid}") }
+	net.listen_shared(-1) or { println("listen_shared -1: ${err.kind == ErrorKind.Invalid}") }
+	net.listen_udp(65536) or { println("listen_udp 65536: ${err.kind == ErrorKind.Invalid}") }
+	net.listen_udp_shared(-1) or { println("listen_udp_shared -1: ${err.kind == ErrorKind.Invalid}") }
+	net.connect("127.0.0.1", 70000) or { println("connect 70000: ${err.kind == ErrorKind.Invalid}") }
+	net.connect_for("127.0.0.1", -1, 100) or { println("connect_for -1: ${err.kind == ErrorKind.Invalid}") }
+	net.dial_udp("127.0.0.1", 70000) or { println("dial_udp 70000: ${err.kind == ErrorKind.Invalid}") }
+	d.send_to(net.Addr{ip: "127.0.0.1", port: 70000, path: ""}, "x") or { println("send_to 70000: ${err.kind == ErrorKind.Invalid}") }
+	d.send_to(net.Addr{ip: "::1", port: -1, path: ""}, "x") or { println("send_to -1: ${err.kind == ErrorKind.Invalid}") }
+	d.close()
+}

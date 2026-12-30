@@ -1,0 +1,7 @@
+struct P {
+	x int
+	tags []string
+}
+fn f(a P, b P) bool {
+	return a == b
+}

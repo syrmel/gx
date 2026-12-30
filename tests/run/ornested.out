@@ -1,0 +1,12 @@
+outer: f(-1) failed
+-1 4
+inner: g(20) failed
+100 3
+outer f(-3) failed, inner g(30) failed
+0
+in: g(40) failed; around: f(-4) failed
+-2
+deep 0: f(-6) failed
+-3
+f(-7) failed in a pool
+-7

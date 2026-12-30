@@ -1,0 +1,2 @@
+tests/check/marks_into_warn.gx:5:17: warning: into isn't needed on 'l': nothing copy_in makes is stored through it, so mut is enough [W1007]
+tests/check/marks_into_warn.gx:6:15: warning: into isn't needed on 'l': nothing here writes through it, reassigns it, or hands it on where it could be written [W1006]

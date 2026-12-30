@@ -1,0 +1,25 @@
+// a pool pointer handed to C as &void, which keeps it past the pool
+C {
+	static void *kept;
+	static void keep_it(void *p) { kept = p; }
+	static long kept_n(void) { return *(long *)kept; }
+}
+
+struct S {
+	n int
+}
+
+fn C.keep_it(p &void)
+fn C.kept_n() i64
+
+fn main() {
+	pool {
+		mut s := &S{n: 1}
+		C.keep_it(s)
+	}
+	pool {
+		t := &S{n: 2}
+		println("${t.n}")
+	}
+	println("${C.kept_n()}")
+}

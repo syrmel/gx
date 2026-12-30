@@ -1,0 +1,1 @@
+tests/check/blocking_fail.gx:12:29: error: blocks fn C.slow_cb can't take a callback (parameter f): it runs on another thread, which must not call back into G [E1405]

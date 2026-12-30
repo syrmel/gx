@@ -1,0 +1,8 @@
+// a second name of a read-only slice is read-only: it may not write the
+// elements, nor hand them to a writer
+fn zero(mut xs []int) { xs[0] = 0 }
+
+fn f(xs []int) {
+	ys := xs
+	zero(ys)
+}

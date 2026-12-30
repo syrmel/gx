@@ -1,0 +1,25 @@
+// a function that returns a value may end in a panic, or in a match whose
+// arms return or panic: tcc doesn't take the _Noreturn call as the end of
+// the path and -Wall -Werror refused "might return no value" (0.22.0)
+enum V {
+	A { n int }
+	B
+}
+
+fn get(v V) int {
+	match v {
+		A(a) { return a.n }
+		else { panic("not A") }
+	}
+}
+
+fn pick(b bool) string {
+	if b {
+		return "yes"
+	}
+	panic("no")
+}
+
+fn main() {
+	println("${get(V.A{n: 7})} ${pick(true)}")
+}

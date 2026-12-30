@@ -1,0 +1,69 @@
+// A cell's slot (SPEC 9.5), by every way it is reached: written before and
+// after it holds a value, with its own value, with a view into it, read in
+// place through x := c[] across overwrites, and copied out of a pool.
+struct Rec {
+	name string
+	tags []string
+	n int
+}
+
+fn show(r Rec) string {
+	return "${r.name}/${r.tags.join(",")}/${r.n}"
+}
+
+// a cell made in a pool and lifted out of it
+fn made(k int) cell[Rec] {
+	pool {
+		mut c := cell(Rec{name: "made${k}", tags: ["a${k}", "b${k}"], n: k})
+		c[] = Rec{name: c[].name + "!", tags: c[].tags, n: c[].n + 1}
+		return lift(c)
+	}
+	return cell(Rec{name: "", tags: []string{}, n: 0})
+}
+
+fn main() {
+	mut c := cell("first value, long enough for a block of its own")
+	c[] = c[]
+	println(c[])
+	c[] = c[][6..]
+	println(c[])
+	c[] = c[][..5]
+	println(c[])
+	{
+		x := c[]
+		c[] = "overwritten once"
+		c[] = "overwritten twice, and longer than before"
+		println("${x} then ${c[]}")
+	}
+	// the freed copies are reused: many sizes, many times
+	for i in 0..2000 {
+		pool {
+			c[] = "${i}:" + c[][..if c[].len < 40 { c[].len } else { 40 }]
+		}
+	}
+	println(c[])
+
+	mut o := cell[?string](none)
+	println(o[] or { "(none)" })
+	o[] = "some"
+	println(o[] or { "(none)" })
+	o[] = none
+	println(o[] or { "(none)" })
+
+	mut n := cell(0)
+	d := n // a second name for the same cell
+	for i in 0..1000 {
+		n[] = n[] + i
+	}
+	println("${d[]}")
+
+	mut r := made(7)
+	println(show(r[]))
+	{
+		held := r[]
+		r[] = Rec{name: held.name + "?", tags: held.tags, n: held.n * 2}
+		println("${show(held)} ${show(r[])}")
+	}
+	r[] = r[]
+	println(show(r[]))
+}

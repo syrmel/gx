@@ -1,0 +1,4 @@
+tests/check/marks_into_fail.gx:18:18: error: &Log doesn't fit Writer: its method add stores data it makes in its receiver, which Writer's add doesn't allow (declare it fn (into) add there to allow that) [E1110]
+tests/check/marks_into_fail.gx:6:20: note: interface method 'add' doesn't allow storing in its receiver: declare it `fn (into) add` if a type that fits may (gx fix writes it)
+tests/check/marks_into_fail.gx:20:6: error: cannot use fn(into &Log, string) as fn(mut &Log, string) in argument to use [E1087]
+tests/check/marks_into_fail.gx:20:6: note: the type asked for lacks marks this function has: where it is declared, write fn(into &Log, string) (by hand: gx fix doesn't change a type)

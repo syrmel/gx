@@ -1,0 +1,1 @@
+tests/check/consttype_fail.gx:1:18: error: constant 300 overflows u8 [E1032]

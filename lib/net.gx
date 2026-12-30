@@ -1,0 +1,1515 @@
+// net: TCP for tasks. A call that would block (accept, connect, reading a
+// line) makes the task wait and lets the others run (SPEC section 12).
+//   import "lib/net.gx"
+//   ln := net.listen(7000)?
+//   taskgroup {
+//       for {
+//           c := ln.accept() or { break }
+//           spawn serve(c)
+//       }
+//   }
+//   fn serve(c net.Conn) {
+//       defer c.close()
+//       for {
+//           pool {
+//               line := c.line() or { break }     // a copy, in this pool
+//               c.write("you said: ${line}\n") or { break }
+//           }
+//       }
+//   }
+// A Conn is a value: copies (in a room's member list, a pool of idle
+// connections sent through a channel) share the connection. Writes go
+// through a buffer per connection, so writes from several tasks never
+// interleave; a writer waits only while 1 MB is queued. Input is read
+// into one buffer per thread; only what a call leaves unconsumed (a partial
+// line, pipelined lines) is kept in the connection's own C memory, freed by
+// close(), so an idle connection holds none. What line() and bytes()
+// return is copied into the current arena, so a pool per line keeps a long
+// connection's memory flat. close() writes what is queued first. A copy of
+// a closed Conn fails cleanly even after the kernel reuses its number for a
+// new connection.
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+C {
+	static int gxnet_nonblock(int fd)
+	{
+		int fl = fcntl(fd, F_GETFL);
+
+		if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
+			return -errno;
+		return 0;
+	}
+	/* -errno, with EWOULDBLOCK as EAGAIN */
+	static int gxnet_errno(void)
+	{
+		return errno == EWOULDBLOCK ? -EAGAIN : -errno;
+	}
+	/* a listening socket on every interface: fd, or -errno */
+	/* shared: SO_REUSEPORT, a listener per thread on one port (Linux, BSDs) */
+	static int gxnet_listen(int port, int backlog, int shared)
+	{
+		struct sockaddr_in6 a;
+		int fd = socket(AF_INET6, SOCK_STREAM, 0), one = 1, zero = 0, e;
+
+		if (fd < 0)
+			return -errno;
+		setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#ifdef SO_REUSEPORT
+		if (shared)
+			setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one);
+#endif
+		setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero); /* IPv4 too */
+		memset(&a, 0, sizeof a);
+		a.sin6_family = AF_INET6;
+		a.sin6_addr = in6addr_any;
+		a.sin6_port = htons((unsigned short)port);
+		if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, backlog) != 0 ||
+		    (e = gxnet_nonblock(fd)) != 0) {
+			e = errno;
+			close(fd);
+			return -e;
+		}
+		return fd;
+	}
+	/* an accepted connection (non-blocking): fd, -EAGAIN, or -errno. A
+	 * connection lost before it was accepted (ECONNABORTED, EPROTO, and
+	 * the network errors Linux passes on from it) is skipped: only that
+	 * client is affected */
+	static int gxnet_accept(int lfd)
+	{
+		int fd, one = 1;
+
+		for (;;) {
+			fd = accept(lfd, NULL, NULL);
+			if (fd >= 0)
+				break;
+			switch (errno) {
+			case EINTR: case ECONNABORTED: case EPROTO:
+#ifdef ENONET
+			case ENONET:
+#endif
+			case ENETDOWN: case ENETUNREACH: case EHOSTUNREACH:
+			case EHOSTDOWN: case ENOPROTOOPT: case EOPNOTSUPP:
+				continue;
+			}
+			return gxnet_errno();
+		}
+		if (gxnet_nonblock(fd) != 0) {
+			close(fd);
+			return -EAGAIN;
+		}
+		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+		return fd;
+	}
+	/* out of descriptors or memory: accept may work again later */
+	static int gxnet_scarce(int e)
+	{
+		return e == -EMFILE || e == -ENFILE || e == -ENOBUFS || e == -ENOMEM;
+	}
+	/* a connection on its way (wait until writable, then gxnet_sockerr): fd or
+	 * -errno; a host name is looked up first, blocking (numbers don't) */
+	static int gxnet_connect(const char *host, int port)
+	{
+		struct addrinfo hints, *res, *ai;
+		char serv[16];
+		int fd = -1, e = EHOSTUNREACH, one = 1;
+
+		memset(&hints, 0, sizeof hints);
+		hints.ai_family = AF_UNSPEC;
+		hints.ai_socktype = SOCK_STREAM;
+		snprintf(serv, sizeof serv, "%d", port);
+		if (getaddrinfo(host, serv, &hints, &res) != 0)
+			return -EHOSTUNREACH;
+		for (ai = res; ai; ai = ai->ai_next) {
+			if ((fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol)) < 0) {
+				e = errno;
+				continue;
+			}
+			if (gxnet_nonblock(fd) == 0 &&
+			    (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0 || errno == EINPROGRESS))
+				break;
+			e = errno;
+			close(fd);
+			fd = -1;
+		}
+		freeaddrinfo(res);
+		if (fd < 0)
+			return -e;
+		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+		return fd;
+	}
+	/* the port a socket is bound to */
+	static int gxnet_port(int fd)
+	{
+		struct sockaddr_in6 a;
+		socklen_t n = sizeof a;
+
+		if (getsockname(fd, (struct sockaddr *)&a, &n) != 0)
+			return -1;
+		return ntohs(a.sin6_port);
+	}
+	static int gxnet_sockerr(int fd)
+	{
+		int e = 0;
+		socklen_t n = sizeof e;
+
+		if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &n) != 0)
+			return -errno;
+		return -e;
+	}
+	static const char *gxnet_err(int code)
+	{
+		/* G's own words where the libcs differ ("Connection timed out", musl: "Operation timed out") */
+		return code == -EBADF ? "connection closed" : code == -ETIMEDOUT ? "timed out" : strerror(-code);
+	}
+	/* the generation of a descriptor just made (so stale copies are told apart) */
+	static int64_t gxnet_open(int fd)
+	{
+		return (int64_t)gxr_fd_open(fd, 0);
+	}
+	static int gxnet_alive(int fd, int64_t gen)
+	{
+		return gxr_fd_gen(fd) == (uint64_t)gen;
+	}
+	static int gxnet_send(int fd, int64_t gen, const char *p, size_t n)
+	{
+		return gxnet_alive(fd, gen) ? gxr_fd_send(fd, p, n, 0) : -EBADF;
+	}
+	static void gxnet_in_free(int fd);
+	static int gxnet_close(int fd, int64_t gen)
+	{
+		if (!gxnet_alive(fd, gen))
+			return -EBADF;
+		gxnet_in_free(fd);
+		return gxr_fd_close(fd, 0);
+	}
+
+	/* input buffers, by descriptor (and generation: a stale one is reset) */
+	/* A connection holds input in one of two places: its own buffer (buf,
+	 * for what a line or a block left unfinished) or, straight after a read
+	 * into an empty connection, the thread's one read buffer (sh; start and
+	 * end then index it). The shared one is only good until the thread reads
+	 * for another connection, so whatever a call leaves unconsumed is copied
+	 * to the connection's own buffer before the call returns to G code
+	 * (gxnet_stash): an idle connection holds nothing. */
+	struct gxnet_in {
+		int64_t gen;
+		int eof, sh;
+		char *buf;
+		size_t start, end, cap;
+	};
+	#define GXNET_SB 16384
+	static GXR_TLS char *gxnet_sb;
+	static GXR_TLS struct gxnet_in **gxnet_ins; /* per thread, as the runtime's table of descriptors */
+	static GXR_TLS size_t gxnet_nins;
+
+	static void gxnet_ins_free(void)
+	{
+		size_t i;
+
+		for (i = 0; i < gxnet_nins; i++)
+			if (gxnet_ins[i]) {
+				free(gxnet_ins[i]->buf);
+				free(gxnet_ins[i]);
+			}
+		free(gxnet_sb);
+		gxnet_sb = NULL;
+		free(gxnet_ins);
+		gxnet_ins = NULL;
+		gxnet_nins = 0;
+	}
+	static struct gxnet_in *gxnet_in(int fd, int64_t gen)
+	{
+		static GXR_TLS struct gxnet_in gone;
+		struct gxnet_in *r;
+
+		/* a stale copy of a closed connection finds no input, and leaves
+		 * alone what a new connection on the number has buffered */
+		if (!gxnet_alive(fd, gen)) {
+			memset(&gone, 0, sizeof gone);
+			gone.eof = 1;
+			return &gone;
+		}
+		if ((size_t)fd >= gxnet_nins) {
+			size_t n = gxnet_nins ? gxnet_nins : 64;
+
+			if (!gxnet_nins) /* the thread's table: freed as it ends */
+				gxr_thread_atexit(gxnet_ins_free);
+
+			while (n <= (size_t)fd)
+				n *= 2;
+			if (!(gxnet_ins = realloc(gxnet_ins, n * sizeof *gxnet_ins)))
+				gxr_panic(0, "out of memory");
+			memset(gxnet_ins + gxnet_nins, 0, (n - gxnet_nins) * sizeof *gxnet_ins);
+			gxnet_nins = n;
+		}
+		if (!gxnet_ins[fd] && !(gxnet_ins[fd] = calloc(1, sizeof **gxnet_ins)))
+			gxr_panic(0, "out of memory");
+		r = gxnet_ins[fd];
+		if (r->gen != gen) { /* left by an earlier connection on this number */
+			r->gen = gen;
+			r->eof = 0;
+			r->sh = 0;
+			r->start = r->end = 0;
+		}
+		return r;
+	}
+	static void gxnet_in_free(int fd)
+	{
+		if ((size_t)fd < gxnet_nins && gxnet_ins[fd]) {
+			free(gxnet_ins[fd]->buf);
+			free(gxnet_ins[fd]);
+			gxnet_ins[fd] = NULL;
+		}
+	}
+	/* the unconsumed input of the thread's read buffer, copied to the
+	 * connection's own (which is empty then) */
+	static void gxnet_stash_in(struct gxnet_in *r)
+	{
+		size_t n = r->end - r->start;
+
+		if (!r->sh)
+			return;
+		r->sh = 0;
+		if (!n) {
+			r->start = r->end = 0;
+			return;
+		}
+		if (r->cap < n) {
+			size_t cap = (n + 255) & ~(size_t)255;
+			char *b = realloc(r->buf, cap);
+
+			if (!b)
+				gxr_panic(0, "out of memory");
+			r->buf = b;
+			r->cap = cap;
+		}
+		memcpy(r->buf, gxnet_sb + r->start, n);
+		r->start = 0;
+		r->end = n;
+	}
+	static void gxnet_stash(int fd, int64_t gen)
+	{
+		gxnet_stash_in(gxnet_in(fd, gen));
+	}
+	/* read more: bytes read, 0 at the end, -EAGAIN, or -errno */
+	static int64_t gxnet_fill(int fd, int64_t gen)
+	{
+		struct gxnet_in *r = gxnet_in(fd, gen);
+		long n;
+
+		gxnet_stash_in(r);
+		if (r->start == r->end) { /* all consumed (and copied out): an idle connection keeps no buffer */
+			free(r->buf);
+			r->buf = NULL;
+			r->cap = 0;
+			r->start = r->end = 0;
+			if (!gxnet_sb && !(gxnet_sb = malloc(GXNET_SB)))
+				gxr_panic(0, "out of memory");
+			do
+				n = (long)read(fd, gxnet_sb, GXNET_SB);
+			while (n < 0 && errno == EINTR);
+			if (n < 0)
+				return gxnet_errno();
+			if (n == 0)
+				r->eof = 1;
+			else {
+				r->sh = 1;
+				r->end = (size_t)n;
+			}
+			return n;
+		}
+		if (r->end == r->cap) {
+			if (r->start) { /* room at the front */
+				memmove(r->buf, r->buf + r->start, r->end - r->start);
+				r->end -= r->start;
+				r->start = 0;
+			} else {
+				size_t cap = r->cap * 2;
+				char *b = realloc(r->buf, cap);
+
+				if (!b)
+					gxr_panic(0, "out of memory");
+				r->buf = b;
+				r->cap = cap;
+			}
+		}
+		do
+			n = (long)read(fd, r->buf + r->end, r->cap - r->end);
+		while (n < 0 && errno == EINTR);
+		if (n < 0)
+			return gxnet_errno();
+		if (n == 0)
+			r->eof = 1;
+		r->end += (size_t)n;
+		return n;
+	}
+	/* the bytes of r from start: in the shared buffer or its own */
+	static char *gxnet_base(struct gxnet_in *r)
+	{
+		return (r->sh ? gxnet_sb : r->buf) + r->start;
+	}
+	/* the next line (without its \n or \r\n), consumed; at the end, what is
+	 * left; NULL if no whole line is buffered */
+	static const char *gxnet_line(int fd, int64_t gen, size_t *len, size_t max)
+	{
+		struct gxnet_in *r = gxnet_in(fd, gen);
+		char *s = r->end > r->start ? gxnet_base(r) : NULL, *nl = s ? memchr(s, '\n', r->end - r->start) : NULL;
+		size_t n;
+
+		if (nl ? (size_t)(nl - s) > max : (r->eof && r->end - r->start > max))
+			return NULL; /* over max: left in the buffer, as a partial line past max is */
+		if (!nl) {
+			if (!r->eof || r->start == r->end)
+				return NULL;
+			n = r->end - r->start; /* the last line has no newline */
+			r->start = r->end;
+			*len = n;
+			r->sh = 0;
+			return s;
+		}
+		n = (size_t)(nl - s);
+		r->start += n + 1;
+		*len = n > 0 && s[n - 1] == '\r' ? n - 1 : n;
+		gxnet_stash_in(r); /* what follows the line stays with the connection (s is not touched) */
+		return s;
+	}
+	/* the input through the next \n consumed: 1; else all that is buffered consumed (and not
+	 * kept, however long): 0 */
+	static int gxnet_skipline(int fd, int64_t gen)
+	{
+		struct gxnet_in *r = gxnet_in(fd, gen);
+		char *s = r->end > r->start ? gxnet_base(r) : NULL, *nl = s ? memchr(s, '\n', r->end - r->start) : NULL;
+
+		if (nl) {
+			r->start += (size_t)(nl - s) + 1;
+			gxnet_stash_in(r);
+			return 1;
+		}
+		r->start = r->end;
+		gxnet_stash_in(r);
+		return 0;
+	}
+	/* n bytes, consumed, if that many are buffered */
+	static const char *gxnet_take(int fd, int64_t gen, size_t n)
+	{
+		struct gxnet_in *r = gxnet_in(fd, gen);
+		const char *s;
+
+		if (r->end - r->start < n)
+			return NULL;
+		s = gxnet_base(r);
+		r->start += n;
+		gxnet_stash_in(r);
+		return s;
+	}
+	static size_t gxnet_buffered(int fd, int64_t gen)
+	{
+		struct gxnet_in *r = gxnet_in(fd, gen);
+
+		return r->end - r->start;
+	}
+	static int gxnet_eof(int fd, int64_t gen)
+	{
+		return gxnet_in(fd, gen)->eof;
+	}
+	static void gxnet_timeouts(int fd, int64_t gen, int64_t rms, int64_t wms)
+	{
+		if (gxnet_alive(fd, gen))
+			gxr_fd_timeouts(fd, rms, wms);
+	}
+	static int64_t gxnet_rtimeout(int fd, int64_t gen)
+	{
+		return gxnet_alive(fd, gen) ? gxr_fd_rtimeout(fd) : 0;
+	}
+	static int gxnet_timedout(int fd, int64_t gen, int now)
+	{
+		return gxnet_alive(fd, gen) && gxr_fd_timedout(fd, now);
+	}
+}
+
+fn C.gxnet_listen(port i32, backlog i32, shared bool) i32
+fn C.gxnet_accept(fd i32) i32
+fn C.gxnet_scarce(e i32) bool
+blocks fn C.gxnet_connect(host &C.char, port i32) i32
+fn C.gxnet_port(fd i32) i32
+fn C.gxnet_sockerr(fd i32) i32
+fn C.gxnet_err(code i32) &C.char
+fn C.gxnet_open(fd i32) i64
+fn C.gxnet_alive(fd i32, gen i64) bool
+// past GXR_OUTMAX queued, a send waits for the peer to read; a close
+// waits for what is queued to go: other tasks run meanwhile (waits)
+waits fn C.gxnet_send(fd i32, gen i64, p &C.char, n usize) i32
+waits fn C.gxnet_close(fd i32, gen i64) i32
+fn C.gxnet_fill(fd i32, gen i64) i64
+fn C.gxnet_stash(fd i32, gen i64)
+fn C.gxnet_line(fd i32, gen i64, n &usize, max usize) ?&C.char
+fn C.gxnet_take(fd i32, gen i64, n usize) ?&C.char
+fn C.gxnet_skipline(fd i32, gen i64) i32
+fn C.gxnet_buffered(fd i32, gen i64) usize
+fn C.gxnet_eof(fd i32, gen i64) bool
+fn C.gxnet_timeouts(fd i32, gen i64, rms i64, wms i64)
+fn C.gxnet_rtimeout(fd i32, gen i64) i64
+fn C.gxnet_timedout(fd i32, gen i64, now bool) bool
+const C.EAGAIN i32
+const C.ETIMEDOUT i32
+
+pub struct Listener {
+	fd i32
+	gen i64
+	port int
+	path string
+	dev i64
+	ino i64
+}
+
+// a connection; copies share it
+pub struct Conn {
+	fd i32
+	gen i64
+}
+
+fn failure(what string, code i32) string {
+	return "${what}: ${string(C.gxnet_err(code))}"
+}
+
+// a listening TCP socket on every interface (IPv4 and IPv6); port 0: one
+// the system picks (l.port says which)
+pub fn listen(port int) !Listener {
+	return listen_on(port, false)
+}
+
+// a listener of port that other threads (parallel's workers) may also
+// listen on: the kernel spreads the connections between them
+pub fn listen_shared(port int) !Listener {
+	return listen_on(port, true)
+}
+
+// a port is 0 to 65535 (the C side would wrap 70000 to 4464)
+fn port_ok(what string, port int) ! {
+	if port < 0 || port > 65535 {
+		return error(ErrorKind.Invalid, "${what}: no such port ${port}")
+	}
+}
+
+fn listen_on(port int, shared bool) !Listener {
+	port_ok("listen", port)?
+	fd := C.gxnet_listen(i32(port), 4096, shared)
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("listen on port ${port}", fd))
+	}
+	return Listener{fd: fd, gen: C.gxnet_open(fd), port: int(C.gxnet_port(fd)), path: "", dev: 0, ino: 0}
+}
+
+// the next connection; the task waits for one. Out of descriptors or
+// memory (EMFILE, ENFILE, ENOBUFS, ENOMEM), it waits and tries again, 5 ms
+// doubling to 1 s, so a server outlives a burst of clients; a connection
+// lost before it was accepted is skipped. So accept fails only when the
+// listener is closed (ErrorKind.Broken, noticed within the current wait),
+// when the task is cancelled (ErrorKind.Cancelled), or on a real error
+// (ErrorKind.System), and `ln.accept() or { break }` is the whole loop.
+pub fn (l Listener) accept() !Conn {
+	mut backoff := i64(0)
+	for {
+		if !C.gxnet_alive(l.fd, l.gen) {
+			return error(ErrorKind.Broken, "accept: the listener is closed")
+		}
+		fd := C.gxnet_accept(l.fd)
+		if fd >= 0 {
+			return Conn{fd: fd, gen: C.gxnet_open(fd)}
+		}
+		if fd == -C.EAGAIN {
+			wait_read(l.fd)?
+		} else if C.gxnet_scarce(fd) {
+			backoff = if backoff == 0 { i64(5) } else if backoff >= 500 { i64(1000) } else { backoff * 2 }
+			sleep(backoff)?
+		} else {
+			return error(ErrorKind.System, -fd, failure("accept", fd))
+		}
+	}
+}
+
+pub fn (l Listener) close() {
+	if l.path.len > 0 && C.gxnet_alive(l.fd, l.gen) {
+		C.gxnet_ux_unlink(l.path.cstr(), l.dev, l.ino)
+	}
+	C.gxnet_close(l.fd, l.gen)
+}
+
+// a connection to host:port; the task waits while it is made (a host name
+// is looked up first, on a thread of the blocks pool, so the other tasks
+// go on)
+pub fn connect(host string, port int) !Conn {
+	return dial(host, port, -1)
+}
+
+// connect, giving up after ms milliseconds: it fails with ErrorKind.TimedOut
+// (the kernel alone retries a lost SYN for about two minutes). The time
+// counts from the lookup's end, so it bounds the wait for the peer.
+pub fn connect_for(host string, port int, ms i64) !Conn {
+	return dial(host, port, ms)
+}
+
+fn dial(host string, port int, ms i64) !Conn {
+	// a NUL would cut the name C sees and connect somewhere else
+	for ch in host {
+		if ch < 32 || ch == 127 {
+			return error(ErrorKind.Invalid, "connect: a control character in the host name")
+		}
+	}
+	port_ok("connect", port)?
+	fd := C.gxnet_connect(host.cstr(), i32(port))
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("connect to ${host}:${port}", fd))
+	}
+	c := Conn{fd: fd, gen: C.gxnet_open(fd)}
+	if ms < 0 {
+		wait_write(fd) or {
+			c.close()
+			return error(err)
+		}
+	} else {
+		wait_write_for(fd, ms) or {
+			c.close()
+			return error(err)
+		}
+	}
+	e := C.gxnet_sockerr(fd)
+	if e != 0 {
+		c.close()
+		return error(ErrorKind.System, -e, failure("connect to ${host}:${port}", e))
+	}
+	return c
+}
+
+// a listening Unix stream socket at path; accept() and close() are a TCP
+// listener's (l.port is 0). Like listen_unixgram: a stale socket file there
+// is replaced, a live server (stream or datagram) fails with errno EADDRINUSE,
+// a file, directory or link with ErrorKind.Exists; close() removes the file
+// again if it is still the one this made.
+pub fn listen_unix(path string) !Listener {
+	unix_path("listen_unix", path)?
+	mut dev := i64(0)
+	mut ino := i64(0)
+	fd := C.gxnet_ux_listen(path.cstr(), true, &dev, &ino)
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("listen on ${path}", fd))
+	}
+	return Listener{fd: fd, gen: C.gxnet_open(fd), port: 0, path: path, dev: dev, ino: ino}
+}
+
+// a connection to the Unix stream socket at path; a Conn like a TCP one
+pub fn connect_unix(path string) !Conn {
+	return dial_unix(path, -1)
+}
+
+// connect_unix, giving up after ms milliseconds with ErrorKind.TimedOut: a
+// server whose backlog is full refuses a connect at once (Linux), so the
+// call tries again, 5 ms doubling to 1 s, until the time is up
+pub fn connect_unix_for(path string, ms i64) !Conn {
+	return dial_unix(path, ms)
+}
+
+fn dial_unix(path string, ms i64) !Conn {
+	unix_path("connect_unix", path)?
+	mut backoff := i64(0)
+	mut waited := i64(0)
+	mut fd := C.gxnet_ux_connect(path.cstr())
+	for fd == -C.EAGAIN {
+		if ms >= 0 && waited >= ms {
+			return error(ErrorKind.TimedOut, "connect to ${path}: the server's backlog is full")
+		}
+		backoff = if backoff == 0 { i64(5) } else if backoff >= 500 { i64(1000) } else { backoff * 2 }
+		if ms >= 0 && waited + backoff > ms {
+			backoff = ms - waited
+		}
+		sleep(backoff)?
+		waited += backoff
+		fd = C.gxnet_ux_connect(path.cstr())
+	}
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("connect to ${path}", fd))
+	}
+	c := Conn{fd: fd, gen: C.gxnet_open(fd)}
+	if ms < 0 {
+		wait_write(fd) or {
+			c.close()
+			return error(err)
+		}
+	} else {
+		wait_write_for(fd, ms) or {
+			c.close()
+			return error(err)
+		}
+	}
+	e := C.gxnet_sockerr(fd)
+	if e != 0 {
+		c.close()
+		return error(ErrorKind.System, -e, failure("connect to ${path}", e))
+	}
+	return c
+}
+
+// queues s to be sent; fails if the connection is closed or broken
+pub fn (c Conn) write(s string) ! {
+	if s.len == 0 {
+		return
+	}
+	e := C.gxnet_send(c.fd, c.gen, s.cstr(), usize(s.len))
+	if e == -C.ETIMEDOUT {
+		return error(ErrorKind.TimedOut, -e, failure("write", e))
+	}
+	if e < 0 {
+		return error(ErrorKind.System, -e, failure("write", e))
+	}
+}
+
+// limits, in milliseconds (0: none, as a new connection has): read_ms the
+// longest a read waits for more input (between reads, not in total; a read
+// that times out ends as the input would, and timed_out() says so),
+// write_ms the longest a write waits for the peer to take what is queued
+// (then the write fails with ErrorKind.TimedOut, as every later one does,
+// and close() drops what is left). Shared by the connection's copies.
+pub fn (c Conn) timeouts(read_ms i64, write_ms i64) {
+	C.gxnet_timeouts(c.fd, c.gen, read_ms, write_ms)
+}
+
+// a read or write waited longer than timeouts() allows
+pub fn (c Conn) timed_out() bool {
+	return C.gxnet_timedout(c.fd, c.gen, false)
+}
+
+// sends what is queued, then closes (again: nothing)
+pub fn (c Conn) close() {
+	C.gxnet_close(c.fd, c.gen)
+}
+
+pub fn (c Conn) open() bool {
+	return C.gxnet_alive(c.fd, c.gen)
+}
+
+// more input in the buffer: false at the end, on an error, once closed,
+// when the task is cancelled (its reads end as the input would; its next
+// wait fails), or when the read timeout passes (timed_out())
+fn (c Conn) fill() bool {
+	for {
+		if !c.open() || C.gxnet_timedout(c.fd, c.gen, false) {
+			return false
+		}
+		n := C.gxnet_fill(c.fd, c.gen)
+		if n > 0 {
+			return true
+		}
+		if n != i64(-C.EAGAIN) {
+			return false
+		}
+		ms := C.gxnet_rtimeout(c.fd, c.gen)
+		if ms > 0 {
+			wait_read_for(c.fd, ms) or {
+				if err.kind == ErrorKind.TimedOut {
+					C.gxnet_timedout(c.fd, c.gen, true)
+				}
+				return false
+			}
+		} else {
+			wait_read(c.fd) or { return false }
+		}
+	}
+}
+
+// waits until input is buffered: false if none can come (the end, an
+// error, closed, cancelled, or the read timeout)
+pub fn (c Conn) ready() bool {
+	if C.gxnet_buffered(c.fd, c.gen) > 0 {
+		return true
+	}
+	if C.gxnet_eof(c.fd, c.gen) || !c.fill() {
+		return false
+	}
+	C.gxnet_stash(c.fd, c.gen) // the thread's read buffer is not ours past this call
+	return true
+}
+
+// waits for more input: false if none can come (the end, an error, closed)
+fn (c Conn) more() bool {
+	return !C.gxnet_eof(c.fd, c.gen) && (c.fill() || C.gxnet_eof(c.fd, c.gen))
+}
+
+// the next line, without its newline (a copy, in the current arena); none
+// at the end of the input, or if a line runs past max bytes (the CR of a CRLF
+// ending counts: a line of max bytes with CRLF needs max + 1; a negative max is
+// 0). A line over max stays in the connection: line() or bytes() can take it.
+pub fn (c Conn) line_max(max int) ?string {
+	lim := if max < 0 { 0 } else { max }
+	for {
+		mut n := usize(0)
+		p := C.gxnet_line(c.fd, c.gen, &n, usize(lim)) or {
+			C.gxnet_stash(c.fd, c.gen) // a partial line stays with the connection
+			if int(C.gxnet_buffered(c.fd, c.gen)) > lim || !c.more() {
+				return none
+			}
+			continue
+		}
+		return string(p, n)
+	}
+}
+
+// the bytes read and not yet taken (a partial line, lines that came together)
+pub fn (c Conn) buffered() int {
+	return int(C.gxnet_buffered(c.fd, c.gen))
+}
+
+// consumes the rest of the current line, through its newline: true when there
+// was one, false at the end of the input (or a failed or timed out read). What
+// it passes over is not kept, so a line of any length costs no memory: how a
+// server goes on after line_max refused a line.
+pub fn (c Conn) skip_line() bool {
+	for {
+		if C.gxnet_skipline(c.fd, c.gen) == 1 {
+			return true
+		}
+		if !c.more() {
+			return false
+		}
+	}
+}
+
+// the next line, up to 1 MB
+pub fn (c Conn) line() ?string {
+	return c.line_max(1 << 20)
+}
+
+// everything up to the end of the input (a copy)
+pub fn (c Conn) rest() string {
+	for c.more() {
+	}
+	return c.bytes(int(C.gxnet_buffered(c.fd, c.gen))) or { "" }
+}
+
+// exactly n bytes (a copy); none if the input ends first
+pub fn (c Conn) bytes(n int) ?string {
+	for {
+		p := C.gxnet_take(c.fd, c.gen, usize(n)) or {
+			C.gxnet_stash(c.fd, c.gen)
+			if !c.more() {
+				return none
+			}
+			continue
+		}
+		return string(p, n)
+	}
+}
+
+// Datagrams: UDP, and Unix datagram sockets (a syslog client's /dev/log).
+//   d := net.listen_udp(5353)?
+//   for {
+//       pool {
+//           p := d.recv() or { break }          // one datagram, a copy in this pool
+//           d.send_to(p.from, p.data) or { break }
+//       }
+//   }
+// recv() returns a datagram whole or fails: one over the limit (recv_max, at
+// most 65535 bytes; recv is 65535) is consumed and fails with
+// ErrorKind.TooLarge, never cut short. Datagrams are read into one buffer
+// per thread and copied out, so a pool per datagram keeps a server's memory
+// flat. A Dgram is a value; copies share the socket. A UDP socket made by
+// listen_udp takes v4 and v6 (a v4 peer shows as a.b.c.d); dial_udp and
+// dial_unixgram make a connected socket: send() goes to its peer, send_to()
+// is for the others.
+// listen_udp's socket is an IPv6 one that takes v4 too: a kernel without IPv6
+// fails it (EAFNOSUPPORT) rather than serve v4 only.
+// A Unix socket is a file: listen_unixgram removes a stale socket at the
+// path (one nobody listens on; a live one fails with errno EADDRINUSE, a
+// file, directory or link with ErrorKind.Exists), close() removes it again if
+// it is still the one this made. The file's mode is the process's umask's.
+// Paths are up to sizeof(sun_path) - 1 bytes (107 on Linux, 103 on BSD and
+// macOS) and fail with ErrorKind.Invalid past that.
+C {
+	#include <arpa/inet.h>
+	#include <sys/stat.h>
+	#include <sys/un.h>
+	#include <stddef.h>
+	#define GXNET_DG 65536
+	static GXR_TLS char *gxnet_db; /* the thread's datagram buffer */
+	static GXR_TLS char gxnet_dgfrom[INET6_ADDRSTRLEN + sizeof(((struct sockaddr_un *)0)->sun_path) + 1];
+	static GXR_TLS int gxnet_dgfport;
+
+	static void gxnet_db_free(void)
+	{
+		free(gxnet_db);
+		gxnet_db = NULL;
+	}
+	/* a datagram socket on every interface: fd or -errno. shared: SO_REUSEPORT */
+	/* macOS refuses a datagram over 9216 bytes until the send buffer is raised */
+	static void gxnet_dg_room(int fd)
+	{
+#ifdef __APPLE__
+		int v = 65535;
+
+		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &v, sizeof v);
+#else
+		(void)fd;
+#endif
+	}
+	static int gxnet_dg_listen(int port, int shared)
+	{
+		struct sockaddr_in6 a;
+		int fd = socket(AF_INET6, SOCK_DGRAM, 0), one = 1, zero = 0, e;
+
+		if (fd < 0)
+			return -errno;
+		gxnet_dg_room(fd);
+#ifdef SO_REUSEPORT
+		if (shared)
+			setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one);
+#endif
+		if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero) != 0) { /* v4 too, or not at all */
+			e = errno;
+			close(fd);
+			return -e;
+		}
+		memset(&a, 0, sizeof a);
+		a.sin6_family = AF_INET6;
+		a.sin6_addr = in6addr_any;
+		a.sin6_port = htons((unsigned short)port);
+		if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || (e = gxnet_nonblock(fd)) != 0) {
+			e = errno;
+			close(fd);
+			return -e;
+		}
+		return fd;
+	}
+	/* a socket connected to host:port: fd or -errno; the lookup blocks */
+	static int gxnet_dg_dial(const char *host, int port)
+	{
+		struct addrinfo hints, *res, *ai;
+		char serv[16];
+		int fd = -1, e = EHOSTUNREACH;
+
+		memset(&hints, 0, sizeof hints);
+		hints.ai_family = AF_UNSPEC;
+		hints.ai_socktype = SOCK_DGRAM;
+		snprintf(serv, sizeof serv, "%d", port);
+		if (getaddrinfo(host, serv, &hints, &res) != 0)
+			return -EHOSTUNREACH;
+		for (ai = res; ai; ai = ai->ai_next) {
+			if ((fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol)) < 0) {
+				e = errno;
+				continue;
+			}
+			gxnet_dg_room(fd);
+			if (gxnet_nonblock(fd) == 0 && connect(fd, ai->ai_addr, ai->ai_addrlen) == 0)
+				break;
+			e = errno;
+			close(fd);
+			fd = -1;
+		}
+		freeaddrinfo(res);
+		return fd < 0 ? -e : fd;
+	}
+	static int gxnet_unix_max(void)
+	{
+		return (int)sizeof(((struct sockaddr_un *)0)->sun_path) - 1;
+	}
+	/* 1 if a server is bound at the socket file path, 0 if it is stale (nobody listens:
+	 * ECONNREFUSED, or gone), else -errno. A datagram connect sends nothing; a stream
+	 * one is non-blocking and closed at once (the server's accept sees a connection
+	 * that ended). A server of the other type (EPROTOTYPE) or with a full backlog
+	 * (EAGAIN) is live */
+	static int gxnet_ux_live(const char *path, int type)
+	{
+		struct sockaddr_un a;
+		int fd, r, e;
+
+		if ((fd = socket(AF_UNIX, type, 0)) < 0)
+			return -errno;
+		if (gxnet_nonblock(fd) != 0) {
+			e = errno;
+			close(fd);
+			return -e;
+		}
+		memset(&a, 0, sizeof a);
+		a.sun_family = AF_UNIX;
+		strcpy(a.sun_path, path);
+		r = connect(fd, (struct sockaddr *)&a, sizeof a);
+		e = errno;
+		close(fd);
+		if (r == 0 || e == EPROTOTYPE || e == EAGAIN || e == EINPROGRESS)
+			return 1;
+		return e == ECONNREFUSED || e == ENOENT ? 0 : -e;
+	}
+	/* a Unix socket (a listening stream one, or a datagram one) bound to path (a
+	 * stale socket there is replaced; a live one is -EADDRINUSE, anything else -EEXIST):
+	 * fd or -errno, and the device and inode of what was made */
+	static int gxnet_ux_listen(const char *path, int stream, int64_t *dev, int64_t *ino)
+	{
+		struct sockaddr_un a;
+		struct stat st;
+		int type = stream ? SOCK_STREAM : SOCK_DGRAM, fd, e;
+
+		if (strlen(path) > (size_t)gxnet_unix_max())
+			return -ENAMETOOLONG;
+		if (lstat(path, &st) == 0) {
+			if (!S_ISSOCK(st.st_mode))
+				return -EEXIST;
+			if ((e = gxnet_ux_live(path, type)) != 0)
+				return e < 0 ? e : -EADDRINUSE;
+			unlink(path);
+		}
+		if ((fd = socket(AF_UNIX, type, 0)) < 0)
+			return -errno;
+		memset(&a, 0, sizeof a);
+		a.sun_family = AF_UNIX;
+		strcpy(a.sun_path, path);
+		if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || lstat(path, &st) != 0 ||
+		    (stream && listen(fd, 4096) != 0) || (e = gxnet_nonblock(fd)) != 0) {
+			e = errno;
+			close(fd);
+			return -e;
+		}
+		*dev = (int64_t)st.st_dev;
+		*ino = (int64_t)st.st_ino;
+		return fd;
+	}
+	static int gxnet_ux_dial(const char *path)
+	{
+		struct sockaddr_un a;
+		int fd, e;
+
+		if (strlen(path) > (size_t)gxnet_unix_max())
+			return -ENAMETOOLONG;
+		if ((fd = socket(AF_UNIX, SOCK_DGRAM, 0)) < 0)
+			return -errno;
+		memset(&a, 0, sizeof a);
+		a.sun_family = AF_UNIX;
+		strcpy(a.sun_path, path);
+		if (gxnet_nonblock(fd) != 0 || connect(fd, (struct sockaddr *)&a, sizeof a) != 0) {
+			e = errno;
+			close(fd);
+			return -e;
+		}
+		return fd;
+	}
+	/* a stream connection to the Unix socket at path, on its way (wait until writable,
+	 * then gxnet_sockerr): fd, or -errno; -EAGAIN when the server's backlog is full
+	 * (Linux would fail the connect at once, BSDs wait) */
+	static int gxnet_ux_connect(const char *path)
+	{
+		struct sockaddr_un a;
+		int fd, e;
+
+		if (strlen(path) > (size_t)gxnet_unix_max())
+			return -ENAMETOOLONG;
+		if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0)
+			return -errno;
+		memset(&a, 0, sizeof a);
+		a.sun_family = AF_UNIX;
+		strcpy(a.sun_path, path);
+		if (gxnet_nonblock(fd) != 0 ||
+		    (connect(fd, (struct sockaddr *)&a, sizeof a) != 0 && errno != EINPROGRESS)) {
+			e = errno == EWOULDBLOCK ? EAGAIN : errno;
+			close(fd);
+			return -e;
+		}
+		return fd;
+	}
+	/* removes the socket file at path if it is still the one bound (dev, ino) */
+	static void gxnet_ux_unlink(const char *path, int64_t dev, int64_t ino)
+	{
+		struct stat st;
+
+		if (lstat(path, &st) == 0 && S_ISSOCK(st.st_mode) && (int64_t)st.st_dev == dev &&
+		    (int64_t)st.st_ino == ino)
+			unlink(path);
+	}
+	/* one datagram into the thread's buffer (gxnet_dgdata, *len bytes), its sender in
+	 * gxnet_dgfrom and gxnet_dgfport (-1: a Unix path): 0, -EAGAIN, -EMSGSIZE (it was over
+	 * max: consumed), or -errno */
+	static int gxnet_recv(int fd, int64_t gen, size_t max, size_t *len)
+	{
+		struct sockaddr_storage ss;
+		struct msghdr m;
+		struct iovec v;
+		ssize_t n;
+
+		if (!gxnet_alive(fd, gen))
+			return -EBADF;
+		if (!gxnet_db) {
+			if (!(gxnet_db = malloc(GXNET_DG)))
+				gxr_panic(0, "out of memory");
+			gxr_thread_atexit(gxnet_db_free);
+		}
+		v.iov_base = gxnet_db;
+		v.iov_len = max + 1 > GXNET_DG ? GXNET_DG : max + 1;
+		memset(&ss, 0, sizeof ss); /* a sender with no address leaves it unwritten */
+		memset(&m, 0, sizeof m);
+		m.msg_name = &ss;
+		m.msg_namelen = sizeof ss;
+		m.msg_iov = &v;
+		m.msg_iovlen = 1;
+		do
+			n = recvmsg(fd, &m, 0);
+		while (n < 0 && errno == EINTR);
+		if (n < 0)
+			return gxnet_errno();
+		gxnet_dgfrom[0] = 0;
+		gxnet_dgfport = 0;
+		if (m.msg_namelen > 0 && ss.ss_family == AF_INET6) {
+			struct sockaddr_in6 *a = (struct sockaddr_in6 *)&ss;
+
+			if (IN6_IS_ADDR_V4MAPPED(&a->sin6_addr))
+				inet_ntop(AF_INET, a->sin6_addr.s6_addr + 12, gxnet_dgfrom, sizeof gxnet_dgfrom);
+			else
+				inet_ntop(AF_INET6, &a->sin6_addr, gxnet_dgfrom, sizeof gxnet_dgfrom);
+			gxnet_dgfport = ntohs(a->sin6_port);
+		} else if (m.msg_namelen > 0 && ss.ss_family == AF_INET) {
+			struct sockaddr_in *a = (struct sockaddr_in *)&ss;
+
+			inet_ntop(AF_INET, &a->sin_addr, gxnet_dgfrom, sizeof gxnet_dgfrom);
+			gxnet_dgfport = ntohs(a->sin_port);
+		} else if (m.msg_namelen > 0 && ss.ss_family == AF_UNIX) {
+			struct sockaddr_un *a = (struct sockaddr_un *)&ss;
+			size_t k = m.msg_namelen > offsetof(struct sockaddr_un, sun_path) ?
+			    m.msg_namelen - offsetof(struct sockaddr_un, sun_path) : 0;
+
+			if (k > sizeof a->sun_path)
+				k = sizeof a->sun_path;
+			memcpy(gxnet_dgfrom, a->sun_path, k);
+			gxnet_dgfrom[strnlen(gxnet_dgfrom, k)] = 0;
+			gxnet_dgfport = -1;
+		}
+		if ((m.msg_flags & MSG_TRUNC) || (size_t)n > max)
+			return -EMSGSIZE;
+		*len = (size_t)n;
+		return 0;
+	}
+	static const char *gxnet_dgdata(void)
+	{
+		return gxnet_db;
+	}
+	static const char *gxnet_dgfrom_get(void)
+	{
+		return gxnet_dgfrom;
+	}
+	static int gxnet_dgfport_get(void)
+	{
+		return gxnet_dgfport;
+	}
+	/* 6 or 4 if ip is a numeric address of that kind, else 0 */
+	static int gxnet_ipfamily(const char *ip)
+	{
+		unsigned char b[16];
+
+		return strchr(ip, '%') ? 0 : inet_pton(AF_INET6, ip, b) == 1 ? 6 : inet_pton(AF_INET, ip, b) == 1 ? 4 : 0; /* macOS takes a %zone */
+	}
+	/* a datagram to ip:port (v4 or v6, numeric) or to the Unix path: 0, -EAGAIN, or -errno */
+	static int gxnet_sendto(int fd, int64_t gen, const char *ip, int port, const char *path, const char *p, size_t n)
+	{
+		struct sockaddr_storage ss;
+		socklen_t sl;
+		ssize_t r;
+
+		if (!gxnet_alive(fd, gen))
+			return -EBADF;
+		memset(&ss, 0, sizeof ss);
+		if (!ip[0]) {
+			struct sockaddr_un *a = (struct sockaddr_un *)&ss;
+
+			if (strlen(path) > (size_t)gxnet_unix_max())
+				return -ENAMETOOLONG;
+			a->sun_family = AF_UNIX;
+			strcpy(a->sun_path, path);
+			sl = sizeof *a;
+		} else {
+			struct sockaddr_in6 *a = (struct sockaddr_in6 *)&ss;
+			struct in_addr a4;
+
+			if (inet_pton(AF_INET6, ip, &a->sin6_addr) != 1) {
+				if (inet_pton(AF_INET, ip, &a4) != 1)
+					return -EINVAL;
+				a->sin6_addr.s6_addr[10] = a->sin6_addr.s6_addr[11] = 0xff;
+				memcpy(a->sin6_addr.s6_addr + 12, &a4, 4);
+			}
+			a->sin6_family = AF_INET6;
+			a->sin6_port = htons((unsigned short)port);
+			sl = sizeof *a;
+		}
+		do
+			r = sendto(fd, p, n, 0, (struct sockaddr *)&ss, sl);
+		while (r < 0 && errno == EINTR);
+		return r < 0 ? gxnet_errno() : 0;
+	}
+	/* a datagram to a connected socket's peer */
+	static int gxnet_dsend(int fd, int64_t gen, const char *p, size_t n)
+	{
+		ssize_t r;
+
+		if (!gxnet_alive(fd, gen))
+			return -EBADF;
+		do
+			r = send(fd, p, n, 0);
+		while (r < 0 && errno == EINTR);
+		return r < 0 ? gxnet_errno() : 0;
+	}
+	static void gxnet_rearm(int fd, int64_t gen)
+	{
+		if (gxnet_alive(fd, gen))
+			gxr_fd_rearm(fd);
+	}
+	static int64_t gxnet_wtimeout(int fd, int64_t gen)
+	{
+		return gxnet_alive(fd, gen) ? gxr_fd_wtimeout(fd) : 0;
+	}
+	/* the receive buffer of a socket, in bytes: asks for bytes first if bytes > 0 (the
+	 * kernel clamps it to net.core.rmem_max). Linux reports twice what it keeps (its own
+	 * bookkeeping counts); halved here, so a request that was granted reads back as it
+	 * was made. The size, or -errno */
+	static int gxnet_rcvbuf(int fd, int64_t gen, int bytes)
+	{
+		int v = bytes;
+		socklen_t n = sizeof v;
+
+		if (!gxnet_alive(fd, gen))
+			return -EBADF;
+		if (bytes > 0 && setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &v, sizeof v) != 0)
+			return -errno;
+		if (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &v, &n) != 0)
+			return -errno;
+#ifdef __linux__
+		v /= 2;
+#endif
+		return v;
+	}
+}
+
+fn C.gxnet_dg_listen(port i32, shared bool) i32
+blocks fn C.gxnet_dg_dial(host &C.char, port i32) i32
+fn C.gxnet_unix_max() i32
+fn C.gxnet_ux_listen(path &C.char, stream bool, dev &i64, ino &i64) i32
+fn C.gxnet_ux_connect(path &C.char) i32
+fn C.gxnet_ux_dial(path &C.char) i32
+fn C.gxnet_ux_unlink(path &C.char, dev i64, ino i64)
+fn C.gxnet_recv(fd i32, gen i64, max usize, n &usize) i32
+fn C.gxnet_dgdata() &C.char
+fn C.gxnet_dgfrom_get() &C.char
+fn C.gxnet_dgfport_get() i32
+fn C.gxnet_ipfamily(ip &C.char) i32
+fn C.gxnet_sendto(fd i32, gen i64, ip &C.char, port i32, path &C.char, p &C.char, n usize) i32
+fn C.gxnet_dsend(fd i32, gen i64, p &C.char, n usize) i32
+fn C.gxnet_wtimeout(fd i32, gen i64) i64
+fn C.gxnet_rearm(fd i32, gen i64)
+fn C.gxnet_rcvbuf(fd i32, gen i64, bytes i32) i32
+const C.EMSGSIZE i32
+const C.EBADF i32
+
+// where a datagram came from or goes to: an IP address (v4 as a.b.c.d, v6)
+// and a port, or, for a Unix socket, ip "" and the socket's path (empty for
+// a sender that has none: it can't be answered). Not a map key: key on string().
+pub struct Addr {
+	ip string
+	port int
+	path string
+}
+
+// "1.2.3.4:53", "[::1]:53" or "unix:/dev/log"
+pub fn (a Addr) string() string {
+	if a.ip.len == 0 {
+		return "unix:${a.path}"
+	}
+	if a.ip.contains(":") {
+		return "[${a.ip}]:${a.port}"
+	}
+	return "${a.ip}:${a.port}"
+}
+
+// the three forms string() writes; numeric addresses only (no name lookup)
+pub fn addr(s string) !Addr {
+	for ch in s {
+		if ch < 32 || ch == 127 {
+			return error(ErrorKind.Invalid, "addr: a control character")
+		}
+	}
+	if s.starts_with("unix:") {
+		p := s[5..]
+		if p.len == 0 || p.len > int(C.gxnet_unix_max()) {
+			return error(ErrorKind.Invalid, "addr: a Unix path of 1 to ${C.gxnet_unix_max()} bytes")
+		}
+		return Addr{ip: "", port: 0, path: p}
+	}
+	mut ip := ""
+	mut port := ""
+	if s.starts_with("[") {
+		close := s.index("]:") or { return error(ErrorKind.Invalid, "addr: '[ip]:port' expected") }
+		ip = s[1..close]
+		port = s[close + 2..]
+	} else {
+		colon := s.last_index(":") or { return error(ErrorKind.Invalid, "addr: 'ip:port' expected") }
+		ip = s[..colon]
+		port = s[colon + 1..]
+		if ip.contains(":") {
+			return error(ErrorKind.Invalid, "addr: an IPv6 address needs [brackets]")
+		}
+	}
+	n := port.parse_int() or { return error(ErrorKind.Invalid, "addr: no such port '${port}'") }
+	if n < 0 || n > 65535 {
+		return error(ErrorKind.Invalid, "addr: no such port '${port}'")
+	}
+	if C.gxnet_ipfamily(ip.cstr()) == 0 {
+		return error(ErrorKind.Invalid, "addr: '${ip}' is not an IP address")
+	}
+	return Addr{ip: ip, port: int(n), path: ""}
+}
+
+// one datagram, whole
+pub struct Packet {
+	data string
+	from Addr
+}
+
+// a datagram socket; copies share it. port: the one a UDP listener has (port 0
+// asks the system: this says which); path: the file of a Unix listener
+pub struct Dgram {
+	fd i32
+	gen i64
+	port int
+	path string
+	dev i64
+	ino i64
+	connected bool
+}
+
+// a UDP socket on every interface (IPv4 and IPv6); port 0: one the system picks
+pub fn listen_udp(port int) !Dgram {
+	return listen_udp_on(port, false)
+}
+
+// as listen_udp, for a port that other threads' sockets share too (parallel's
+// workers): the kernel spreads the datagrams between them
+pub fn listen_udp_shared(port int) !Dgram {
+	return listen_udp_on(port, true)
+}
+
+fn listen_udp_on(port int, shared bool) !Dgram {
+	port_ok("listen_udp", port)?
+	fd := C.gxnet_dg_listen(i32(port), shared)
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("listen on UDP port ${port}", fd))
+	}
+	return Dgram{fd: fd, gen: C.gxnet_open(fd), port: int(C.gxnet_port(fd)), path: "", dev: 0, ino: 0, connected: false}
+}
+
+// a UDP socket connected to host:port (a name is looked up first, on a thread
+// of the blocks pool): send() goes there, recv() takes only datagrams from there
+pub fn dial_udp(host string, port int) !Dgram {
+	for ch in host {
+		if ch < 32 || ch == 127 {
+			return error(ErrorKind.Invalid, "dial_udp: a control character in the host name")
+		}
+	}
+	port_ok("dial_udp", port)?
+	fd := C.gxnet_dg_dial(host.cstr(), i32(port))
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("dial UDP ${host}:${port}", fd))
+	}
+	return Dgram{fd: fd, gen: C.gxnet_open(fd), port: 0, path: "", dev: 0, ino: 0, connected: true}
+}
+
+fn unix_path(what string, path string) ! {
+	if path.len == 0 || path.len > int(C.gxnet_unix_max()) {
+		return error(ErrorKind.Invalid, "${what}: a path of 1 to ${C.gxnet_unix_max()} bytes")
+	}
+	for ch in path {
+		if ch < 32 || ch == 127 {
+			return error(ErrorKind.Invalid, "${what}: a control character in the path")
+		}
+	}
+}
+
+// a Unix datagram socket at path (see the notes above on the file)
+pub fn listen_unixgram(path string) !Dgram {
+	unix_path("listen_unixgram", path)?
+	mut dev := i64(0)
+	mut ino := i64(0)
+	fd := C.gxnet_ux_listen(path.cstr(), false, &dev, &ino)
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("listen on ${path}", fd))
+	}
+	return Dgram{fd: fd, gen: C.gxnet_open(fd), port: 0, path: path, dev: dev, ino: ino, connected: false}
+}
+
+// a Unix datagram socket connected to the one at path (a syslog client)
+pub fn dial_unixgram(path string) !Dgram {
+	unix_path("dial_unixgram", path)?
+	fd := C.gxnet_ux_dial(path.cstr())
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, failure("dial ${path}", fd))
+	}
+	return Dgram{fd: fd, gen: C.gxnet_open(fd), port: 0, path: "", dev: 0, ino: 0, connected: true}
+}
+
+// the next datagram (up to 65535 bytes); the task waits for one
+pub fn (d Dgram) recv() !Packet {
+	return d.recv_max(65535)
+}
+
+// the next datagram of at most max bytes (1 to 65535); a longer one is taken
+// off the socket and fails with ErrorKind.TooLarge. Fails with TimedOut once
+// the read timeout passes (and timed_out() says so; it stays so, every later
+// recv failing the same, until timeouts() is called again: a Conn's ends for
+// good), with Broken when closed.
+pub fn (d Dgram) recv_max(max int) !Packet {
+	if max < 1 || max > 65535 {
+		return error(ErrorKind.Invalid, "recv: the limit is 1 to 65535 bytes")
+	}
+	for {
+		if !C.gxnet_alive(d.fd, d.gen) {
+			return error(ErrorKind.Broken, "recv: the socket is closed")
+		}
+		if C.gxnet_timedout(d.fd, d.gen, false) {
+			return error(ErrorKind.TimedOut, "recv: timed out")
+		}
+		mut n := usize(0)
+		e := C.gxnet_recv(d.fd, d.gen, usize(max), &n)
+		if e == 0 {
+			from := string(C.gxnet_dgfrom_get())
+			port := int(C.gxnet_dgfport_get())
+			a := if port < 0 { Addr{ip: "", port: 0, path: from} } else { Addr{ip: from, port: port, path: ""} }
+			return Packet{data: string(C.gxnet_dgdata(), n), from: a}
+		}
+		if e == -C.EMSGSIZE {
+			return error(ErrorKind.TooLarge, -e, "recv: a datagram over ${max} bytes")
+		}
+		if e != -C.EAGAIN {
+			return error(ErrorKind.System, -e, failure("recv", e))
+		}
+		ms := C.gxnet_rtimeout(d.fd, d.gen)
+		if ms > 0 {
+			wait_read_for(d.fd, ms) or {
+				if err.kind == ErrorKind.TimedOut {
+					C.gxnet_timedout(d.fd, d.gen, true)
+				}
+				return error(err)
+			}
+		} else {
+			wait_read(d.fd)?
+		}
+	}
+}
+
+// sends s as one datagram to the peer of a connected socket
+pub fn (d Dgram) send(s string) ! {
+	if !d.connected {
+		return error(ErrorKind.Invalid, "send: not connected (send_to says where)")
+	}
+	for {
+		e := C.gxnet_dsend(d.fd, d.gen, s.cstr(), usize(s.len))
+		if d.sent(e, "send")? {
+			return
+		}
+	}
+}
+
+// sends s as one datagram to a
+pub fn (d Dgram) send_to(a Addr, s string) ! {
+	if d.connected {
+		return error(ErrorKind.Invalid, "send_to: connected (send goes to the peer)")
+	}
+	if a.ip.len > 0 && C.gxnet_ipfamily(a.ip.cstr()) == 0 {
+		return error(ErrorKind.Invalid, "send_to: '${a.ip}' is not an IP address")
+	}
+	if a.ip.len > 0 {
+		port_ok("send_to", a.port)?
+	}
+	for {
+		e := C.gxnet_sendto(d.fd, d.gen, a.ip.cstr(), i32(a.port), a.path.cstr(), s.cstr(), usize(s.len))
+		if d.sent(e, "send_to")? {
+			return
+		}
+	}
+}
+
+// the outcome of one send: true if done, false to try again (the socket was
+// full: the task waited), an error otherwise
+fn (d Dgram) sent(e i32, what string) !bool {
+	if e == 0 {
+		return true
+	}
+	if e == -C.EMSGSIZE {
+		return error(ErrorKind.TooLarge, -e, "${what}: a datagram too long to send")
+	}
+	if e == -C.EBADF {
+		return error(ErrorKind.Broken, "${what}: the socket is closed")
+	}
+	if e != -C.EAGAIN {
+		return error(ErrorKind.System, -e, failure(what, e))
+	}
+	ms := C.gxnet_wtimeout(d.fd, d.gen)
+	if ms > 0 {
+		wait_write_for(d.fd, ms)?
+	} else {
+		wait_write(d.fd)?
+	}
+	return false
+}
+
+// asks the kernel for a receive buffer of bytes (what datagrams wait in until
+// recv takes them; one that finds it full is lost) and returns the size it
+// gave: the request, the most net.core.rmem_max allows (Linux; only a
+// privileged process may go past it), or the least the kernel keeps when the
+// request is below that (more than was asked), so a program that must know
+// checks the result. A UDP socket starts with the system's default, often 208 KB: about
+// 90 datagrams of 1 KB, since each costs its own overhead too. Fails with
+// ErrorKind.Invalid for bytes under 1, and takes more than 1 GiB as 1 GiB.
+pub fn (d Dgram) set_recv_buffer(bytes int) !int {
+	if bytes < 1 {
+		return error(ErrorKind.Invalid, "set_recv_buffer: bytes must be 1 or more")
+	}
+	e := C.gxnet_rcvbuf(d.fd, d.gen, i32(if bytes > (1 << 30) { int(1 << 30) } else { bytes }))
+	if e == -C.EBADF {
+		return error(ErrorKind.Broken, "set_recv_buffer: the socket is closed")
+	}
+	if e < 0 {
+		return error(ErrorKind.System, -e, failure("set_recv_buffer", e))
+	}
+	return int(e)
+}
+
+// the size of the receive buffer, in bytes (0 if the socket is closed)
+pub fn (d Dgram) recv_buffer() int {
+	e := C.gxnet_rcvbuf(d.fd, d.gen, 0)
+	return if e < 0 { 0 } else { int(e) }
+}
+
+// limits in milliseconds (0: none): read_ms the longest recv waits for a
+// datagram, write_ms the longest a send waits for room. Shared by the copies.
+// A recv that timed out can be tried again after this: it clears timed_out().
+pub fn (d Dgram) timeouts(read_ms i64, write_ms i64) {
+	C.gxnet_timeouts(d.fd, d.gen, read_ms, write_ms)
+	C.gxnet_rearm(d.fd, d.gen) // a read that timed out may be tried again
+}
+
+// a recv waited longer than timeouts() allows
+pub fn (d Dgram) timed_out() bool {
+	return C.gxnet_timedout(d.fd, d.gen, false)
+}
+
+// closes the socket, and removes a Unix listener's file if it is still the one
+// this made (again: nothing)
+pub fn (d Dgram) close() {
+	if d.path.len > 0 && C.gxnet_alive(d.fd, d.gen) {
+		C.gxnet_ux_unlink(d.path.cstr(), d.dev, d.ino)
+	}
+	C.gxnet_close(d.fd, d.gen)
+}
+
+pub fn (d Dgram) open() bool {
+	return C.gxnet_alive(d.fd, d.gen)
+}

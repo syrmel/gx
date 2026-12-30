@@ -1,0 +1,8 @@
+reader: none
+reader: timed out: true
+reader: then none (stays ended)
+writer: true after a while (write: timed out)
+writer: and again: true
+writer: timed out: true
+patient: hello in time
+patient: timed out: false

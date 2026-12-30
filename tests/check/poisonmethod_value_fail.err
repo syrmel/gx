@@ -1,0 +1,1 @@
+tests/check/poisonmethod_value_fail.gx:2:17: error: unknown type 'Nope' [E1101]

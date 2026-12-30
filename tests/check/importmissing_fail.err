@@ -1,0 +1,1 @@
+tests/check/importmissing_fail.gx:1:1: error: cannot import "lib/nonexistent.gx": No such file or directory (looked for tests/check/lib/nonexistent.gx, and in G's library under .) [E3002]

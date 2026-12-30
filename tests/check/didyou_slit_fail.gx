@@ -1,0 +1,13 @@
+struct P {
+	x int
+	name string
+}
+
+fn (p &P) show() {
+}
+
+fn main() {
+	p := P{x: 1, name: "a"}
+	q := P{nmae: "b"}
+	print(q.x)
+}

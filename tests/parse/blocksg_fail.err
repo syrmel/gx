@@ -1,0 +1,1 @@
+tests/parse/blocksg_fail.gx:1:1: error: blocks declares C (a fn C. that may block: a thread of a pool makes the call); for G code use spawn or parallel [E0077]

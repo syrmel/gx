@@ -1,0 +1,1 @@
+tests/check/strimm_fail.gx:3:2: error: strings are immutable; build a new one instead [E1278]

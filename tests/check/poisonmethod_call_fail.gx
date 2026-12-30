@@ -1,0 +1,6 @@
+struct S { a int }
+fn (s &S) bad(x Nope) int { return 1 }
+fn main() {
+	mut s := S{a: 1}
+	y := s.bad(1)
+}

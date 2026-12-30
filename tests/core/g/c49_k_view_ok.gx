@@ -1,0 +1,16 @@
+// c49: a view used before the list grows is no break; an element changed in place is not a change of the length
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	mut v := c[..]
+	v[0] = &N{g: none, x: 2}
+	z := v[0]
+	c.push(&N{g: none, x: 1})
+	c[0] = &N{g: none, x: 3}
+	println("ok")
+}

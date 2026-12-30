@@ -1,0 +1,11 @@
+# a collection is an object with an abstract element field (3.11): a value made in a pool, added to a list
+# made outside it, is refused as a store into the older object is
+# expect: refused
+# fault-under: numeric
+fn main() {
+    let l = new L_N{e=nil}
+    pool {
+        let a = new N{}
+        l.add(a)
+    }
+}

@@ -1,0 +1,25 @@
+// c26: an object built from a parameter has that parameter among its sources: what is loaded from it
+// is in the parameter's world, and storing what f makes there needs into
+// expect: refused E2025
+struct N {
+	g ?&N
+	x int
+}
+
+struct M {
+	n &N
+	x int
+}
+
+fn f(keep mut p &N) {
+	mut x := &M{n: p, x: 0}
+	mut z := x.n
+	z.g = &N{g: none, x: 1}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		f(outer)
+	}
+}

@@ -1,0 +1,3 @@
+// noalloc twice
+noalloc noalloc fn f() {
+}

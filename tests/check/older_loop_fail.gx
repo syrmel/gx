@@ -1,0 +1,27 @@
+// rule 23, finer: an element of an older list, bound by a loop, is older
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+fn deep(into w &Wrap, i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	mut ws := list[&Wrap]{}
+	ws.push(&Wrap{n: node})
+	for i in 0..3 {
+		pool {
+			for mut w in ws {
+				deep(w, i)
+			}
+		}
+	}
+	println(node.name)
+}

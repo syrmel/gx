@@ -1,0 +1,4 @@
+tests/check/nowait_fail.gx:6:2: error: direct is nowait, but it may wait here: it waits at a channel operation (line 6) [E2015]
+tests/check/nowait_fail.gx:14:2: error: chained is nowait, but it may wait here: it calls send_x (line 14), which calls write (line 10), which calls gxnet_send (lib/net.gx:666), which waits at its waits declaration (lib/net.gx:450) [E2015]
+tests/check/nowait_fail.gx:19:3: error: this nowait block may wait here: it waits at sleep (line 19) [E2016]
+tests/check/nowait_fail.gx:24:2: error: via_value is nowait, but it may wait here: it waits at a call through a function value (line 24) [E2015]

@@ -1,0 +1,6 @@
+fn f(n int) {
+	match n {
+		else { }
+		1 { }
+	}
+}

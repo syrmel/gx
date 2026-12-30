@@ -1,0 +1,2 @@
+tests/prov/spawnnest_panic.gx:17: panic: provenance: a value made in a pool (depth 1) stored where it outlives the pool (depth 0)
+	in the task spawned at tests/prov/spawnnest_panic.gx:23

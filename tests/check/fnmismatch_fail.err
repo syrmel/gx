@@ -1,0 +1,1 @@
+tests/check/fnmismatch_fail.gx:4:13: error: cannot use fn(i32) i32 as fn(int) int in argument to twice [E1087]

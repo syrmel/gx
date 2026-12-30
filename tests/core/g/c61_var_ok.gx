@@ -1,0 +1,60 @@
+// c61: vars that walk and are re-pointed are accepted. G refuses f(c, a, a) (exclusivity: q is mut here, for x = q), so the second is a copy
+// expect: ok
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn f(mut o &N, keep mut p &N, keep mut q &N) {
+	mut x := p
+	for i1_ in 0..3 {
+		o.g = x
+		x = q
+	}
+}
+
+fn flag(n int) bool {
+	return n != 0
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	a.g = a
+	mut b := &N{g: none, l: none, x: 1}
+	mut x := a
+	for i2_ in 0..3 {
+		x = (x.g or { panic("nil") })
+	}
+	pool {
+		mut y := &N{g: none, l: none, x: 0}
+		y = a
+		for i3_ in 0..3 {
+			if flag(1) {
+				y = (y.g or { panic("nil") })
+			} else {
+				y = &N{g: none, l: none, x: 0}
+			}
+		}
+		mut c := &N{g: none, l: none, x: 0}
+		f(c, a, b)
+	}
+	x.g = none
+	println("ok")
+}

@@ -1,0 +1,7 @@
+struct S { a int }
+fn (s &S) area(x Nope) int { return 1 }
+interface Shape { fn area() int }
+fn main() {
+	mut s := S{a: 1}
+	sh := Shape(&s)
+}

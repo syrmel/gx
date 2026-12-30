@@ -1,0 +1,229 @@
+// map: the order book as today's G can keep it bounded: the graph of
+// ptr.gx with the pointers replaced by keys into maps, which own their
+// entries (deleting one frees it). Levels are keyed by price, in a map per
+// side, linked into a treap by price (0: none); orders are keyed by id,
+// linked oldest first by id (0: none).
+//
+//   map [-q] < messages      (tests/book/gen.gx's format; ref.py's output)
+#stdout full
+
+import "msg.gx"
+import "lib/os.gx"
+
+struct Order {
+	buy bool
+	price int
+	qty int
+	owner string
+	prev int
+	next int
+}
+
+struct Level {
+	qty int
+	count int
+	head int
+	tail int
+	left int
+	right int
+	prio u64
+}
+
+struct Book {
+	bids map[int]Level
+	asks map[int]Level
+	bid_root int
+	ask_root int
+	orders map[int]Order
+	rng u64
+	st msg.Stats
+}
+
+fn (mut b &Book) prio() u64 {
+	b.rng ^= b.rng << 13
+	b.rng ^= b.rng >> 7
+	b.rng ^= b.rng << 17
+	return b.rng
+}
+
+fn lowest(t map[int]Level, root int) int {
+	mut n := root
+	for n != 0 && t[n].left != 0 {
+		n = t[n].left
+	}
+	return n
+}
+
+fn highest(t map[int]Level, root int) int {
+	mut n := root
+	for n != 0 && t[n].right != 0 {
+		n = t[n].right
+	}
+	return n
+}
+
+// p is in t already, unlinked
+fn insert(mut t map[int]Level, root int, p int) int {
+	if root == 0 {
+		return p
+	}
+	prio := t[root].prio
+	if p < root {
+		l := insert(t, t[root].left, p)
+		t[root].left = l
+		if t[l].prio > prio {
+			t[root].left = t[l].right
+			t[l].right = root
+			return l
+		}
+	} else {
+		g := insert(t, t[root].right, p)
+		t[root].right = g
+		if t[g].prio > prio {
+			t[root].right = t[g].left
+			t[g].left = root
+			return g
+		}
+	}
+	return root
+}
+
+// every price in a is below every price in b
+fn merge(mut t map[int]Level, a int, b int) int {
+	if a == 0 {
+		return b
+	}
+	if b == 0 {
+		return a
+	}
+	if t[a].prio > t[b].prio {
+		t[a].right = merge(t, t[a].right, b)
+		return a
+	}
+	t[b].left = merge(t, a, t[b].left)
+	return b
+}
+
+fn remove(mut t map[int]Level, root int, p int) int {
+	if root == 0 {
+		return 0
+	}
+	if p < root {
+		t[root].left = remove(t, t[root].left, p)
+		return root
+	}
+	if p > root {
+		t[root].right = remove(t, t[root].right, p)
+		return root
+	}
+	return merge(t, t[root].left, t[root].right)
+}
+
+// take order id off its level, and the level off its side once it is empty
+fn unlink(mut b &Book, id int) {
+	o := b.orders[id]
+	mut t := if o.buy { b.bids } else { b.asks }
+	if o.prev == 0 {
+		t[o.price].head = o.next
+	} else {
+		b.orders[o.prev].next = o.next
+	}
+	if o.next == 0 {
+		t[o.price].tail = o.prev
+	} else {
+		b.orders[o.next].prev = o.prev
+	}
+	t[o.price].qty -= o.qty
+	t[o.price].count--
+	b.orders.remove(id)
+	if t[o.price].count == 0 {
+		if o.buy {
+			b.bid_root = remove(t, b.bid_root, o.price)
+		} else {
+			b.ask_root = remove(t, b.ask_root, o.price)
+		}
+		t.remove(o.price)
+	}
+}
+
+fn rest(mut b &Book, m msg.Msg, qty int) {
+	mut t := if m.buy { b.bids } else { b.asks }
+	if !t.has(m.price) {
+		t[m.price] = Level{qty: 0, count: 0, head: 0, tail: 0, left: 0, right: 0, prio: b.prio()}
+		if m.buy {
+			b.bid_root = insert(t, b.bid_root, m.price)
+		} else {
+			b.ask_root = insert(t, b.ask_root, m.price)
+		}
+	}
+	tail := t[m.price].tail
+	b.orders[m.id] = Order{buy: m.buy, price: m.price, qty: qty, owner: m.owner, prev: tail, next: 0}
+	if tail == 0 {
+		t[m.price].head = m.id
+	} else {
+		b.orders[tail].next = m.id
+	}
+	t[m.price].tail = m.id
+	t[m.price].qty += qty
+	t[m.price].count++
+}
+
+fn apply(mut b &Book, m msg.Msg) {
+	if m.cancel {
+		b.st.cancels++
+		if !b.orders.has(m.id) {
+			b.st.misses++
+			return
+		}
+		unlink(b, m.id)
+		return
+	}
+	mut t := if m.buy { b.asks } else { b.bids }
+	mut qty := m.qty
+	for qty > 0 {
+		best := if m.buy { lowest(t, b.ask_root) } else { highest(t, b.bid_root) }
+		if best == 0 || m.buy && best > m.price || !m.buy && best < m.price {
+			break
+		}
+		maker := t[best].head
+		o := b.orders[maker]
+		n := if qty < o.qty { qty } else { o.qty }
+		b.st.trade(m.id, maker, best, n, o.owner == m.owner)
+		qty -= n
+		if n == o.qty {
+			unlink(b, maker)
+		} else {
+			b.orders[maker].qty -= n
+			t[best].qty -= n
+		}
+	}
+	if qty > 0 {
+		rest(b, m, qty)
+	}
+}
+
+// the best 3 levels of a side: in order, or highest first (desc)
+fn tops(t map[int]Level, root int, desc bool, mut out list[msg.Top]) {
+	if root == 0 {
+		return
+	}
+	l := t[root]
+	tops(t, if desc { l.right } else { l.left }, desc, out)
+	if out.len < 3 {
+		out.push(msg.Top{price: root, qty: l.qty, count: l.count})
+	}
+	if out.len < 3 {
+		tops(t, if desc { l.left } else { l.right }, desc, out)
+	}
+}
+
+fn main() {
+	a := os.args()
+	mut b := &Book{bids: map[int]Level{}, asks: map[int]Level{}, bid_root: 0, ask_root: 0, orders: map[int]Order{}, rng: 2463534242, st: msg.stats(a.len > 1 && a[1] == "-q")}
+	msg.each(bind(apply, b))
+	mut bids := list[msg.Top]{}
+	mut asks := list[msg.Top]{}
+	tops(b.bids, b.bid_root, true, bids)
+	tops(b.asks, b.ask_root, false, asks)
+	msg.summary(b.st, b.orders.len, b.bids.len, b.asks.len, bids, asks)
+}

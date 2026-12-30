@@ -1,0 +1,1 @@
+tests/parse/enumempty_fail.gx:1:1: error: enum Nothing needs at least one variant [E0032]

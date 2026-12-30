@@ -1,0 +1,67 @@
+// gxc -u: every kind of crossing into C, each listed once (generic
+// functions as checked, not per instance), the imported module's too
+#include <stdlib.h>
+#include <string.h>
+#link m
+import "cmod.gx"
+
+C {
+	struct pair { int a; int b; };
+	typedef int (*visit_fn)(void *ctx, int i);
+	static int each(int n, visit_fn f, void *ctx) { int s = 0; for (int i = 0; i < n; i++) s += f(ctx, i); return s; }
+	static struct pair the_pair = { 1, 2 };
+	static struct pair *get_pair(void) { return &the_pair; }
+	static void bump(void *p) { (*(long long *)p) += 1; }
+}
+
+const C.RAND_MAX i32
+struct C.pair {
+	a i32
+	b i32
+}
+type C.div_t struct {
+	quot i32
+	rem i32
+}
+type C.visit_fn fn(&void, i32) i32
+fn C.each(n i32, f C.visit_fn, ctx &void) i32
+fn C.get_pair() &C.pair
+fn C.bump(p &void)
+fn C.strlen(s &C.char) usize
+fn C.getenv(name &C.char) ?&C.char
+fn C.div(a i32, b i32) C.div_t
+fn C.memchr(p &void, c i32, n usize) ?&void
+
+struct Count {
+	n int
+}
+
+fn C.visit(ctx &void, i i32) i32 {
+	c := &Count(ctx)
+	c.n += int(i)
+	return i
+}
+
+fn size[T](xs []T) int {
+	return int(C.strlen("generic")) + xs.len
+}
+
+fn main() {
+	mut c := &Count{n: 0}
+	C.each(3, C.visit, c)
+	p := C.get_pair()
+	home := C.getenv("HOME")
+	mut h := ""
+	if q := home {
+		h = string(q)
+	}
+	s := "hello"
+	n := C.strlen(s.cstr())
+	mut buf := []u8.zero(8)
+	m := C.memchr(buf.cptr(), 0, usize(buf.len))
+	b := ?&C.char(m)
+	v := cview(s.cstr(), 2)
+	w := string(s.cstr(), 3)
+	C.bump(c)
+	println("${c.n} ${p.a + p.b} ${h.len >= 0} ${n} ${b != none} ${v} ${w} ${size([1, 2])} ${size(["a"])} ${C.div(7, 2).quot} ${cmod.pid() > 0} ${C.RAND_MAX > 0}")
+}

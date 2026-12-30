@@ -1,0 +1,16 @@
+// a pointer into a pool returned from inside it, then read
+struct N {
+	v int
+}
+
+fn f() &N {
+	pool {
+		n := &N{v: 1}
+		return n
+	}
+	return &N{v: 0}
+}
+
+fn main() {
+	println("${f().v}")
+}

@@ -1,0 +1,10 @@
+struct H { xs []string }
+fn put(mut h &H, keep s string) { h.xs[0] = s }
+fn main() {
+	mut outer := ["static"]
+	pool {
+		mut h := H{xs: outer}
+		put(&h, "made " + "in pool")
+	}
+	println(outer[0])
+}

@@ -1,0 +1,55 @@
+// net.connect_for: a connect that gets no answer fails with TimedOut after
+// the time given. The peer is a listener (made in C, backlog 0) that never
+// accepts: once its queue is full the kernel drops the next SYN, so that
+// connect hangs. A connect that is answered works as connect does.
+import "lib/net.gx"
+
+C {
+	#include <arpa/inet.h>
+	#include <sys/socket.h>
+	#include <netinet/in.h>
+	#include <unistd.h>
+	/* a listening socket nobody accepts from: its port, or -1 */
+	static int sink_listen(void)
+	{
+		struct sockaddr_in a;
+		socklen_t n = sizeof a;
+		int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+		memset(&a, 0, sizeof a);
+		a.sin_family = AF_INET;
+		a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 0) != 0 ||
+		    getsockname(fd, (struct sockaddr *)&a, &n) != 0)
+			return -1;
+		return ntohs(a.sin_port);
+	}
+}
+
+fn C.sink_listen() i32
+
+fn main() {
+	ln := net.listen(0) or { panic(err.msg) }
+	ok := net.connect_for("127.0.0.1", ln.port, 1000) or { panic(err.msg) }
+	println("answered: open ${ok.open()}")
+	ok.close()
+	ln.close()
+
+	port := int(C.sink_listen())
+	if port < 0 {
+		panic("no sink")
+	}
+	mut held := list[net.Conn]{}
+	mut timed_out := false
+	for i in 0..20 { // the queue holds a connection or two; one of these hangs
+		c := net.connect_for("127.0.0.1", port, 100) or {
+			timed_out = err.kind == ErrorKind.TimedOut
+			break
+		}
+		held.push(c)
+	}
+	println("timed out: ${timed_out}")
+	for c in held {
+		c.close()
+	}
+}

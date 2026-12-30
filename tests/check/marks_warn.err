@@ -1,0 +1,5 @@
+tests/check/marks_warn.gx:10:14: warning: mut isn't needed on 'c': nothing here writes through it, reassigns it, or hands it on where it could be written [W1006]
+tests/check/marks_warn.gx:11:15: warning: mut isn't needed on 'c': nothing here writes through it, reassigns it, or hands it on where it could be written [W1006]
+tests/check/marks_warn.gx:21:16: warning: mut isn't needed on 'xs': nothing here writes through it, reassigns it, or hands it on where it could be written [W1006]
+tests/check/marks_warn.gx:36:15: warning: mut isn't needed on 'xs': nothing here writes through it, reassigns it, or hands it on where it could be written [W1006]
+tests/check/marks_warn.gx:62:16: warning: mut isn't needed on 't': nothing here writes through it, reassigns it, or hands it on where it could be written [W1006]

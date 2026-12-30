@@ -1,0 +1,16 @@
+# K2: two parameters that are one list (d is c, by a call, which has no path): the checker sees two names, and the
+# loop's list changes
+# expect: K2
+fn id(keep p &L_N) &L_N {
+    return p
+}
+fn copy(l1 &L_N, into l2 &L_N) {
+    for p in l1 {
+        l2.add(new N{})
+    }
+}
+fn main() {
+    let c = new L_N{e=new N{}}
+    let d = id(c)
+    copy(c, d)
+}

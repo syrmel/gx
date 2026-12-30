@@ -1,0 +1,8 @@
+(root
+  (fn f () (! void) (block
+    (let x (prop (call g)))
+    (let y (or (call h) (block
+      0)))
+    (or (call k) (block
+      (return)))
+    (return none))))

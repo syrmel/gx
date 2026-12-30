@@ -1,0 +1,13 @@
+// a read-only element of a slice that is written through
+struct Node {
+	n int
+}
+fn bump(a &Node) {
+	mut all := []&Node{a}
+	all[0].n++
+}
+fn main() {
+	mut x := &Node{n: 0}
+	bump(x)
+	print("${x.n}\n")
+}

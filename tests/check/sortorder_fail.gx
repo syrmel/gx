@@ -1,0 +1,5 @@
+struct P { x int }
+fn main() {
+	mut ps := [P{x: 1}]
+	ps.sort()
+}

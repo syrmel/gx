@@ -1,0 +1,63 @@
+// gscheme: a small Scheme in G. gscheme FILE runs a file; gscheme with no
+// file reads stdin and prints the value of each expression (a REPL fed by
+// a pipe). Each top-level form is read and evaluated in a pool of its own;
+// what it leaves in the heap is collected between forms (gc.gx).
+import "val.gx"
+import "read.gx"
+import "eval.gx"
+import "prim.gx"
+import "show.gx"
+import "gc.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+// runs src's forms; echo: print each value (the REPL); false on an error
+fn run(keep mut it &val.Interp, name string, src string, echo bool) bool {
+	mut r := read.reader(src)
+	for {
+		pool {
+			d := read.next(&r, it) or {
+				eprintln("gscheme: ${name}: ${err.msg}")
+				return false
+			} or { break }
+			v := eval.run(it, d) or {
+				eprintln("gscheme: ${name}: ${err.msg}")
+				if !echo {
+					return false
+				}
+				val.Val.Void
+			}
+			if echo && v != val.Val.Void {
+				println(show.show(it, v, true))
+			}
+		}
+		gc.maybe(it, val.Regs{ret: true, x: val.Val.Void, code: none, env: none, k: none})
+	}
+	return true
+}
+
+fn main() int {
+	argv := os.args()
+	if argv.len > 2 {
+		eprintln("usage: gscheme [FILE]")
+		return 2
+	}
+	mut it := val.new()
+	prim.install(it)
+	if !run(it, "prelude", prim.prelude(), false) {
+		return 3
+	}
+	if argv.len == 2 {
+		src := io.read_file(argv[1]) or {
+			eprintln("gscheme: ${err.msg}")
+			return 1
+		}
+		return if run(it, argv[1], src, false) { 0 } else { 1 }
+	}
+	mut lines := list[string]{}
+	for {
+		line := io.read_line() or { break }
+		lines.push(line)
+	}
+	return if run(it, "stdin", lines.join("\n"), true) { 0 } else { 1 }
+}

@@ -1,0 +1,1 @@
+tests/check/sliceelem_fail.gx:2:9: error: slice element must be string, got int [E1216]

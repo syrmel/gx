@@ -1,0 +1,30 @@
+// sort calls less(xs[i], xs[j]): a comparator bound to outer memory that stores
+// what it compares there makes the helper store xs's data through it
+struct S {
+	n int
+}
+struct Log {
+	last ?&S
+}
+
+fn less(mut l &Log, keep mut a &S, b &S) bool {
+	l.last = a
+	return a.n < b.n
+}
+
+fn order(keep into xs []&S, mut l &Log) {
+	xs.sort(bind(less, l))
+}
+
+fn main() {
+	mut l := &Log{last: none}
+	pool {
+		mut xs := list[&S]{}
+		xs.push(&S{n: 2})
+		xs.push(&S{n: 1})
+		order(xs, l)
+	}
+	if p := l.last {
+		println("${p.n}")
+	}
+}

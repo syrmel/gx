@@ -1,0 +1,40 @@
+// make libfuzz: csv.parse on any bytes, in the default dialect and a lazy
+// one with other characters. It may reject them, never crash or panic; what
+// it accepts, write prints and parse reads back as the same records.
+import "../../lib/csv.gx"
+import "../../lib/strings.gx"
+
+fn show(rows [][]string) string {
+	mut b := list[u8]{}
+	for r in rows {
+		b.extend("${r.len}:")
+		for f in r {
+			b.extend("${f.len}=")
+			b.extend(f)
+			b.push(',')
+		}
+		b.push(';')
+	}
+	return string(b)
+}
+
+fn round_trip(data string, d csv.Dialect) {
+	rows := csv.parse_with(data, d) or { return }
+	mut out := strings.builder()
+	for r in rows {
+		csv.write_with(&out, d, r) or { panic("write failed: ${err.msg}") }
+	}
+	again := csv.parse_with(out.str(), d) or { panic("write wrote what parse rejects: ${err.msg}") }
+	assert(show(again) == show(rows))
+}
+
+fn target(data string) {
+	pool {
+		round_trip(data, csv.default())
+		round_trip(data, csv.Dialect{delim: ';', quote: '\'', lazy: true, fixed: false, crlf: true, max_record: 1 << 20})
+	}
+}
+
+fn main() {
+	target("a,b\n")
+}

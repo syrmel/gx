@@ -1,0 +1,4 @@
+// C declarations in a module of their own: importers can use them
+#include <stdio.h>
+fn C.snprintf(s &C.char, maxlen usize, format &C.char, ...) i32
+const C.EOF i32

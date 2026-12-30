@@ -1,0 +1,22 @@
+(root
+  (cfn printf ((fmt (& C.char)) ...) i32)
+  (fn add ((a u8) (b u8)) u8 (block
+    (return (+ (+ a:u8 b:u8):u8 1:u8):u8)))
+  (fn main () int (block
+    (let mut x (call add 2:u8 3:u8):u8)
+    (+= x:u8 1:u8)
+    (let y (+ 1:u8 x:u8):u8)
+    (let big (call i64 3000000000:int):int)
+    (let f (* 1.5:f64 2.0:f64):f64)
+    (let neg (- 128:int):int)
+    (let c 'A':u8)
+    (let ok (&& (> x:u8 3:u8):bool (! (< f:f64 0.0:f64):bool):bool):bool)
+    (for-in i 0:int 10:int (block
+      (if (== i:int 5:int):bool (block
+        (continue)) nil)
+      (call (. C printf) "%d %d\n":&C.char i:int y:u8):i32))
+    (let p (& x:u8):&u8)
+    (= (* p:&u8):u8 7:u8)
+    (if ok:bool (block
+      (return 1:int)) (block
+      (return (call int (- big:int 3000000000:int):int):int))))))

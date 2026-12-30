@@ -1,0 +1,31 @@
+# vars that walk and are re-pointed: in a loop, from their own fields, in a pool given older memory
+# expect: ok
+fn f(mut o &N, keep p &N, keep q &N) {
+    var x = p
+    loop {
+        o.g = x
+        x = q
+    }
+}
+fn main() {
+    let a = new N{}
+    a.g = a
+    var x = a
+    loop {
+        x = x.g
+    }
+    pool {
+        var y = new N{}
+        y = a
+        loop {
+            if 1 {
+                y = y.g
+            } else {
+                y = new N{}
+            }
+        }
+        let c = new N{}
+        f(c, a, a)
+    }
+    x.g = nil
+}

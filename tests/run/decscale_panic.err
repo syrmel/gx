@@ -1,0 +1,1 @@
+tests/run/decscale_panic.gx:2: panic: a decimal's scale is 0 to 28

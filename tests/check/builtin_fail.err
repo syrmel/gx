@@ -1,0 +1,1 @@
+tests/check/builtin_fail.gx:1:1: error: 'println' is a builtin function and cannot be redeclared [E1008]

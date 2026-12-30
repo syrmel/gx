@@ -1,0 +1,1 @@
+tests/check/didyou_method_fail.gx:11:2: error: P has no method 'shw' (did you mean 'show'?) [E1145]

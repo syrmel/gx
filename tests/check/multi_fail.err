@@ -1,0 +1,8 @@
+tests/check/multi_fail.gx:3:14: error: unknown type 'Missing' [E1101]
+tests/check/multi_fail.gx:5:16: error: constant division by zero [E1377]
+tests/check/multi_fail.gx:8:7: error: undefined: undefined_thing [E1105]
+tests/check/multi_fail.gx:10:7: error: mismatched types string and int in + [E1066]
+tests/check/multi_fail.gx:13:6: error: cannot assign string to int [E1321]
+tests/check/multi_fail.gx:16:8: error: int has no fields [E1218]
+tests/check/multi_fail.gx:24:15: error: P has no field 'y' [E1219]
+tests/check/multi_fail.gx:28:1: error: function h must end in a return statement [E1399]

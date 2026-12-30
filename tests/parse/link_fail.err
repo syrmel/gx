@@ -1,0 +1,1 @@
+tests/parse/link_fail.gx:1:1: error: #link needs a library name, e.g. #link sqlite3 [E0045]

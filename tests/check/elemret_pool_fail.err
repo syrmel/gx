@@ -1,0 +1,1 @@
+tests/check/elemret_pool_fail.gx:10:10: error: id may return p, so a slice element's address can't be passed for it (it could outlive the call) (sentence 3: borrows don't outlive the call or scope that made them) [E2020]

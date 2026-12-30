@@ -1,0 +1,1 @@
+tests/check/litlocal_fail.gx:4:23: error: a struct literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]

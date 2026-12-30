@@ -1,0 +1,8 @@
+(root
+  (fn f ((x int)) void (block
+    (call println (interp x))))
+  (fn main () void (block
+    (taskgroup (block
+      (spawn (call f 1))
+      (call yield)
+      (or (call sleep 5) (block)))))))

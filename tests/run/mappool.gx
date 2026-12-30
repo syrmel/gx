@@ -1,0 +1,208 @@
+// mappool PATH N: the tables and entry blocks of a map made in a pool (or a
+// task) go back when that arena ends, whichever way it ends. Each PATH is
+// one way out of the arena, repeated N times; every round makes a map of 40
+// entries with owned string keys and values (it grows three times), so that
+// a table that is not freed shows as memory held at the end.
+// tests/mappool.sh runs every PATH under GX_MAX_MEMORY and under a sanitizer,
+// where a table left behind is a panic or a leak report.
+//
+//   mappool normal 1000     one path
+//   mappool all 50          every path (tests/run/mappool.args)
+import "lib/os.gx"
+
+struct Order {
+	price int
+	owner string
+}
+
+fn build(i int) int {
+	mut m := map[string]string{}
+	for j in 0..40 {
+		m["key${j}"] = "value ${i} of ${j}"
+	}
+	return m.len
+}
+
+fn viaret(i int) int {
+	pool {
+		return build(i)
+	}
+	return 0
+}
+
+fn viaerr(i int) !int {
+	pool {
+		if build(i) > 0 {
+			return error("leaving by an error")
+		}
+	}
+	return 1
+}
+
+fn nested_ret(i int) int {
+	pool {
+		a := build(i)
+		pool {
+			b := build(i + 1)
+			return a + b
+		}
+	}
+	return 0
+}
+
+fn in_task(i int) {
+	build(i)
+}
+
+fn in_task_pool(i int) {
+	pool {
+		build(i)
+	}
+	build(i + 1)
+}
+
+fn work(i int, n int) int {
+	return build(i * n)
+}
+
+fn run(path string, n int) !int {
+	mut total := 0
+	match path {
+		"normal" {
+			for i in 0..n {
+				pool {
+					total += build(i)
+				}
+			}
+		}
+		"break" {
+			for i in 0..n {
+				for {
+					pool {
+						total += build(i)
+						break
+					}
+				}
+			}
+		}
+		"continue" {
+			for i in 0..n {
+				pool {
+					total += build(i)
+					if i % 2 == 0 {
+						continue
+					}
+					total += 1
+				}
+			}
+		}
+		"return" {
+			for i in 0..n {
+				total += viaret(i)
+			}
+		}
+		"error" {
+			for i in 0..n {
+				pool { // the error's text is copied out of viaerr's pool, into this one
+					total += viaerr(i) or { 1 }
+				}
+			}
+		}
+		"nested" {
+			for i in 0..n {
+				pool {
+					total += build(i)
+					pool {
+						total += build(i + 1)
+					}
+					total += build(i + 2)
+				}
+			}
+		}
+		"nested-return" {
+			for i in 0..n {
+				total += nested_ret(i)
+			}
+		}
+		"lift" {
+			for i in 0..n {
+				pool {
+					mut kept := map[string]string{}
+					pool {
+						mut tmp := map[string]string{}
+						for j in 0..40 {
+							tmp["key${j}"] = "value ${i} of ${j}"
+						}
+						kept = lift(tmp)
+					}
+					total += kept.len
+				}
+			}
+		}
+		"slab" {
+			for i in 0..n {
+				pool {
+					mut s := slab[Order]()
+					mut ids := list[id[Order]]{}
+					for j in 0..40 {
+						ids.push(s.add(Order{price: j, owner: "owner ${i} of ${j}"}))
+					}
+					for j in 0..20 {
+						s.remove(ids[j * 2])
+					}
+					total += s.len
+				}
+			}
+		}
+		"task" {
+			for i in 0..n {
+				taskgroup {
+					spawn in_task(i)
+				}
+				total += 40
+			}
+		}
+		"task-pool" {
+			for i in 0..n {
+				taskgroup {
+					spawn in_task_pool(i)
+				}
+				total += 80
+			}
+		}
+		"parallel" {
+			for i in 0..n {
+				pool {
+					parts := parallel(4, work)
+					total += parts.len * 40
+				}
+			}
+		}
+		else {
+			return error("unknown path ${path}")
+		}
+	}
+	return total
+}
+
+fn main() int {
+	a := os.args()
+	if a.len != 3 {
+		eprintln("usage: mappool PATH N")
+		return 2
+	}
+	n := a[2].parse_int() or { 1 }
+	mut paths := [a[1]]
+	if a[1] == "all" {
+		paths = ["normal", "break", "continue", "return", "error", "nested", "nested-return", "lift", "slab", "task",
+			"task-pool", "parallel"]
+	}
+	for path in paths {
+		total := run(path, n) or {
+			eprintln("mappool: ${err.msg}")
+			return 2
+		}
+		println("ok ${path} ${total}")
+	}
+	return 0
+}

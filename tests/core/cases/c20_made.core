@@ -1,0 +1,16 @@
+# the result of a call is not memory made here unless the function says so: it may be an argument
+# expect: refused
+# fault-under: made
+fn idf(p &F) &F {
+    return p
+}
+fn setl(into p &F) {
+    p.l = new Leaf{}
+}
+fn main() {
+    let outer = new F{}
+    pool {
+        let x = idf(outer)
+        setl(x)
+    }
+}

@@ -1,0 +1,11 @@
+// a panic in a task names the line the task was spawned at
+fn boom(n int) {
+	a := [1, 2, 3]
+	println(a[n])
+}
+
+fn main() {
+	taskgroup {
+		spawn boom(7)
+	}
+}

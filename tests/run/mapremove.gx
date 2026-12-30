@@ -1,0 +1,18 @@
+// m.remove(k) says whether the key was there; a slab's remove(h) does too
+fn main() {
+	mut m := map[string]int{}
+	m["a"] = 1
+	println("${m.remove("a")}")
+	println("${m.remove("a")}")
+	println("${m.remove("zz")}")
+	if m.remove("b") {
+		println("b was there")
+	} else {
+		println("no b")
+	}
+	println("${m.len}")
+	mut s := slab[int]()
+	h := s.add(7)
+	println("${s.remove(h)}")
+	println("${s.remove(h)}")
+}

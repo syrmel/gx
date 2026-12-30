@@ -1,0 +1,23 @@
+// the handler keeps the section it was given, which is a view of the parser's
+// buffer, reused for the next one (ini_bugs.c, BUG=1)
+struct Dumper {
+	prev []u8
+}
+
+fn (mut d &Dumper) handle(keep mut section []u8) {
+	if string(d.prev) != string(section) {
+		println("[${string(section)}]")
+	}
+	d.prev = section // BUG
+}
+
+fn main() {
+	mut buf := []u8.zero(8)
+	mut d := &Dumper{prev: []u8{}}
+	for s in ["aa", "bb", "cc"] {
+		for i in 0..s.len {
+			buf[i] = s[i]
+		}
+		d.handle(buf[..s.len])
+	}
+}

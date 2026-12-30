@@ -1,0 +1,14 @@
+// dx: a read-only pointer goes into a slice literal (a read-only one)
+struct N { n int }
+fn total(ns []&N) int {
+	mut t := 0
+	for p in ns {
+		t += p.n
+	}
+	return t
+}
+fn main() {
+	n := &N{n: 5}
+	println("${total([n])}")
+}
+// out: 5

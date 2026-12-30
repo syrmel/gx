@@ -1,0 +1,9 @@
+// dx: x := m[k] is that entry's value: a later write to m doesn't change x
+fn main() {
+	mut m := map[string]int{}
+	m["a"] = 1
+	x := m["a"]
+	m["a"] = 2
+	println("${x}")
+}
+// out: 1

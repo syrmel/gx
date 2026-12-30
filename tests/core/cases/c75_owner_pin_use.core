@@ -1,0 +1,16 @@
+# each use of a name for an entry is a copy of its own, so what a loop copies out of it outlives the loop and the entry (3.20)
+# expect: ok
+# fault-under: owner-pin-nocopy
+fn id(s str) str {
+    return s
+}
+fn main() {
+    let o = new P_Str{}
+    var y = "a"
+    loop {
+        let x = o.e
+        y = id(x)
+    }
+    o.e = "q"
+    o.add(y)
+}

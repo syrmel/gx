@@ -1,0 +1,13 @@
+# a task is a call in a pool placed at its group (3.13): what it makes dies with the task, so it may not store
+# it through an argument, which is older (into)
+# expect: refused
+# fault-under: task-into
+fn fill(into p &N) {
+    p.l = new Leaf{}
+}
+fn main() {
+    let a = new N{}
+    taskgroup {
+        spawn fill(a)
+    }
+}

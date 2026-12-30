@@ -1,0 +1,1 @@
+tests/check/slabowned_fail.gx:10:2: error: can't assign string in place: the slab owns its strings and slices; copy the value out, change it, and store it back (v := s[id] ... s[id] = v) [E1272]

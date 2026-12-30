@@ -1,0 +1,39 @@
+// a writable (keep mut) argument from an outer pool, kept in memory made in an
+// inner one: the two now share what they hold, and a store through the inner
+// one reaches the outer's (found by fuzz seed 20767023355)
+struct Box {
+	s string
+	xs list[string]
+	next ?&Box
+}
+
+fn bcopy(mut a &Box, keep mut b &Box) {
+	a.xs = b.xs
+}
+
+fn link(mut a &Box, keep mut b &Box) {
+	a.next = b
+}
+
+fn add(mut b &Box, keep s string) {
+	b.xs.push(s)
+}
+
+fn main() {
+	mut outer := &Box{s: "o", xs: list[string]{}, next: none}
+	pool {
+		mut inner := &Box{s: "p", xs: list[string]{}, next: none}
+		bcopy(inner, outer)
+		add(inner, "x${outer.s}")
+	}
+	println(outer.xs.join(","))
+	second(outer)
+}
+
+// one error per function: the same through a pointer
+fn second(mut outer &Box) {
+	pool {
+		mut inner := &Box{s: "q", xs: list[string]{}, next: none}
+		link(inner, outer)
+	}
+}

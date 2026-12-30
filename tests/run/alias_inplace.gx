@@ -1,0 +1,57 @@
+// Exclusivity (INVARIANTS section 7) is checked over the names a function can
+// see: two pointers to one box, reached through memory, are not (p.a and p.b
+// below). A body that changes a collection while a loop reads it in place
+// through such an alias is accepted; it must stay memory-safe (a map or slab
+// entry removed while borrowed is freed when the loop lets go, a list's
+// outgrown array stays), under the sanitizers too (make check-san).
+struct Item {
+	name string
+	tags []string
+}
+
+struct Box {
+	items slab[Item]
+	xs list[Item]
+	m map[string]Item
+}
+
+struct Pair {
+	a &Box
+	b &Box
+}
+
+fn churn(into a &Box, b &Box) {
+	mut seen := 0
+	for it in b.xs {
+		a.xs.clear()
+		a.xs.push(Item{name: "n${seen}", tags: []string{}})
+		seen += it.tags.len + 1
+	}
+	for k, v in b.m {
+		a.m.remove(k)
+		seen += v.tags.len + 1
+	}
+	for h, v in b.items {
+		a.items.remove(h)
+		seen += v.tags.len + 1
+	}
+	println("seen ${seen}")
+}
+
+fn pick(into p &Pair) {
+	churn(p.a, p.b)
+}
+
+fn main() {
+	mut bx := &Box{items: slab[Item](), xs: list[Item]{}, m: map[string]Item{}}
+	for i in 0..20 {
+		mut t := list[string]{}
+		t.push("t${i}")
+		bx.xs.push(Item{name: "x${i}", tags: t.take()})
+		bx.m["k${i}"] = Item{name: "m${i}", tags: ["a", "b"]}
+		bx.items.add(Item{name: "s${i}", tags: []string{}})
+	}
+	mut pr := &Pair{a: bx, b: bx}
+	pick(pr)
+	println("${bx.xs.len} ${bx.m.len} ${bx.items.len}")
+}

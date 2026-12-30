@@ -1,0 +1,18 @@
+// stage C: gxc warns of a local's mut nothing needs, and only then
+struct Pt { x int; y int }
+
+fn main() {
+	mut a := &Pt{x: 1, y: 2}       // warned: only read
+	mut b := 0                     // warned: never changed
+	mut c := 0
+	c++                            // changed
+	mut d := Pt{x: 0, y: 0}
+	d.x = 1                        // a field of a struct value: d itself
+	mut e := &Pt{x: 0, y: 0}
+	e.y = 3                        // written through
+	mut g := [1, 2]
+	g = [3]                        // reassigned
+	mut h := g                     // a copy whose elements are written: h's own mut, and g's
+	h[0] = 4
+	println("${a.x} ${b} ${c} ${d.x} ${e.y} ${g[0]} ${h[0]}")
+}

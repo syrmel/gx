@@ -1,0 +1,80 @@
+// where a pushed value is kept through its wrapping in ?T, and blocks whose last statement looks like an
+// exit but holds one of its own (a return inside the returned value or a panic's message)
+struct S {
+	v string
+	n int
+}
+
+fn maybe(i int) ?string {
+	if i > 0 {
+		return "made ${i}"
+	}
+	return none
+}
+
+fn wrapped(n int) []?string {
+	mut xs := list[?string]{}
+	for i in 0..n {
+		xs.push("item ${i}")
+	}
+	return xs.take()
+}
+
+struct W {
+	o ?string
+}
+
+fn wrapped_field(n int) []W {
+	mut xs := list[W]{}
+	for i in 0..n {
+		xs.push(W{o: "field ${i}"})
+	}
+	return xs.take()
+}
+
+fn in_literal(i int) S {
+	if i > 1 {
+		return S{v: maybe(i) or { return S{v: "none", n: 0} }, n: i}
+	}
+	return S{v: "", n: i}
+}
+
+fn in_slice(i int) []string {
+	if i > 1 {
+		return [maybe(i) or { return []string{} }]
+	}
+	return ["x ${i}"]
+}
+
+fn in_call(i int) int {
+	if i > 1 {
+		return in_literal(in_slice(i).len + (maybe(i) or { return 0 }).len).n
+	}
+	return i
+}
+
+fn in_field(i int) int {
+	if i > 1 {
+		return (maybe(i) or { return 0 }).len
+	}
+	return i
+}
+
+fn in_method(i int) string {
+	if i > 1 {
+		return (maybe(i) or { return "" }).trim()
+	}
+	return ""
+}
+
+fn in_panic(i int) int {
+	if i < 0 {
+		panic("bad ${maybe(i) or { return 0 }}")
+	}
+	return i
+}
+
+fn main() {
+	println(wrapped(2).len + wrapped_field(2).len)
+	println("${in_literal(2).v} ${in_slice(2).len} ${in_call(2)} ${in_field(2)} ${in_method(2)} ${in_panic(2)}")
+}

@@ -1,0 +1,14 @@
+// memory freed after each section, while the configuration keeps strings of it
+// (ini_bugs.c, BUG=3)
+fn main() {
+	mut cfg := list[string]{}
+	for section in ["aa", "bb", "cc"] {
+		pool {
+			entry := "${section}.key"
+			cfg.push(entry) // BUG
+		}
+	}
+	for e in cfg {
+		println(e)
+	}
+}

@@ -1,0 +1,14 @@
+// c73: a read of a map element is a copy: it stays whole when the map replaces the element
+// expect: ok
+
+fn id(s string) string {
+	return s
+}
+
+fn main() {
+	mut o := map[int]string{0: "a"}
+	x := id(o[0])
+	o[0] = "q"
+	o[1] = x
+	println(o[1])
+}

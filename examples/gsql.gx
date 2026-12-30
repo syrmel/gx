@@ -1,0 +1,302 @@
+// gsql: a key-value store over HTTP, in an SQLite database; the program
+// that shows what blocks is for.
+//
+//   gsql [-p PORT] [-c CONNS] [-v] DB    listen on PORT (8080; 0 picks one) with
+//                                        CONNS connections to DB (4), -v logs requests
+//
+//   PUT    /kv/KEY      store the body as KEY's value     201 (200 when replacing)
+//   GET    /kv/KEY      the value                         200, 404
+//   DELETE /kv/KEY                                        204, 404
+//   GET    /count       the number of keys, as text
+//   GET    /slow?n=N    count to N in a query (a recursive CTE): a slow request
+//
+// SQLite's calls that wait for the disk or the CPU (open, prepare, step,
+// close) are declared blocks: a task making one waits while a thread of
+// the pool does the work, and the server goes on with its other connections.
+// A /slow request of seconds does not delay a GET. Each request takes a
+// connection from a channel and gives it back (a connection runs one thing at
+// a time, so a shared one would make every request wait for the slow one);
+// the database is in WAL mode, so readers don't wait for the writer. At most
+// CONNS requests are in SQLite at once, and as many pool threads
+// (GX_BLOCKING_THREADS, 4) serve them. Values are bytes (a blob). Every
+// connection is a task; SIGINT or SIGTERM stops the server cleanly.
+import "lib/flag.gx"
+import "lib/http.gx"
+import "lib/os.gx"
+
+#link sqlite3
+#include <sqlite3.h>
+
+const C.SQLITE_OK i32
+const C.SQLITE_ROW i32
+const C.SQLITE_DONE i32
+
+blocks fn C.sqlite3_open(path &C.char, db &?&C.sqlite3) i32
+
+blocks fn C.sqlite3_close(db &C.sqlite3) i32
+
+blocks fn C.sqlite3_prepare_v2(db &C.sqlite3, sql &C.char, n i32, stmt &?&C.sqlite3_stmt, tail ?&?&C.char) i32
+
+blocks fn C.sqlite3_step(s &C.sqlite3_stmt) i32
+
+fn C.sqlite3_busy_timeout(db &C.sqlite3, ms i32) i32
+fn C.sqlite3_errmsg(db &C.sqlite3) &C.char
+fn C.sqlite3_finalize(s &C.sqlite3_stmt) i32
+fn C.sqlite3_changes(db &C.sqlite3) i32
+fn C.sqlite3_bind_int64(s &C.sqlite3_stmt, i i32, v i64) i32
+fn C.sqlite3_column_int64(s &C.sqlite3_stmt, col i32) i64
+fn C.sqlite3_column_bytes(s &C.sqlite3_stmt, col i32) i32
+fn C.sqlite3_column_blob(s &C.sqlite3_stmt, col i32) ?&C.char
+fn C.hs_bind_text(s &C.sqlite3_stmt, i i32, v &C.char) i32
+fn C.hs_bind_blob(s &C.sqlite3_stmt, i i32, v &C.char, n i32) i32
+fn C.hs_keep(i i32, db &C.sqlite3)
+fn C.hs_conn(i i32) &C.sqlite3
+
+C {
+	/* SQLITE_TRANSIENT is a function-pointer cast; keep it on the C side. */
+	static int hs_bind_text(sqlite3_stmt *s, int i, const char *v)
+	{
+		return sqlite3_bind_text(s, i, v, -1, SQLITE_TRANSIENT);
+	}
+	static int hs_bind_blob(sqlite3_stmt *s, int i, const char *v, int n)
+	{
+		return sqlite3_bind_blob(s, i, v, n, SQLITE_TRANSIENT);
+	}
+	/* The connections: a channel can't carry a C pointer (it copies values
+	 * between tasks), so it carries an index into this table. */
+	static sqlite3 *hs_conns[64];
+	static void hs_keep(int i, sqlite3 *db) { hs_conns[i] = db; }
+	static sqlite3 *hs_conn(int i) { return hs_conns[i]; }
+}
+
+struct Svc {
+	conns chan[i32] // the idle connections, by number (C.hs_conn)
+	requests i64
+	verbose bool
+}
+
+fn open(path string) !&C.sqlite3 {
+	mut db := ?&C.sqlite3(none)
+	rc := C.sqlite3_open(path.cstr(), &db)
+	h := db or { return error("${path}: out of memory") }
+	if rc != C.SQLITE_OK {
+		defer C.sqlite3_close(h)
+		return error("${path}: ${string(C.sqlite3_errmsg(h))}")
+	}
+	C.sqlite3_busy_timeout(h, 10000) // a writer waits for the lock, up to 10 s
+	return h
+}
+
+fn prepare(db &C.sqlite3, sql string) !&C.sqlite3_stmt {
+	mut st := ?&C.sqlite3_stmt(none)
+	if C.sqlite3_prepare_v2(db, sql.cstr(), -1, &st, none) != C.SQLITE_OK {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+	s := st or { return error("empty SQL statement") }
+	return s
+}
+
+// a statement run once, whose row (a PRAGMA answers with one) is ignored
+fn exec(db &C.sqlite3, sql string) ! {
+	s := prepare(db, sql)?
+	defer C.sqlite3_finalize(s)
+	rc := C.sqlite3_step(s)
+	if rc != C.SQLITE_DONE && rc != C.SQLITE_ROW {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+}
+
+// the one value of a query with one row of one number
+fn count(db &C.sqlite3, s &C.sqlite3_stmt) !i64 {
+	if C.sqlite3_step(s) != C.SQLITE_ROW {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+	return C.sqlite3_column_int64(s, 0)
+}
+
+fn lookup(db &C.sqlite3, key string) !?string {
+	s := prepare(db, "SELECT v FROM kv WHERE k = ?1")?
+	defer C.sqlite3_finalize(s)
+	C.hs_bind_text(s, 1, key.cstr())
+	rc := C.sqlite3_step(s)
+	if rc == C.SQLITE_DONE {
+		return none
+	}
+	if rc != C.SQLITE_ROW {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+	p := C.sqlite3_column_blob(s, 0) or { return "" }
+	return string(p, C.sqlite3_column_bytes(s, 0)) // a copy, in this request's pool
+}
+
+// true if the key is new
+fn store(db &C.sqlite3, key string, val string) !bool {
+	ins := prepare(db, "INSERT OR IGNORE INTO kv (k, v) VALUES (?1, ?2)")?
+	defer C.sqlite3_finalize(ins)
+	C.hs_bind_text(ins, 1, key.cstr())
+	C.hs_bind_blob(ins, 2, val.cstr(), i32(val.len))
+	if C.sqlite3_step(ins) != C.SQLITE_DONE {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+	if C.sqlite3_changes(db) == 1 {
+		return true
+	}
+	upd := prepare(db, "UPDATE kv SET v = ?2 WHERE k = ?1")?
+	defer C.sqlite3_finalize(upd)
+	C.hs_bind_text(upd, 1, key.cstr())
+	C.hs_bind_blob(upd, 2, val.cstr(), i32(val.len))
+	if C.sqlite3_step(upd) != C.SQLITE_DONE {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+	return false
+}
+
+// true if there was such a key
+fn remove(db &C.sqlite3, key string) !bool {
+	s := prepare(db, "DELETE FROM kv WHERE k = ?1")?
+	defer C.sqlite3_finalize(s)
+	C.hs_bind_text(s, 1, key.cstr())
+	if C.sqlite3_step(s) != C.SQLITE_DONE {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+	return C.sqlite3_changes(db) > 0
+}
+
+fn total(db &C.sqlite3) !i64 {
+	s := prepare(db, "SELECT COUNT(*) FROM kv")?
+	defer C.sqlite3_finalize(s)
+	return count(db, s)
+}
+
+// counts to n in a recursive query: n steps of work, in one sqlite3_step
+fn slow(db &C.sqlite3, n i64) !i64 {
+	s := prepare(db, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1) SELECT COUNT(*) FROM c")?
+	defer C.sqlite3_finalize(s)
+	C.sqlite3_bind_int64(s, 1, n)
+	return count(db, s)
+}
+
+// a database error is a 500; route's `?` sends every one here
+fn fail(mut req &http.Request, e Error) {
+	req.reply(500, "text/plain", "database error: ${e.msg}\n")
+}
+
+fn route(db &C.sqlite3, mut req &http.Request) ! {
+	if req.path == "/count" && req.method == "GET" {
+		req.reply(200, "text/plain", "${total(db)?}\n")
+		return
+	}
+	if req.path == "/slow" && req.method == "GET" {
+		n := (req.query("n") or { "1000000" }).parse_int() or { 0 }
+		if n < 1 || n > 1000000000 {
+			req.reply(400, "text/plain", "n is a number from 1 to 1000000000\n")
+			return
+		}
+		req.reply(200, "text/plain", "counted ${slow(db, n)?}\n")
+		return
+	}
+	if !req.path.starts_with("/kv/") || req.path.len == 4 {
+		req.reply(404, "text/plain", "no such resource: ${req.path}\n")
+		return
+	}
+	key := req.path[4..]
+	match req.method {
+		"GET" {
+			v := lookup(db, key)? or {
+				req.reply(404, "text/plain", "no key ${key}\n")
+				return
+			}
+			req.reply(200, "application/octet-stream", v)
+		}
+		"PUT" {
+			created := store(db, key, req.body)?
+			req.reply(if created { 201 } else { 200 }, "text/plain", "stored ${req.body.len} bytes\n")
+		}
+		"DELETE" {
+			if remove(db, key)? {
+				req.reply(204, "text/plain", "")
+			} else {
+				req.reply(404, "text/plain", "no key ${key}\n")
+			}
+		}
+		else {
+			req.reply(405, "text/plain", "${req.method} is not supported on ${req.path}\n")
+		}
+	}
+}
+
+fn handle(mut svc &Svc, mut req &http.Request) {
+	svc.requests++
+	if svc.verbose {
+		eprintln("${req.method} ${req.path} ${req.body.len}")
+	}
+	n := svc.conns.recv() or { // cancelled: the server is stopping
+		req.reply(503, "text/plain", "stopping\n")
+		return
+	} or {
+		req.reply(503, "text/plain", "stopping\n")
+		return
+	}
+	route(C.hs_conn(n), req) or { fail(req, err) }
+	svc.conns.send(n) or {}
+}
+
+fn usage() int {
+	eprintln("usage: gsql [-p PORT] [-c CONNS] [-v] DB")
+	return 2
+}
+
+// CONNS connections to the database, idle in a channel; the table and WAL
+// are set up once, on the first
+fn open_all(path string, nconns int) !chan[i32] {
+	conns := chan[i32](nconns)
+	for k in 0..nconns {
+		db := open(path)?
+		if k == 0 {
+			exec(db, "PRAGMA journal_mode = WAL")? // readers don't wait for the writer
+			exec(db, "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v BLOB NOT NULL)")?
+		}
+		C.hs_keep(i32(k), db)
+		conns.send(i32(k)) or { return error("cancelled") }
+	}
+	return conns
+}
+
+fn run(path string, port int, nconns int, verbose bool) ! {
+	mut svc := Svc{conns: open_all(path, nconns)?, requests: 0, verbose: verbose}
+	mut srv := http.listen(port)?
+	eprintln("gsql: listening on port ${srv.port}")
+	http.serve(srv, bind(handle, &svc))
+	eprintln("gsql: stopped after ${svc.requests} requests")
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'p', long: "port", arg: flag.REQUIRED},
+		flag.Opt{short: 'c', long: "conns", arg: flag.REQUIRED},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return usage() }
+	if p.args.len != 1 {
+		return usage()
+	}
+	mut port := 8080
+	mut nconns := 4
+	mut verbose := false
+	for o in p.opts {
+		match o.name {
+			"port" { port = o.value.parse_int() or { return usage() } }
+			"conns" { nconns = o.value.parse_int() or { return usage() } }
+			"verbose" { verbose = true }
+			else {}
+		}
+	}
+	if nconns < 1 || nconns > 64 {
+		return usage()
+	}
+	run(p.args[0], port, nconns, verbose) or {
+		eprintln("gsql: " + err.msg)
+		return 1
+	}
+	return 0
+}

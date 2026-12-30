@@ -1,0 +1,4 @@
+fn f(n int) {
+	for x in n {
+	}
+}

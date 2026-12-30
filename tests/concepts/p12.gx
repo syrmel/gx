@@ -1,0 +1,10 @@
+struct P { items []int }
+fn inc(mut p &int) { *p = *p + 1 }
+fn bump(mut hp &P) {
+	inc(&hp.items[0])
+}
+fn main() {
+	mut p := P{items: [1, 2]}
+	bump(&p)
+	println("${p.items[0]}")
+}

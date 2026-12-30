@@ -1,0 +1,12 @@
+// dx: take gives a list's elements as a view and leaves it empty
+fn words() []string {
+	mut out := list[string]{}
+	out.push("a")
+	out.push("b")
+	return out.take()
+}
+fn main() {
+	ws := words()
+	println("${ws.len} ${ws[1]}")
+}
+// out: 2 b

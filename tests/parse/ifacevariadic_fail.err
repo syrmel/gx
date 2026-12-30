@@ -1,0 +1,1 @@
+tests/parse/ifacevariadic_fail.gx:2:2: error: interface method m can't be variadic [E0057]

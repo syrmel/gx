@@ -1,0 +1,1 @@
+tests/run/decimaldiv_panic.gx:4: panic: decimal division by zero

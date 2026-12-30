@@ -1,0 +1,7 @@
+(root
+  (fn f () void (block
+    (let a (array nil 1 2 3))
+    (let b (array string))
+    (let c (array nil "x" "y"))
+    (call (. a push) 4)
+    (let n (. (slice a 1 nil) len)))))

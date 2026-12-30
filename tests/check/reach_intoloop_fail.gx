@@ -1,0 +1,57 @@
+// an older node held by structs in a slice made in the pool, given to an into parameter, and a value made in the pool stored through it
+// (a probe of 2026-11-10: the store is checked against what the memory may
+// be, not against the name it is reached by)
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+enum E {
+	Nothing
+	Has { n &Node }
+}
+
+fn rename(into n &Node, i int) {
+	n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn addkid(into n &Node, i int) {
+	n.kids.push("kid ${i} made in the pool, long enough to see")
+}
+
+fn get(w &Wrap) &Node {
+	return w.n
+}
+
+fn first(xs []&Node) &Node {
+	return xs[0]
+}
+
+fn set(mut n &Node, keep s string) {
+	n.name = s
+}
+
+fn show(n &Node) {
+	println(n.name)
+	for x in n.kids {
+		println(x)
+	}
+}
+
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	for i in 0..3 {
+		pool {
+			mut w := Wrap{n: node}
+			mut ws := [w]
+			for mut x in ws {
+				addkid(x.n, i)
+			}
+		}
+	}
+	show(node)
+}

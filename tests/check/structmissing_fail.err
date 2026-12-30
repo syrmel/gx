@@ -1,0 +1,1 @@
+tests/check/structmissing_fail.gx:6:7: error: missing field 'y' in P literal [E1227]

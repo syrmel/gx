@@ -1,0 +1,61 @@
+struct Point {
+	x int
+	y int
+}
+
+struct Line {
+	a Point
+	b Point
+	name string
+}
+
+struct Counter {
+	n int
+}
+
+fn len2(l Line) int {
+	dx := l.b.x - l.a.x
+	dy := l.b.y - l.a.y
+	return dx * dx + dy * dy
+}
+
+fn moved(p Point, dx int) Point {
+	return Point{x: p.x + dx, y: p.y}
+}
+
+fn bump(mut c &Counter) int {
+	c.n += 1
+	return c.n
+}
+
+fn find_point(want int) ?Point {
+	if want < 0 {
+		return none
+	}
+	return Point{x: want, y: want * 2}
+}
+
+fn main() {
+	mut l := Line{a: Point{x: 1, y: 2}, b: Point{x: 4, y: 6}, name: "diag"}
+	println("len2=${len2(l)} name=${l.name}")
+	l.b.x = 7
+	p := &l
+	p.a.y = 3
+	p.name += "!"
+	println("a=(${l.a.x},${l.a.y}) b=(${l.b.x},${l.b.y}) name=${l.name}")
+	m := moved(l.a, 10)
+	println("moved=(${m.x},${m.y}) orig=(${l.a.x},${l.a.y})")
+	copy := l
+	l.a.x = 100
+	println("copy.a.x=${copy.a.x} l.a.x=${l.a.x}")
+	mut c := Counter{n: 0}
+	r := c.n + bump(&c)
+	println("r=${r} c.n=${c.n}")
+	q := find_point(5) or { Point{x: -1, y: -1} }
+	z := find_point(-1) or { Point{x: -1, y: -1} }
+	println("q=(${q.x},${q.y}) z=(${z.x},${z.y})")
+	if (Point{x: 1, y: 1}).x == 1 {
+		println("literal in condition")
+	}
+	println("len=${l.name.len}")
+}

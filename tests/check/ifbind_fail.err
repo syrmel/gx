@@ -1,0 +1,4 @@
+tests/check/ifbind_fail.gx:9:10: error: if v := ... needs an option (?T), got int [E1324]
+tests/check/ifbind_fail.gx:15:10: error: if v := ... needs an option (?T), got int [E1324]
+tests/check/ifbind_fail.gx:22:5: error: 'v' would hide the variable declared at 21:2 (no shadowing in G: rename one) [E1009]
+tests/check/ifbind_fail.gx:29:13: error: undefined: w [E1105]

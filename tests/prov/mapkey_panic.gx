@@ -1,0 +1,24 @@
+// gxc -P: C writes a pool pointer through &held (a pointer it is given), past the checker: making it a key of a map outside the
+// pool panics (pointer keys are stored as they are)
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Node {
+	name string
+}
+
+fn main() {
+	mut outer := &Node{name: "outer"}
+	mut seen := map[&Node]bool{}
+	mut held := outer
+	pool {
+		p := &Node{name: "pool"}
+		mut raw := []u8.zero(64)
+		C.put(&held, raw.cptr())
+		seen[held] = true
+		println(p.name)
+	}
+	println("not reached")
+}

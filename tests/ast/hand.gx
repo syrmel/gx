@@ -1,0 +1,8 @@
+#include <stdio.h>
+fn C.printf(fmt &C.char, ...) int
+fn main() {
+	mut n := 0x2a
+	if n >= 43 && !false { C.printf("%d\n", n) } else { n += 1 }
+	for i in 0..10 { n++ }
+	return
+}

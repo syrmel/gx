@@ -1,0 +1,11 @@
+# a use of a name made in a pool is a copy made in the pool: an outer owner copies it again (3.20)
+# expect: ok
+# fault-under: owner-nocopy-store
+fn main() {
+    let o = new P_Str{}
+    pool {
+        let x = o.e
+        o.add(x)
+    }
+    let r = o[1]
+}

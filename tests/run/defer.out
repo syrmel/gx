@@ -1,0 +1,29 @@
+scoped: 1
+scoped: 2
+scoped: 3 (first defer, runs last)
+early: deferred
+early returned 10
+early: fell through
+early: deferred
+early returned 0
+counter returned 5, now 6
+loop: body 0
+loop: end of iteration 0
+loop: end of iteration 1
+loop: body 2
+loop: end of iteration 2
+find: cleanup
+find: cleanup
+sum: cleanup
+sum failed: not found
+nested: in block
+nested: inner
+nested: after block
+nested: outer
+find: cleanup
+with_or: handling
+with_or: or-block defer
+with_or returned -1
+in_defer_loop: body
+defer loop 0
+defer loop 1

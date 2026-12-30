@@ -1,0 +1,1 @@
+tests/check/deferbreak_fail.gx:4:4: error: cannot break out of a deferred statement [E1327]

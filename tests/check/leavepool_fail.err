@@ -1,0 +1,1 @@
+tests/check/leavepool_fail.gx:10:39: error: cannot return a pointer into this pool ('p'): its memory is freed when the pool ends (allocate outside the pool) (sentence 2: nothing points at a home that dies sooner) [E2034]

@@ -1,0 +1,6 @@
+fn main() {
+	for {
+		line := read_line() or { break }
+		println(line)
+	}
+}

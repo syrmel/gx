@@ -1,0 +1,1 @@
+tests/check/enumdup_fail.gx:1:13: error: duplicate variant 'A' [E1400]

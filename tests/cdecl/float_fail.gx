@@ -1,0 +1,11 @@
+// a double in C, declared i64: same size, but floating point
+C {
+	struct point { double x; };
+}
+
+struct C.point {
+	x i64
+}
+
+fn main() {
+}

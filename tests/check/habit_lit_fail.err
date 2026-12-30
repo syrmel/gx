@@ -1,0 +1,1 @@
+tests/check/habit_lit_fail.gx:8:7: error: expected '}', got newline (each field of a literal ends with a comma, the last one too when the '}' is on a line of its own) [E0084]

@@ -1,0 +1,1 @@
+tests/check/habit_args_fail.gx:2:11: error: undefined: args (since 0.43.0 it is os.args(): import "lib/os.gx") [E1105]

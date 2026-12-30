@@ -1,0 +1,35 @@
+struct Point {
+	x int
+	y int
+}
+
+struct Line {
+	a Point
+	b Point
+	name string
+}
+
+struct Node {
+	val int
+	next &Node
+}
+
+fn len2(l Line) int {
+	dx := l.b.x - l.a.x
+	dy := l.b.y - l.a.y
+	return dx * dx + dy * dy
+}
+
+fn origin() ?Point {
+	return Point{x: 0, y: 0}
+}
+
+fn main() {
+	mut l := Line{a: Point{x: 1, y: 2}, b: Point{x: 4, y: 6}, name: "diag"}
+	l.b.x = 7
+	p := &l
+	p.a.y = 3
+	d := len2(l)
+	o := origin() or { Point{x: -1, y: -1} }
+	println(l.name)
+}

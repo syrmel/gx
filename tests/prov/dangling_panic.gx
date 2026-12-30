@@ -1,0 +1,24 @@
+// gxc -P with GX_POOL_DEBUG=1: C writes a pool pointer through &held, past the checker; once the pool
+// has ended, storing it anywhere panics
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Box {
+	s string
+}
+
+fn main() {
+	mut first := &Box{s: "first"}
+	mut held := first
+	pool {
+		inner := &Box{s: "inner"}
+		held = first
+		mut raw := []u8.zero(64)
+		C.put(&held, raw.cptr())
+		println(inner.s)
+	}
+	again := held
+	println(again.s)
+}

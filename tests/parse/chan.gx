@@ -1,0 +1,8 @@
+fn f(c chan[int]) {
+	c.send(1) or {}
+}
+
+fn main() {
+	c := chan[string](4)
+	c.close()
+}

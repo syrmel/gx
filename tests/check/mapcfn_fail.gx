@@ -1,0 +1,1 @@
+fn C.f(m map[string]i32)

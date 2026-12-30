@@ -1,0 +1,55 @@
+// s.cstr() and b.cptr() point into G memory: string(p) / cview(p, n)
+// of them is as young as that memory (milestone 19 fix)
+struct Box { s string }
+
+fn direct() {
+	mut out := ""
+	pool {
+		mut b := list[u8]{}
+		b.extend("pool bytes")
+		b.push(0)
+		out = string(b.cptr())
+	}
+	println(out)
+}
+
+fn through_locals() {
+	mut v := ""
+	pool {
+		s := "made ${v.len} here"
+		mut p := "static".cstr()
+		p = s.cstr()
+		q := p
+		v = cview(q, 3)
+	}
+	println(v)
+}
+
+fn put(into b &Box, keep mut p &C.char) {
+	b.s = string(p)
+}
+
+fn through_a_call() {
+	mut bx := &Box{s: ""}
+	pool {
+		mut buf := list[u8]{}
+		buf.push(0)
+		put(bx, buf.cptr())
+	}
+	println(bx.s)
+}
+
+fn fine() {
+	mut out := ""
+	pool {
+		out = string("a literal".cstr())
+	}
+	println(out)
+}
+
+fn main() {
+	direct()
+	through_locals()
+	through_a_call()
+	fine()
+}

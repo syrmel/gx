@@ -1,0 +1,11 @@
+// a struct in a constant table holds constants in every field
+struct S {
+	n int
+}
+fn f() int {
+	return 3
+}
+const T = [S{n: 1}, S{n: f()}]
+fn main() {
+	println("${T.len}")
+}

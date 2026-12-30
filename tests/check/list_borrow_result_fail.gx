@@ -1,0 +1,10 @@
+// a call's result that may view the list borrows it too
+fn rest(mut xs []int) []int {
+	return xs[1..]
+}
+fn main() {
+	mut l := list[int]{1, 2}
+	v := rest(l)
+	l.push(3)
+	println("${v.len}")
+}

@@ -1,0 +1,6 @@
+tests/check/explicit_fail.gx:15:7: error: make takes 1 type argument [E1361]
+tests/check/explicit_fail.gx:16:12: error: make is generic: its brackets hold type arguments [E1037]
+tests/check/explicit_fail.gx:17:7: error: plain is not generic: it takes no type arguments (or indexes) [E1035]
+tests/check/explicit_fail.gx:18:7: error: pair's type parameter K must be key, but f64 isn't [E1358]
+tests/check/explicit_fail.gx:19:7: error: pair as a value needs all 2 type arguments [E1363]
+tests/check/explicit_fail.gx:20:7: error: generic function make needs its type arguments to be a value: make[...] [E1362]

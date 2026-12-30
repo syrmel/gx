@@ -1,0 +1,10 @@
+fn parse_digit(c u8) !int {
+	if c < '0' || c > '9' {
+		return error("not a digit: ${c}")
+	}
+	return int(c - '0')
+}
+
+fn main() {
+	m := parse_digit('x') or { panic("fatal: " + err.msg) }
+}

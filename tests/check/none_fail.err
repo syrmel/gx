@@ -1,0 +1,1 @@
+tests/check/none_fail.gx:2:9: error: none can only be returned from a function returning ?T or !?T [E1299]

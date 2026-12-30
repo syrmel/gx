@@ -1,0 +1,4 @@
+(root
+  (fn f () void (block
+    (pool (block
+      (let x (call lift "a")))))))

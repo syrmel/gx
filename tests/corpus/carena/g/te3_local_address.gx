@@ -1,0 +1,15 @@
+// a host variable that is a local of the function that binds it (te_bugs.c,
+// BUG=3)
+struct Num {
+	v f64
+}
+
+fn bind_x() &Num {
+	mut x := Num{v: 2.0}
+	return &x // BUG
+}
+
+fn main() {
+	x := bind_x()
+	println(x.v)
+}

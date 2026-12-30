@@ -1,0 +1,4 @@
+fn main() {
+	s := "ab"
+	print(s.trimm())
+}

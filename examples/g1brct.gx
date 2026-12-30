@@ -1,0 +1,148 @@
+// g1brct: g1brc on threads (parallel) instead of processes: each worker
+// returns its map of stats as it is (no text in between), read in place by
+// the caller. Lines "Station;-12.3" in, the min, mean and max per station
+// out, sorted by name:
+//   {Abha=-23.0/18.0/59.2, Abidjan=-16.2/26.0/67.3, ...}
+//
+//   g1brct [-j WORKERS] FILE
+//
+// The file is mapped, not read (lib/mmap); each of WORKERS threads (one per
+// core by default) scans the lines that start in its share of the file and
+// returns its stats; the caller merges the maps.
+// Temperatures are kept in tenths, as integers, so the output is exact; the
+// mean rounds half up, like the challenge's reference (Java's Math.round).
+// 100M rows on 24 cores: 0.36 s (examples/g1brcgen.gx makes test data).
+import "lib/flag.gx"
+import "lib/mmap.gx"
+import "lib/os.gx"
+
+struct Stat {
+	min int
+	max int
+	sum i64
+	n i64
+}
+
+fn merge(mut m map[string]Stat, name string, s Stat) {
+	old := m.get(name) or {
+		m[name] = s
+		return
+	}
+	m[name] = Stat{
+		min: if s.min < old.min { s.min } else { old.min },
+		max: if s.max > old.max { s.max } else { old.max },
+		sum: old.sum + s.sum,
+		n: old.n + s.n,
+	}
+}
+
+// the start of the first line at or after byte at
+fn line_start(data string, p int) int {
+	for p > 0 && p < data.len && data[p - 1] != '\n' {
+		p++
+	}
+	return p
+}
+
+// worker i of n: stats for the lines that start in its share
+fn work(data string, i int, n int) map[string]Stat {
+	share := data.len / n
+	lo := line_start(data, share * i)
+	hi := if i == n - 1 { data.len } else { line_start(data, share * (i + 1)) }
+	mut m := map[string]&Stat{} // pointers: one lookup per line, updated in place
+	mut pos := lo
+	for pos < hi {
+		rest := data[pos..]
+		semi := rest.index(";") or { break }
+		name := rest[..semi]
+		mut j := semi + 1
+		neg := j < rest.len && rest[j] == '-'
+		if neg {
+			j++
+		}
+		mut t := 0
+		for j < rest.len && rest[j] != '\n' {
+			if rest[j] != '.' {
+				t = t * 10 + int(rest[j] - '0')
+			}
+			j++
+		}
+		if neg {
+			t = -t
+		}
+		mut s := m.get(name) or {
+			mut x := &Stat{min: t, max: t, sum: 0, n: 0}
+			m[name] = x
+			x
+		}
+		if t < s.min {
+			s.min = t
+		}
+		if t > s.max {
+			s.max = t
+		}
+		s.sum += t
+		s.n++
+		pos += j + 1
+	}
+	mut out := map[string]Stat{}
+	for name, s in m {
+		out[name] = *s
+	}
+	return out
+}
+
+// tenths as text: -123 -> "-12.3", -4 -> "-0.4"
+fn tenths(t i64) string {
+	a := if t < 0 { -t } else { t }
+	return "${if t < 0 { "-" } else { "" }}${a / 10}.${a % 10}"
+}
+
+// floor(sum / n + 0.5) for n > 0: the mean in tenths, rounded half up
+fn mean(sum i64, n i64) i64 {
+	num := 2 * sum + n
+	den := 2 * n
+	q := num / den
+	return if num % den != 0 && num < 0 { q - 1 } else { q }
+}
+
+fn usage() int {
+	eprintln("usage: g1brct [-j WORKERS] FILE")
+	return 2
+}
+
+fn main() int {
+	p := flag.parse([flag.Opt{short: 'j', long: "", arg: flag.REQUIRED}], os.args()) or { return usage() }
+	mut workers := os.cpus()
+	for o in p.opts {
+		workers = o.value.parse_int() or { return usage() }
+	}
+	if p.args.len != 1 || workers < 1 {
+		return usage()
+	}
+	path := p.args[0]
+	data := mmap.file(path) or {
+		eprintln("g1brct: " + err.msg)
+		return 1
+	}
+	mut m := map[string]Stat{}
+	for part in parallel(workers, bind(work, data)) {
+		for name, s in part {
+			merge(m, name, s)
+		}
+	}
+	mut names := m.keys()
+	names.sort()
+	mut out := list[u8]{}
+	out.extend("{")
+	for i, name in names {
+		s := m[name]
+		if i > 0 {
+			out.extend(", ")
+		}
+		out.extend("${name}=${tenths(s.min)}/${tenths(mean(s.sum, s.n))}/${tenths(s.max)}")
+	}
+	out.extend("}")
+	println(out)
+	return 0
+}

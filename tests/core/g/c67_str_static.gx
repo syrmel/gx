@@ -1,0 +1,28 @@
+// c67: a literal is static: stored, kept and returned anywhere
+// expect: ok
+
+struct T {
+	s string
+	x int
+}
+
+fn put(mut o &T, keep s string) {
+	o.s = s
+}
+
+fn name(s string) string {
+	return "n"
+}
+
+fn main() {
+	mut o := &T{s: "", x: 0}
+	pool {
+		o.s = "a"
+		put(o, "b")
+		mut p := &T{s: o.s, x: 0}
+		put(p, o.s)
+		put(p, "f${1}")
+		p.s = name("f${2}")
+		println(p.s + o.s)
+	}
+}

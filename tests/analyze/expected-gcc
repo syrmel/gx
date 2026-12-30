@@ -1,0 +1,20 @@
+# gcc -fanalyzer over the C gxc writes for every program (ANALYZER=gcc
+# tests/analyze.sh, make check-analyze-gcc), reviewed: each finding with its
+# reason. A new one, or one gone, fails. (Reviewed 2026-11-08; gcc 14.2.
+# First run: lib/proc.gx's pipe helper returned errno, which the analyzer
+# allows to be 0 with the descriptors unset: it returns EIO then, fixed.)
+
+# Not a defect: the arena's invariant (next is NULL only while left is 0, so
+# the first allocation takes gxr_alloc_chunk's path and never returns a NULL
+# next) is one the analyzer can't see, so it follows a NULL next into the
+# memcpy that fills the new string. Each of the four is gxr_alloc's result.
+runtime gxr_place_str: use of NULL 'd' where non-null expected [CWE-476] [-Wanalyzer-null-argument]
+runtime gxr_str_buf: use of NULL 'p' where non-null expected [CWE-476] [-Wanalyzer-null-argument]
+runtime gxr_str_from_cn: use of NULL 's' where non-null expected [CWE-476] [-Wanalyzer-null-argument]
+runtime gxr_str_join: use of NULL 'p' where non-null expected [CWE-476] [-Wanalyzer-null-argument]
+runtime gxr_zero_u8: use of NULL 's.ptr' where non-null expected [CWE-476] [-Wanalyzer-null-argument]
+# (the same, 2026-11-30: gxr_zero_u8 memsets gxr_alloc's result; lib/io.gx's read_file calls it since 0.43.0)
+
+# True, and meant (2026-11-28): fdgrow's pipes are never closed. The test is
+# about waiting on descriptors and holds them until it exits.
+tests/run/fdgrow.gx:18: leak of file descriptor [CWE-775] [-Wanalyzer-fd-leak]

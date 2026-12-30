@@ -1,0 +1,31 @@
+// SIGTERM stops every server: the one serving, and one served after it came
+// (a thread whose server starts late, as in cores.gx, would otherwise serve
+// forever). The signal comes while a taskgroup is open (with none open it
+// has the system's action: tests/signals.sh).
+import "lib/http.gx"
+#include <signal.h>
+#include <unistd.h>
+
+fn C.getpid() i32
+fn C.kill(pid i32, sig i32) i32
+const C.SIGTERM i32
+
+fn handle(mut req &http.Request) {
+	req.reply(200, "text/plain", "late")
+}
+
+fn signal_soon() {
+	sleep(20) or { return }
+	C.kill(C.getpid(), C.SIGTERM)
+}
+
+fn main() {
+	mut first := http.listen(0) or { return }
+	mut late := http.listen(0) or { return }
+	taskgroup {
+		spawn signal_soon()
+		http.serve(first, handle) // stops when the signal comes
+	}
+	http.serve(late, handle) // cancelled from the start: returns at once
+	println("both stopped")
+}

@@ -1,0 +1,398 @@
+// microtar, ported from rxi/microtar's src/microtar.c and src/microtar.h
+// (tests/corpus/SOURCES), in the original's order.
+//
+// Copyright (c) 2017 rxi
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+import "lib/io.gx"
+
+// a failure is an Error of kind Custom with one of these codes
+pub const ESUCCESS = 0
+pub const EFAILURE = -1
+pub const EOPENFAIL = -2
+pub const EREADFAIL = -3
+pub const EWRITEFAIL = -4
+pub const ESEEKFAIL = -5
+pub const EBADCHKSUM = -6
+pub const ENULLRECORD = -7
+pub const ENOTFOUND = -8
+
+pub const TREG u32 = '0'
+pub const TLNK u32 = '1'
+pub const TSYM u32 = '2'
+pub const TCHR u32 = '3'
+pub const TBLK u32 = '4'
+pub const TDIR u32 = '5'
+pub const TFIFO u32 = '6'
+
+pub struct Header {
+	mode u32
+	owner u32
+	size u32
+	mtime u32
+	kind u32
+	name string
+	linkname string
+}
+
+pub fn header() Header {
+	return Header{mode: 0, owner: 0, size: 0, mtime: 0, kind: 0, name: "", linkname: ""}
+}
+
+// the original's function pointers; its stream is what each is bound to
+pub struct Tar {
+	read fn(mut []u8) !
+	write fn(string) !
+	seek fn(u32) !
+	close fn() !
+	pos u32
+	remaining_data u32
+	last_header u32
+}
+
+// the raw header: 512 bytes, and where its fields start
+const RAW = 512
+const NAME = 0
+const MODE = 100
+const OWNER = 108
+const SIZE = 124
+const MTIME = 136
+const CHECKSUM = 148
+const TYPE = 156
+const LINKNAME = 157
+const TEXT = 100 // a name's room in the original's header, its NUL included
+
+fn fail(code int) Error {
+	return error(ErrorKind.Custom, code, strerror(code))
+}
+
+fn round_up(n u32, incr u32) u32 {
+	return n +% (incr - n % incr) % incr
+}
+
+fn checksum(rh []u8) u32 {
+	mut res := u32(256)
+	for i in 0..CHECKSUM {
+		res += u32(rh[i])
+	}
+	for i in TYPE..RAW {
+		res += u32(rh[i])
+	}
+	return res
+}
+
+fn tread(mut tar &Tar, mut data []u8) ! {
+	tar.pos +%= u32(data.len)
+	tar.read(data)?
+}
+
+fn twrite(mut tar &Tar, data string) ! {
+	tar.pos +%= u32(data.len)
+	tar.write(data)?
+}
+
+fn write_null_bytes(mut tar &Tar, n int) ! {
+	for _ in 0..n {
+		twrite(tar, "\0")?
+	}
+}
+
+// sscanf's "%o" into an unsigned: white space, a sign, octal digits; none if
+// there is no digit. Too large for 64 bits gives all ones, as glibc does.
+fn octal(rh []u8, off int) ?u32 {
+	mut i := off
+	for i < rh.len && (rh[i] == ' ' || rh[i] >= 9 && rh[i] <= 13) {
+		i++
+	}
+	mut neg := false
+	if i < rh.len && (rh[i] == '+' || rh[i] == '-') {
+		neg = rh[i] == '-'
+		i++
+	}
+	mut v := u64(0)
+	mut over := false
+	mut digits := 0
+	for i < rh.len && rh[i] >= '0' && rh[i] <= '7' {
+		if v >> 61 != 0 {
+			over = true
+		}
+		v = v << 3 | u64(rh[i] - '0')
+		digits++
+		i++
+	}
+	if digits == 0 {
+		return none
+	}
+	if over {
+		return u32%(-1)
+	}
+	if neg {
+		v = -%v
+	}
+	return u32%(v)
+}
+
+// the string at off, up to its NUL
+fn text(rh []u8, off int) !string {
+	mut end := off
+	for end < rh.len && rh[end] != 0 {
+		end++
+	}
+	if end == rh.len || end - off >= TEXT {
+		return error(fail(EFAILURE))
+	}
+	return string(rh[off..end])
+}
+
+fn raw_to_header(into h &Header, rh []u8) ! {
+	// If the checksum starts with a null byte we assume the record is NULL
+	if rh[CHECKSUM] == 0 {
+		return error(fail(ENULLRECORD))
+	}
+
+	// Build and compare checksum
+	chksum1 := checksum(rh)
+	chksum2 := octal(rh, CHECKSUM) or { u32(0) }
+	if chksum1 != chksum2 {
+		return error(fail(EBADCHKSUM))
+	}
+
+	// Load raw header into header struct; a field without digits is left
+	if v := octal(rh, MODE) {
+		h.mode = v
+	}
+	if v := octal(rh, OWNER) {
+		h.owner = v
+	}
+	if v := octal(rh, SIZE) {
+		h.size = v
+	}
+	if v := octal(rh, MTIME) {
+		h.mtime = v
+	}
+	// the original's char is signed here (x86)
+	h.kind = u32%(i8%(rh[TYPE]))
+	h.name = text(rh, NAME)?
+	h.linkname = text(rh, LINKNAME)?
+}
+
+fn put(mut rh []u8, off int, s string) {
+	for i in 0..s.len {
+		rh[off + i] = s[i]
+	}
+	rh[off + s.len] = 0
+}
+
+fn header_to_raw(mut rh []u8, h &Header) ! {
+	if h.name.len >= TEXT || h.linkname.len >= TEXT {
+		return error(fail(EFAILURE))
+	}
+
+	// Load header into raw header
+	put(rh, MODE, "${h.mode:o}")
+	put(rh, OWNER, "${h.owner:o}")
+	put(rh, SIZE, "${h.size:o}")
+	put(rh, MTIME, "${h.mtime:o}")
+	rh[TYPE] = u8%(if h.kind != 0 { h.kind } else { TREG })
+	put(rh, NAME, h.name)
+	put(rh, LINKNAME, h.linkname)
+
+	// Calculate and write checksum
+	chksum := checksum(rh)
+	put(rh, CHECKSUM, "${chksum:06o}")
+	rh[CHECKSUM + 7] = ' '
+}
+
+pub fn strerror(err int) string {
+	return match err {
+		ESUCCESS { "success" }
+		EFAILURE { "failure" }
+		EOPENFAIL { "could not open" }
+		EREADFAIL { "could not read" }
+		EWRITEFAIL { "could not write" }
+		ESEEKFAIL { "could not seek" }
+		EBADCHKSUM { "bad checksum" }
+		ENULLRECORD { "null record" }
+		ENOTFOUND { "file not found" }
+		else { "unknown error" }
+	}
+}
+
+fn file_write(f io.File, data string) ! {
+	f.write(data) or { return error(fail(EWRITEFAIL)) }
+}
+
+fn file_read(f io.File, mut data []u8) ! {
+	mut done := 0
+	for done < data.len {
+		n := f.read(data[done..]) or { return error(fail(EREADFAIL)) }
+		if n == 0 {
+			return error(fail(EREADFAIL))
+		}
+		done += n
+	}
+}
+
+fn file_seek(f io.File, offset u32) ! {
+	f.seek(int(offset)) or { return error(fail(ESEEKFAIL)) }
+}
+
+fn file_close(f io.File) ! {
+	f.close() or {}
+}
+
+pub fn open(filename string, mode string) !&Tar {
+	// Assure mode is always binary; open file
+	f := (if mode.contains("a") {
+		io.append(filename)
+	} else if mode.contains("w") {
+		io.create(filename)
+	} else if mode.contains("r") {
+		io.open(filename)
+	} else {
+		return error(fail(EOPENFAIL))
+	}) or { return error(fail(EOPENFAIL)) }
+
+	// Init tar struct and functions
+	mut tar := &Tar{read: bind(file_read, f), write: bind(file_write, f), seek: bind(file_seek, f), close: bind(file_close, f), pos: 0, remaining_data: 0, last_header: 0}
+
+	// Read first header to check it is valid if mode is `r`
+	if !mode.contains("a") && !mode.contains("w") {
+		mut h := header()
+		read_header(tar, &h) or {
+			close(tar)?
+			return error(err)
+		}
+	}
+	return tar
+}
+
+pub fn close(tar &Tar) ! {
+	tar.close()?
+}
+
+pub fn seek(mut tar &Tar, pos u32) ! {
+	tar.pos = pos
+	tar.seek(pos)?
+}
+
+pub fn rewind(mut tar &Tar) ! {
+	tar.remaining_data = 0
+	tar.last_header = 0
+	seek(tar, 0)?
+}
+
+pub fn next(mut tar &Tar) ! {
+	// Load header
+	mut h := header()
+	read_header(tar, &h)?
+	// Seek to next record
+	n := round_up(h.size, 512) +% u32(RAW)
+	seek(tar, tar.pos +% n)?
+}
+
+pub fn find(mut tar &Tar, name string, into h &Header) ! {
+	// Start at beginning
+	rewind(tar)?
+	// Iterate all files until we hit an error or find the file
+	mut found := header()
+	for {
+		read_header(tar, &found) or {
+			if err.code == ENULLRECORD {
+				return error(fail(ENOTFOUND))
+			}
+			return error(err)
+		}
+		if found.name == name {
+			*h = found
+			return
+		}
+		next(tar) or {}
+	}
+}
+
+pub fn read_header(mut tar &Tar, into h &Header) ! {
+	// Save header position
+	tar.last_header = tar.pos
+	// Read raw header
+	mut rh := []u8.zero(RAW)
+	tread(tar, rh)?
+	// Seek back to start of header
+	seek(tar, tar.last_header)?
+	// Load raw header into header struct and return
+	raw_to_header(h, rh)?
+}
+
+pub fn read_data(mut tar &Tar, mut ptr []u8) ! {
+	// If we have no remaining data then this is the first read, we get the
+	// size, set the remaining data and seek to the beginning of the data
+	if tar.remaining_data == 0 {
+		mut h := header()
+		// Read header
+		read_header(tar, &h)?
+		// Seek past header and init remaining data
+		seek(tar, tar.pos +% u32(RAW))?
+		tar.remaining_data = h.size
+	}
+	// Read data
+	tread(tar, ptr)?
+	tar.remaining_data -%= u32(ptr.len)
+	// If there is no remaining data we've finished reading and seek back to
+	// the header
+	if tar.remaining_data == 0 {
+		seek(tar, tar.last_header)?
+	}
+}
+
+pub fn write_header(mut tar &Tar, h &Header) ! {
+	// Build raw header and write
+	mut rh := []u8.zero(RAW)
+	header_to_raw(rh, h)?
+	tar.remaining_data = h.size
+	twrite(tar, string(rh))?
+}
+
+pub fn write_file_header(mut tar &Tar, name string, size u32) ! {
+	// Build header
+	h := Header{mode: 0o664, owner: 0, size: size, mtime: 0, kind: TREG, name: name, linkname: ""}
+	// Write header
+	write_header(tar, &h)?
+}
+
+pub fn write_dir_header(mut tar &Tar, name string) ! {
+	// Build header
+	h := Header{mode: 0o775, owner: 0, size: 0, mtime: 0, kind: TDIR, name: name, linkname: ""}
+	// Write header
+	write_header(tar, &h)?
+}
+
+pub fn write_data(mut tar &Tar, data string) ! {
+	// Write data
+	twrite(tar, data)?
+	tar.remaining_data -%= u32(data.len)
+	// Write padding if we've written all the data for this file
+	if tar.remaining_data == 0 {
+		write_null_bytes(tar, int(round_up(tar.pos, 512) -% tar.pos))?
+	}
+}
+
+pub fn finalize(mut tar &Tar) ! {
+	// Write two NULL records
+	write_null_bytes(tar, RAW * 2)?
+}

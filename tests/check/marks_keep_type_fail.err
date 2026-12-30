@@ -1,0 +1,4 @@
+tests/check/marks_keep_type_fail.gx:18:16: error: &Log doesn't fit Sink: its method put keeps or returns a parameter Sink's put doesn't mark keep [E1110]
+tests/check/marks_keep_type_fail.gx:6:31: note: 's' isn't keep, in interface method put: declare it so if a type that fits may need it (gx fix writes it)
+tests/check/marks_keep_type_fail.gx:20:6: error: cannot use fn(mut &Log, keep string) as fn(mut &Log, string) in argument to use [E1087]
+tests/check/marks_keep_type_fail.gx:20:6: note: the type asked for lacks marks this function has: where it is declared, write fn(mut &Log, keep string) (by hand: gx fix doesn't change a type)

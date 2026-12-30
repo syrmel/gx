@@ -1,0 +1,1 @@
+tests/check/fnbuiltin_fail.gx:2:7: error: builtin println used as a value; call it [E1236]

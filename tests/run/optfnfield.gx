@@ -1,0 +1,147 @@
+// An optional function in a struct field, an enum variant's payload and
+// containers of them: the field's function type is a twin of the emitted one
+// (nowait, marked), and gxc defined its option twice, so cc refused the C.
+//
+
+struct W {
+	n int
+}
+
+struct S {
+	a ?fn() string
+	b ?fn(int) int
+	c ?fn(mut &W)
+	d ?nowait fn() int
+	e []?fn(int) int
+	m map[string]?fn(int) int
+}
+
+enum V {
+	Nothing
+	One { f ?fn(int) int }
+	Flag { b ?bool }
+}
+
+struct G[T] { f T }
+
+interface Src {
+	fn get() ?fn() string
+}
+
+struct K {
+	n int
+}
+
+fn (k &K) get() ?fn() string { return hi }
+
+fn hi() string { return "hi" }
+fn twice(x int) int { return x * 2 }
+fn bump(mut w &W) { w.n += 1 }
+nowait fn seven() int { return 7 }
+
+fn mk() !fn() string { return hi }
+
+fn call(s Src) string {
+	if f := s.get() {
+		return f()
+	}
+	return "no"
+}
+
+fn main() {
+	mut m := map[string]?fn(int) int{}
+	m["t"] = twice
+	s := S{a: hi, b: twice, c: bump, d: seven, e: [?fn(int) int(none), twice], m: m}
+	if f := s.a {
+		println(f())
+	}
+	if f := s.b {
+		println(f(21))
+	}
+	mut w := &W{n: 0}
+	if f := s.c {
+		f(w)
+	}
+	println(w.n)
+	if f := s.d {
+		println(f())
+	}
+	for o in s.e {
+		if f := o {
+			println(f(2))
+		} else {
+			println("none")
+		}
+	}
+	if f := s.m["t"] {
+		println(f(5))
+	}
+	r := mk() or { hi }
+	println(r())
+	for v in [V.One{f: twice}, V.Flag{b: true}, V.Nothing] {
+		match v {
+			One(o) {
+				if f := o.f {
+					println(f(8))
+				}
+			}
+			Flag(x) { println(x.b or { false }) }
+			Nothing { println("nothing") }
+		}
+	}
+	g := G[?fn(int) int]{f: twice}
+	if f := g.f {
+		println(f(50))
+	}
+	println(call(Src(&K{n: 0})))
+	containers()
+}
+
+struct Row {
+	b ?fn(int) int
+	n ?nowait fn() int
+	o ??fn(int) int
+}
+
+enum U {
+	Empty
+	Deep { f ??fn(int) int }
+}
+
+fn run(s Row) int {
+	if f := s.b {
+		return f(4)
+	}
+	return 0
+}
+
+fn show(s Row) {
+	println(run(s))
+}
+
+fn containers() {
+	s := Row{b: twice, n: seven, o: none}
+	mut l := list([s])
+	l.push(s)
+	mut m2 := map[string]Row{}
+	m2["a"] = s
+	println(run(l[1]))
+	if x := m2.get("a") {
+		println(run(x))
+	}
+	taskgroup {
+		spawn show(s)
+	}
+	println(l.len)
+	v := U.Deep{f: none}
+	match v {
+		Deep(x) {
+			if i := x.f {
+				println("some")
+			} else {
+				println("none")
+			}
+		}
+		Empty { println("empty") }
+	}
+}

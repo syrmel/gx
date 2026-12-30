@@ -1,0 +1,20 @@
+# elements added to a list made in the pool, read back by index; and a list of leaves passed to an
+# into function inside the pool
+# expect: ok
+fn fill(into c &L_Leaf) {
+    c.add(new Leaf{})
+    c.add(new Leaf{})
+}
+fn main() {
+    pool {
+        let l = new L_N{e=nil}
+        let a = new N{}
+        l.add(a)
+        l.add(new N{})
+        let y = l[1]
+        let z = l.e
+        let ls = new L_Leaf{e=nil}
+        fill(ls)
+        let q = ls[2]
+    }
+}

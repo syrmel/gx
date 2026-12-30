@@ -1,0 +1,19 @@
+# a literal is static: it may be stored anywhere, kept, and returned, and a keep string may come from older memory
+# expect: ok
+fn put(mut o &T, keep s str) {
+    o.s = s
+}
+fn name(s str) str {
+    return "n"
+}
+fn main() {
+    let o = new T{}
+    pool {
+        o.s = "a"
+        put(o, "b")
+        let p = new T{s=o.s}
+        put(p, o.s)
+        put(p, fresh())
+        p.s = name(fresh())
+    }
+}

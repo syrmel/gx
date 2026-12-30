@@ -1,0 +1,13 @@
+// m.get(k) through a read-only view gives the value read-only
+struct Hub { rooms map[string][]int }
+
+fn count(h &Hub, k string) int {
+	xs := h.rooms.get(k) or { return 0 }
+	return xs.len + xs[0]
+}
+
+fn main() {
+	mut h := &Hub{rooms: map[string][]int{}}
+	h.rooms["a"] = [10, 2, 3]
+	println("${count(h, "a")} ${count(h, "b")}")
+}

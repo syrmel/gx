@@ -1,0 +1,14 @@
+// a blocks call is a wait: other tasks run while a pool thread makes it
+C {
+	static int slow(int ms) { return ms; }
+}
+
+blocks fn C.slow(ms i32) i32
+
+nowait fn quick() int {
+	return int(C.slow(1))
+}
+
+fn main() {
+	println("${quick()}")
+}

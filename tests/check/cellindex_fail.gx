@@ -1,0 +1,4 @@
+fn main() {
+	c := cell(1)
+	x := c[true]
+}

@@ -1,0 +1,1 @@
+tests/check/methodfield_fail.gx:2:1: error: P has a field 'x'; a method can't have the same name [E1341]

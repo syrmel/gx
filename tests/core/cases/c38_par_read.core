@@ -1,0 +1,14 @@
+# a worker that only reads what it shares is accepted, and allocates in its own arena
+# expect: ok
+fn look(p &N) {
+    let x = p.x
+    let q = new N{}
+}
+fn main() {
+    let a = new N{}
+    pool {
+        let b = new N{}
+        parallel look(b)
+    }
+    parallel look(a)
+}

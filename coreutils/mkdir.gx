@@ -1,0 +1,124 @@
+// mkdir: make directories (GNU coreutils' options).
+//   mkdir [-p] [-m MODE] [-v] DIRECTORY...
+#stdout line
+import "lib/os.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "mode.gx"
+
+struct Opts {
+	parents bool
+	verbose bool
+	mode u32      // for the directories named
+	set_mode bool // -m: chmod to mode afterwards (mkdir's mode is cut by the umask)
+	umask u32
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'p', long: "parents", arg: flag.NONE},
+		flag.Opt{short: 'm', long: "mode", arg: flag.REQUIRED},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+		flag.Opt{short: 'Z', long: "context", arg: flag.OPTIONAL},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	um := os.umask()
+	mut o := Opts{parents: false, verbose: false, mode: 0o777, set_mode: false, umask: um}
+	for f in p.opts {
+		match f.name {
+			"parents" {
+				o.parents = true
+			}
+			"verbose" {
+				o.verbose = true
+			}
+			"mode" {
+				changes := mode.compile(f.value) or {
+					common.warn("invalid mode ${common.q(f.value)}")
+					return 1
+				}
+				mut touched := u32(0)
+				m := mode.adjust(0o777, true, um, changes, &touched)
+				// GNU: with special bits involved the directory is made without
+				// group and other write, then set to the mode only if the change
+				// touched setuid, setgid or permission bits (so a+t gives 1755)
+				plain := (touched & 0o6000) == 0 && (m & 0o1000) == 0
+				o.mode = if plain || (touched & 0o6777) != 0 { m } else { m & ~u32(0o22) }
+				o.set_mode = true
+			}
+			else {} // -Z: no SELinux here
+		}
+	}
+	if p.args.len == 0 {
+		return common.usage("missing operand")
+	}
+	mut status := 0
+	for dir in p.args {
+		if !make(dir, &o) {
+			status = 1
+		}
+	}
+	return status
+}
+
+fn make(dir string, o &Opts) bool {
+	if o.parents {
+		// each ancestor in turn: a directory already, or made now
+		for i, c in dir {
+			if c != '/' || i == 0 || dir[i - 1] == '/' {
+				continue
+			}
+			prefix := dir[..i]
+			st := os.stat(prefix) or {
+				if !make_parent(prefix, o) {
+					return false
+				}
+				continue
+			}
+			if !st.is_dir() {
+				common.warn("cannot create directory ${common.qa(prefix)}: Not a directory")
+				return false
+			}
+		}
+	}
+	return make_last(dir, o)
+}
+
+fn make_parent(dir string, o &Opts) bool {
+	os.mkdir(dir, (0o777 & ~o.umask) | 0o300) or { // u+wx
+		if err.kind == ErrorKind.Exists && is_dir(dir) {
+			return true
+		}
+		common.warn("cannot create directory ${common.qa(dir)}: ${err.msg}")
+		return false
+	}
+	if o.verbose {
+		println("${common.prog()}: created directory ${common.qa(dir)}")
+	}
+	return true
+}
+
+fn make_last(dir string, o &Opts) bool {
+	os.mkdir(dir, o.mode) or {
+		if o.parents && err.kind == ErrorKind.Exists && is_dir(dir) {
+			return true
+		}
+		common.warn("cannot create directory ${common.qa(dir)}: ${err.msg}")
+		return false
+	}
+	if o.verbose {
+		println("${common.prog()}: created directory ${common.qa(dir)}")
+	}
+	if o.set_mode {
+		os.chmod(dir, o.mode) or {
+			common.warn("cannot set permissions of ${common.qa(dir)}: ${err.msg}")
+			return false
+		}
+	}
+	return true
+}
+
+fn is_dir(path string) bool {
+	st := os.stat(path) or { return false }
+	return st.is_dir()
+}

@@ -1,0 +1,142 @@
+#include <errno.h>
+const C.ENOENT i32
+
+enum Expr {
+	Num { v f64 }
+	Add { l &Expr; r &Expr }
+	Mul { l &Expr; r &Expr }
+	Neg { e &Expr }
+	Var { name string }
+}
+
+fn eval(e &Expr, env map[string]f64) !f64 {
+	match *e {
+		Num(n) { return n.v }
+		Add(a) { return eval(a.l, env)? + eval(a.r, env)? }
+		Mul(m) { return eval(m.l, env)? * eval(m.r, env)? }
+		Neg(n) { return -eval(n.e, env)? }
+		Var(v) {
+			return env.get(v.name) or { return error("unbound ${v.name}") }
+		}
+	}
+}
+
+fn show(e &Expr) string {
+	match *e {
+		Num(n) { return "${n.v}" }
+		Add(a) { return "(${show(a.l)} + ${show(a.r)})" }
+		Mul(m) { return "${show(m.l)} * ${show(m.r)}" }
+		Neg(n) { return "-${show(n.e)}" }
+		Var(v) { return v.name }
+	}
+}
+
+enum Color { Red; Green; Blue }
+
+struct Pixel {
+	at int
+	c Color
+}
+
+enum Tok {
+	Word { s string }
+	Number { n i64 }
+	End
+}
+
+fn lex(s string) []Tok {
+	mut out := list[Tok]{}
+	for f in s.fields() {
+		n := f.parse_int() or {
+			out.push(Tok.Word{s: f})
+			continue
+		}
+		out.push(Tok.Number{n: n})
+	}
+	out.push(Tok.End)
+	return out.take()
+}
+
+fn errname(code i32) string {
+	match code {
+		0 { return "ok" }
+		C.ENOENT { return "no such file" }
+		else { return "errno ${code}" }
+	}
+}
+
+fn first_number(ts []Tok) ?i64 {
+	for t in ts {
+		match t {
+			Number(x) { return x.n }
+			else { }
+		}
+	}
+	return none
+}
+
+fn main() {
+	mut x := &Expr.Var{name: "x"}
+	mut two := &Expr.Num{v: 2.0}
+	e := &Expr.Add{l: &Expr.Mul{l: two, r: x}, r: &Expr.Neg{e: &Expr.Num{v: 0.5}}}
+	env := map[string]f64{"x": 10.0}
+	println("${show(e)} = ${eval(e, env) or { -1.0 }}")
+	bad := &Expr.Add{l: two, r: &Expr.Var{name: "y"}}
+	eval(bad, env) or { println("error: ${err.msg}") }
+
+	mut counts := map[string]int{}
+	pixels := [Pixel{at: 0, c: Color.Red}, Pixel{at: 1, c: Color.Blue}, Pixel{at: 2, c: Color.Red}]
+	for p in pixels {
+		match p.c {
+			Red { counts["red"] = (counts.get("red") or { 0 }) + 1 }
+			Green, Blue { counts["other"] = (counts.get("other") or { 0 }) + 1 }
+		}
+	}
+	println("red ${counts["red"]} other ${counts["other"]} first==last ${pixels[0] == pixels[2]} ${pixels[0] == pixels[1]}")
+	println("${Color.Green == Color.Green} ${Color.Green != Color.Blue}")
+
+	// break and continue inside arms belong to the loop
+	mut words := 0
+	mut sum := i64(0)
+	for t in lex("a 1 b 22 stop 300 c") {
+		match t {
+			Word(w) {
+				if w.s == "stop" {
+					break
+				}
+				words++
+				continue
+			}
+			Number(n) { sum += n.n }
+			End { println("never: stopped first") }
+		}
+	}
+	println("words ${words} sum ${sum} first ${first_number(lex("x y 7 8")) or { -1 }}")
+	println("${errname(0)}, ${errname(C.ENOENT)}, ${errname(13)}")
+
+	for cmd in ["GET", "PUT", "x"] {
+		match cmd {
+			"GET", "HEAD" { println("read ${cmd}") }
+			"PUT" {
+				defer println("  (put done)")
+				println("write")
+			}
+			else { println("unknown ${cmd:-5}|") }
+		}
+	}
+	ok := 3 > 2
+	match ok {
+		true { println("yes") }
+		false { println("no") }
+	}
+	mut kept := Tok.End
+	pool {
+		t := Tok.Word{s: "made " + "here"}
+		kept = lift(t)
+	}
+	match kept {
+		Word(w) { println("kept ${w.s}") }
+		else { println("lost") }
+	}
+	println("${Tok.Word{s: "a"} == Tok.Word{s: "a"}} ${Tok.Word{s: "a"} == Tok.Word{s: "b"}} ${Tok.End == Tok.Number{n: 1}}")
+}

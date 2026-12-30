@@ -1,0 +1,1 @@
+tests/lex/binary_fail.gx:1:6: error: binary literal needs digits (0 or 1) after 0b [E0011]

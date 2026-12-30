@@ -1,0 +1,57 @@
+// stage D: what a function keeps past the call or returns is marked keep,
+// checked in the function itself; a caller learns it from the signature
+// (one error per function)
+struct Node { n int; next ?&Node }
+struct List { head ?&Node; names list[string] }
+
+fn push(mut l &List, mut n &Node) {
+	l.head = n                         // refused: n isn't keep
+}
+fn name(mut l &List, s string) {
+	l.names.push(s)                    // refused: s's data stored through l
+}
+fn same(mut n &Node) &Node {
+	return n                           // fine: no keep for returned; the result is as local as n (item 2)
+}
+fn passes(mut l &List, mut n &Node) {
+	add(l, n)                          // refused: n given to a keep parameter
+}
+fn index(mut m map[&Node]int, mut n &Node) {
+	m[n] = 1                           // refused: a map key keeps the pointer
+}
+fn wrap(mut n &Node) int {
+	l := List{head: n, names: list[string]{}} // refused: memory holding the pointer keeps it (conservative)
+	return l.names.len
+}
+fn add(mut l &List, keep mut n &Node) { l.head = n }
+fn hold(keep mut n &Node) &Node { return n }
+
+fn local() {
+	mut x := Node{n: 1, next: none}
+	h := hold(&x)                      // refused: a local's address for a keep parameter
+	println("${h.n}")
+}
+fn elem() {
+	mut xs := [Node{n: 1, next: none}]
+	h := hold(&xs[0])                  // refused: an element's address for a keep parameter
+	println("${h.n}")
+}
+fn pooled(mut l &List) {
+	pool {
+		add(l, &Node{n: 2, next: none}) // refused: made in the pool, kept in l, from outside it
+	}
+}
+
+fn main() {
+	mut l := &List{head: none, names: list[string]{}}
+	push(l, &Node{n: 0, next: none})
+	name(l, "a")
+	println("${same(&Node{n: 3, next: none}).n}")
+	passes(l, &Node{n: 4, next: none})
+	local()
+	elem()
+	pooled(l)
+	mut m := map[&Node]int{}
+	index(m, &Node{n: 5, next: none})
+	println("${wrap(&Node{n: 6, next: none})}")
+}

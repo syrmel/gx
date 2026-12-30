@@ -1,0 +1,7 @@
+struct B { n int }
+fn copy(mut dst &B, src &B) { dst.n = src.n }
+fn main() {
+	mut b := &B{n: 1}
+	copy(b, b)
+	println("${b.n}")
+}

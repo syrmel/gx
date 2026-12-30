@@ -1,0 +1,26 @@
+// generics used from another module (tests/run/generics.gx)
+pub struct Stack[T] {
+	items list[T]
+}
+
+pub fn (mut s &Stack[T]) push(keep x T) {
+	s.items.push(x)
+}
+
+pub fn (mut s &Stack[T]) pop() ?T {
+	return s.items.pop()
+}
+
+pub fn (s Stack[T]) size() int {
+	return s.items.len
+}
+
+pub fn max[T: ordered](a T, b T) T {
+	return if a > b { a } else { b }
+}
+
+pub fn of[T](x T) Stack[T] {
+	mut s := Stack[T]{items: list[T]{}}
+	s.push(x)
+	return s
+}

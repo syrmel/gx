@@ -1,0 +1,21 @@
+gscheme: stdin: car: not a pair: ()
+gscheme: stdin: cdr: not a pair: 5
+gscheme: stdin: unbound variable: undefined-thing
+gscheme: stdin: set!: unbound variable: also-undefined
+gscheme: stdin: not a procedure: 1
+gscheme: stdin: not a procedure: "not a procedure"
+gscheme: stdin: a procedure: wants 2 arguments, got 1
+gscheme: stdin: a procedure: wants 1 argument, got 2
+gscheme: stdin: f: wants at least 2 arguments, got 1
+gscheme: stdin: +: not a number: "two"
+gscheme: stdin: quotient: division by zero
+gscheme: stdin: *: integer overflow
+gscheme: stdin: -: integer overflow
+gscheme: stdin: substring: 2..5 out of range for a string of 3
+gscheme: stdin: custom failure: 42 "str" sym
+gscheme: stdin: apply: not a proper list: 2
+gscheme: stdin: length: not a proper list: (1 2 . 3)
+gscheme: stdin: let: a binding is (name expression), not (x)
+gscheme: stdin: () isn't an expression
+after-errors
+1

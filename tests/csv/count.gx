@@ -1,0 +1,23 @@
+// tests/csv.sh: reads CSV on standard input, one record per pool, and prints
+// how many records and fields it saw, or the error (the memory checks)
+import "lib/csv.gx"
+import "lib/io.gx"
+
+fn main() int {
+	mut r := csv.reader(io.reader(io.stdin()))
+	mut records := 0
+	mut fields := 0
+	for {
+		pool {
+			rec := r.next() or { break }
+			records++
+			fields += rec.len
+		}
+	}
+	if e := r.error() {
+		println("error: ${e}")
+		return 1
+	}
+	println("${records} records, ${fields} fields")
+	return 0
+}

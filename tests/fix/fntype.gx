@@ -1,0 +1,10 @@
+// a mark inside a function type: gx fix says what to write, and changes nothing
+fn zero(mut xs []int) {
+	xs[0] = 0
+}
+fn run(f fn([]int)) {
+	f([1])
+}
+fn main() {
+	run(zero)
+}

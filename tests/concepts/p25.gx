@@ -1,0 +1,7 @@
+fn main() {
+	mut x := i8(127)
+	x +%= 1
+	y := 250
+	println("${x} ${u8(y)}")
+	println("${u8(y + 10)}")
+}

@@ -1,0 +1,62 @@
+// A map and a slab in a pool that lives for the whole run, under churn: values
+// replaced, entries removed and added back, a map grown to 2000 entries and
+// emptied again, slab entries replaced, 40 rounds. Nothing else allocates in
+// the pool (keys and values are made before it), so the arena's chunks after
+// the first rounds are the map's and slab's own cost, and must not grow with
+// the rounds: that is what a map whose tables or entry blocks come from the
+// pool's arena has to keep true (outgrown tables are not freed, so a compaction
+// that needs no more room has to be done in place, and blocks must be reused).
+// Held today by malloc'd tables and blocks that go back to their map; the
+// number stays 0, and tests/mappool.sh runs it under GX_MAX_MEMORY too.
+import "lib/strings.gx"
+
+fn C.gxr_arena_chunks() i32
+
+struct Order {
+	price int
+	owner string
+}
+
+fn main() {
+	mut keys := list[string]{}
+	for i in 0..2000 {
+		keys.push("key${i}")
+	}
+	mut vals := list[string]{}
+	for i in 0..64 {
+		vals.push("value ${i}" + strings.repeat(" padding", i))
+	}
+	pool {
+		mut m := map[string]string{}
+		mut slots := slab[Order]()
+		mut ids := list[id[Order]]{}
+		for i in 0..100 {
+			ids.push(slots.add(Order{price: i, owner: vals[i % 64]}))
+		}
+		mut base := i32(0)
+		for round in 0..40 {
+			for i in 0..20000 {
+				k := keys[(i * 7) % 100]
+				if i % 5 == 0 {
+					m.remove(k)
+				} else {
+					m[k] = vals[(i + round) % 64]
+				}
+			}
+			for j in 0..2000 {
+				m[keys[j]] = vals[j % 64]
+			}
+			for j in 10..2000 {
+				m.remove(keys[j])
+			}
+			for i in 0..5000 {
+				slots.remove(ids[i % 100])
+				ids[i % 100] = slots.add(Order{price: i, owner: vals[(i + round) % 64]})
+			}
+			if round == 2 {
+				base = C.gxr_arena_chunks()
+			}
+		}
+		println("${m.len} keys, ${slots.len} orders, arena chunks grew by ${C.gxr_arena_chunks() - base}")
+	}
+}

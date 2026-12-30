@@ -1,0 +1,1 @@
+tests/check/runmapkey_fail.gx:9:8: error: map 'seen' outlives the pool, but a new key (memory behind a pointer) points into the pool; allocate the key outside the pool (sentence 2: nothing points at a home that dies sooner) [E2032]

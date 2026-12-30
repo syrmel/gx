@@ -1,0 +1,4 @@
+tests/check/litkeep_fail.gx:12:3: error: f stores data it makes through 'q' here: that data lives in its caller's current arena, and what 'q' reaches may be older (sentence 2) [E2025]
+tests/check/litkeep_fail.gx:9:26: note: 'q' isn't into: declare it `keep into q &N` if f may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)
+tests/check/litkeep_fail.gx:19:5: error: f stores data it makes through p (into), and the p given is from outside the pool: that data, made in the pool, would outlive it (sentence 2; keep such state in a cell or map, or call it outside the pool, which keeps what the pool would have freed) [E2011]
+tests/check/litkeep_fail.gx:19:5: note: the value is in this pool (level 1), the place it is stored in is in memory that may be older than any pool here: a place must live at least as long as what is stored in it

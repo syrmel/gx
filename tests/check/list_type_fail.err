@@ -1,0 +1,1 @@
+tests/check/list_type_fail.gx:1:8: error: list takes one type argument: list[T] [E1020]

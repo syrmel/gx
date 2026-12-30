@@ -1,0 +1,4 @@
+fn f() &int {
+	mut x := 1
+	return &x
+}

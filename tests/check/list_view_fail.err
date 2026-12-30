@@ -1,0 +1,1 @@
+tests/check/list_view_fail.gx:3:7: error: []int is a view and can't change length; take a list[int] [E1133]

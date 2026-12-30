@@ -1,0 +1,1 @@
+tests/check/methodmut_fail.gx:5:2: error: method P.inc takes &P; declare 'p' with mut [E1090]

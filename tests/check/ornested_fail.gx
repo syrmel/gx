@@ -1,0 +1,42 @@
+// both an or block and one inside it use err: one must be named
+fn f(x int) !int {
+	return x
+}
+
+fn inner_first(x int) int {
+	return f(x) or {
+		v := f(x) or {
+			println(err.msg)
+			0
+		}
+		println(err.msg)
+		v
+	}
+}
+
+fn outer_first(x int) int {
+	return f(x) or {
+		println(err.msg)
+		f(x) or {
+			println(err.msg)
+			0
+		}
+	}
+}
+
+fn named_clash(x int) int {
+	return f(x) or e {
+		f(x) or e {
+			println(e.msg)
+			0
+		}
+	}
+}
+
+fn option_named(o ?int) int {
+	return o or e { 0 }
+}
+
+fn main() {
+	println("${inner_first(1)} ${outer_first(1)} ${named_clash(1)} ${option_named(none)}")
+}

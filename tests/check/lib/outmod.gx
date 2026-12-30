@@ -1,0 +1,4 @@
+#stdout full
+pub fn helper() int {
+	return 1
+}

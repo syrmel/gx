@@ -1,0 +1,11 @@
+fn touch(mut p &int) {
+	*p = 1
+}
+
+fn main() {
+	mut outer := 0
+	taskgroup {
+		p := &outer
+		spawn touch(p)
+	}
+}

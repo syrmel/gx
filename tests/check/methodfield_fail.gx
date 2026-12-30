@@ -1,0 +1,2 @@
+struct P { x int }
+fn (p P) x() int { return 1 }

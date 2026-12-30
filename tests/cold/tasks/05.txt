@@ -1,0 +1,4 @@
+A struct Registry that remembers names handed to it: method add(name) stores the name in the registry (it must still be there after the caller's own copy of the string was made in a pool and the pool ended), method count() int, and method names_joined() string joining with ",". main: inside a pool { } make a name with string interpolation (for example "user${i}") for i in 0..3 and add each to the registry; after the pool ends print count() and names_joined().
+Expected output:
+3
+user0,user1,user2

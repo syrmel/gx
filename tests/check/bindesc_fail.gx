@@ -1,0 +1,101 @@
+// Bound function values hold their context: the pool and local-address
+// rules apply to it as to a pointer stored in a struct. One case per
+// function (the escape pass reports one error per function).
+struct Box {
+	items list[string]
+}
+
+struct Opts {
+	desc bool
+}
+
+struct Handler {
+	f fn (mut)(keep string)
+}
+
+fn put(mut b &Box, keep s string) {
+	b.items.push(s)
+}
+
+fn longer(n int, s string) bool {
+	return s.len > n
+}
+
+fn by(o &Opts, a int, b int) bool {
+	return if o.desc { a > b } else { a < b }
+}
+
+fn work(mut b &Box, i int, n int) int {
+	b.items.push("w")
+	return i
+}
+
+fn holds_local() Handler {
+	mut b := Box{items: list[string]{}}
+	return Handler{f: bind(put, &b)} // the context is a local's address
+}
+
+fn returns_local() fn (mut)(keep string) {
+	mut b := Box{items: list[string]{}}
+	return bind(put, &b)
+}
+
+fn stores_through_context() {
+	mut f := bind(put, &Box{items: list[string]{}})
+	pool {
+		f("x${1}") // put stores pool data into the Box, which outlives the pool
+	}
+}
+
+fn copy_in_pool() bool {
+	mut g := bind(longer, 1)
+	pool {
+		g = bind(longer, 2) // bind copies 2 into the pool
+	}
+	return g("abc")
+}
+
+fn pointer_in_pool() bool {
+	mut h := bind(by, &Opts{desc: false})
+	pool {
+		h = bind(by, &Opts{desc: true}) // a pointer allocated in the pool
+	}
+	return h(1, 2)
+}
+
+fn method_value_of_local() Handler {
+	mut b := Box{items: list[string]{}}
+	return Handler{f: b.add} // b.add binds &b
+}
+
+fn (mut b &Box) add(keep s string) {
+	b.items.push(s)
+}
+
+fn shared_context() []int {
+	return parallel(2, bind(work, &Box{items: list[string]{}})) // every worker writes the Box
+}
+
+fn main() {
+	println("${copy_in_pool()} ${pointer_in_pool()} ${shared_context().len}")
+	stores_through_context()
+	println("${holds_local().f == returns_local()} ${method_value_of_local().f == method_value_of_local().f}")
+}
+
+fn make_put() fn (mut)(keep string) {
+	return bind(put, &Box{items: list[string]{}})
+}
+
+fn unnamed_context() {
+	pool {
+		make_put()("x${1}") // the context has no name: "that memory"
+	}
+}
+
+fn named_keeper() {
+	mut f := put // through a local made from put: checked against put alone, which keeps
+	mut b := Box{items: list[string]{}}
+	pool {
+		f(&b, "x${1}")
+	}
+}

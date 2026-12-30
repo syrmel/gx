@@ -1,0 +1,10 @@
+// a view of a list can't be given to a function that keeps it
+struct Box { v []int }
+fn put(mut b &Box, keep mut v []int) {
+	b.v = v
+}
+fn main() {
+	mut l := list[int]{1, 2}
+	mut b := &Box{v: []int{}}
+	put(b, l[0..1])
+}

@@ -1,0 +1,8 @@
+struct P {
+	x int
+}
+
+fn C.f() P
+
+fn main() {
+}

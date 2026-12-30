@@ -1,0 +1,27 @@
+// c23: a function with more marks than its type is refused: the caller of fn(&F) checks no into line,
+// and setl stores into its parameter
+// (gxc refuses it in its type rules, E1087, where the core has the conversion rule of 3.9)
+// expect: refused E1087
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+fn setl(into p &F) {
+	p.l = &Leaf{x: 1}
+}
+
+fn run(f fn(&F), a &F) {
+	f(a)
+}
+
+fn main() {
+	mut outer := &F{l: none, x: 0}
+	pool {
+		run(setl, outer)
+	}
+}

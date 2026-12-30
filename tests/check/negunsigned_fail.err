@@ -1,0 +1,1 @@
+tests/check/negunsigned_fail.gx:3:7: error: operator - on unsigned u32 overflows for all but 0 (-%x wraps) [E1047]

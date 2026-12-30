@@ -1,0 +1,78 @@
+// tests/core/cover.py on one function per answer (cover.expected): a change
+// to its tables shows here.
+struct Node {
+	n int
+	next ?&Node
+}
+
+struct Pair {
+	a int
+	b int
+}
+
+struct Named {
+	name string
+}
+
+enum Kind {
+	One
+	Two
+}
+
+fn core(keep mut a &Node, mut b &Node) {
+	pool {
+		mut x := &Node{n: 1, next: none}
+		x.next = a
+	}
+	b.next = a
+}
+
+fn surface(p Pair, k Kind) int {
+	mut xs := list[int]{}
+	for i in 0..p.a {
+		if i == p.b && k == Kind.Two {
+			break
+		}
+		xs.push(i)
+	}
+	return xs.len
+}
+
+fn text(s string) string {
+	return s[1..] + "${s.len}"
+}
+
+fn byvalue(v Named) {}
+
+fn view(xs []int) int {
+	return xs[0]
+}
+
+fn owners() int {
+	c := cell(1)
+	mut s := slab[Pair]()
+	m := map[int]int{}
+	h := s.add(Pair{a: c[], b: m.len})
+	return s[h].a
+}
+
+fn strings(mut m map[int]string, mut c cell[string], s string) string {
+	m[1] = s
+	c[] = s
+	x := m[1]
+	m.remove(1)
+	return x + c[]
+}
+
+fn tasks() ! {
+	ch := chan[int](1)
+	ch.send(1)?
+	sleep(1)?
+}
+
+fn main() {
+	mut a := &Node{n: 1, next: none}
+	mut b := &Node{n: 2, next: none}
+	core(a, b)
+	println(surface(Pair{a: 1, b: 2}, Kind.One))
+}

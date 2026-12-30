@@ -1,0 +1,13 @@
+# K2: the list is changed through another name (d is c, by a call, which has no path): the view of c is stale and the
+# checker saw two names
+# expect: K2
+fn id(keep p &L_N) &L_N {
+    return p
+}
+fn main() {
+    let c = new L_N{e=new N{}}
+    let d = id(c)
+    let v = view(c)
+    d.add(new N{})
+    v.e = new N{}
+}

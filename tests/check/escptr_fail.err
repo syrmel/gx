@@ -1,0 +1,2 @@
+tests/check/escptr_fail.gx:8:15: error: set may store v through p (keep), and 'outer' outlives this pool, but this value was made inside it: pass lift(...) instead, a copy in the arena under the pool, kept until that is freed (sentence 2: nothing points at a home that dies sooner) [E2013]
+tests/check/escptr_fail.gx:8:15: note: the value is in this pool (level 1), the place it is stored in is in the arena this function was entered with (level 0): a place must live at least as long as what is stored in it

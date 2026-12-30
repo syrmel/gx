@@ -1,0 +1,20 @@
+first failure wins, later ones dropped:
+  worker 2 did its work
+  worker 2 ends
+  worker 1 ends
+  worker 3 ends
+group: worker 1 failed after 30 ms
+the body is cancelled too:
+  worker 1 ends
+  body: recv cancelled
+body_cancelled: worker 1 failed after 5 ms
+nested:
+  worker 4 did its work
+  worker 4 ends
+  worker 5 ends
+  worker 6 ends
+outer: worker 5 failed after 20 ms
+no failure:
+  worker 8 did its work
+  worker 8 ends
+done

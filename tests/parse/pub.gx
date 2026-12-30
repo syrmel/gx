@@ -1,0 +1,6 @@
+pub struct P { x int }
+pub enum E { A; B }
+pub const N = 1
+pub fn f() int { return N }
+pub fn (p P) m() int { return p.x }
+fn g() {}

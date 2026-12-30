@@ -1,0 +1,41 @@
+// te1 through `error`: an Error holding the pool's text, kept
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Node {
+	v f64
+}
+
+fn compile(text string) !&Node {
+	if text.ends_with("+") {
+		return error("cannot compile '${text}'")
+	}
+	v := if text.contains("^") { 1.0e18 } else { f64(text.len) }
+	return &Node{v: v}
+}
+
+fn run(text string) ! {
+	return error("no such command: ${text}")
+}
+
+fn lines() []string {
+	text := io.read_file(os.args()[1]) or { panic(err.msg) }
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		return all[..all.len - 1]
+	}
+	return all
+}
+
+fn main() {
+	mut kept := error("nothing yet")
+	for line in lines() {
+		println(kept.msg)
+		pool {
+			command := "${line}"
+			if command == "reset" {
+				run(command) or e { kept = e } // BUG
+			}
+		}
+	}
+}

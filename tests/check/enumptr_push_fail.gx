@@ -1,0 +1,18 @@
+// pushed into a list made outside the pool, the pointer outlives it
+enum Shape {
+	Dot { n int }
+	Blank
+}
+
+fn dot(n int) &Shape {
+	return &Shape.Dot{n: n}
+}
+
+fn f() {
+	mut keep := list[&Shape]{}
+	for i in 0..3 {
+		pool {
+			keep.push(dot(i))
+		}
+	}
+}

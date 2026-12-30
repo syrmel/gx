@@ -1,0 +1,2 @@
+tests/check/reach_intoloop_fail.gx:52:12: error: addkid stores data it makes through n (into), and what 'ws' holds may be from outside the pool: that data, made in the pool, would outlive it (sentence 2; keep such state in a cell or map, or call it outside the pool, which keeps what the pool would have freed) [E2011]
+tests/check/reach_intoloop_fail.gx:52:12: note: the value is in this pool (level 1), the place it is stored in is in memory that may be older than any pool here: a place must live at least as long as what is stored in it

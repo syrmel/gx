@@ -1,0 +1,4 @@
+fn main() {
+	d := decimal(-1)
+	x := u32(d)
+}

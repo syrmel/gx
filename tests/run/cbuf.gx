@@ -1,0 +1,10 @@
+import "lib/cstdio.gx"
+
+fn main() {
+	mut buf := list[u8]{}
+	for i in 0..32 {
+		buf.push(0)
+	}
+	n := C.snprintf(buf.cptr(), usize(buf.len), "%d-%s", 42, "x")
+	println("${string(buf[..n])} ${n} ${C.EOF}")
+}

@@ -1,0 +1,1 @@
+tests/run/replace_panic.gx:2: panic: replace of an empty string

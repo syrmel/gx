@@ -1,0 +1,1 @@
+tests/check/variantnofields_fail.gx:2:19: error: E.B has no fields: write E.B [E1223]

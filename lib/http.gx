@@ -1,0 +1,615 @@
+// http: HTTP/1.1 on tasks (lib/net.gx): a server that runs a task per
+// connection, and a client for requests on a connection.
+//
+//   import "lib/http.gx"
+//   fn hello(hits map[string]int, req &http.Request) {
+//       hits[req.path] = (hits.get(req.path) or { 0 }) + 1
+//       req.reply(200, "text/plain", "hello ${req.path}\n")
+//   }
+//   srv := http.listen(8080)?
+//   http.serve(srv, bind(hello, hits))  // until SIGINT, SIGTERM or srv.stop()
+//
+// The handler gets each request; what else it needs it is bound to (here a
+// map shared by every connection: tasks run one at a time, so no locks).
+// The request's strings are copies in a pool of the request's own. A handler can wait (a
+// request to another server, say) while the others run. Reply once; a
+// request left without a reply gets a 500, a second reply panics.
+// Connections are kept alive (HTTP/1.1); request bodies come with a length
+// or chunked (up to srv.max_body, 64 MB), and Expect: 100-continue is
+// answered. On SIGINT or SIGTERM (#signals cancel, the default: SPEC 12),
+// when the task running serve is cancelled, or on srv.stop(), the server
+// stops accepting, closes idle connections, lets requests in progress
+// finish (cancelled: within srv.grace ms, 10 s unless set; then they are
+// cancelled too), and serve returns; a server served after the signal
+// stops at once.
+//
+// Against clients that hold connections (Server's fields, in ms and bytes;
+// 0: no limit): a connection idle between requests closes after
+// idle_timeout (60 s); a request line and headers must arrive within
+// header_timeout (10 s, in total: sending a byte at a time doesn't stretch
+// it); a body may pause at most body_timeout between reads (30 s); a
+// response may wait at most write_timeout for the client to take it (30 s).
+// At most max_conns connections are served at once (three quarters of the
+// process's descriptor limit); a connection past it closes the oldest one
+// that is idle or still sending its headers, or gets a 503 if every one is
+// busy. Bodies being read take at most max_bodies bytes together (256 MB),
+// each at most max_body: past either, a 413.
+import "collections.gx"
+import "net.gx"
+import "strings.gx"
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <unistd.h>
+
+C {
+	/* three quarters of the descriptors this process may open (the rest: its
+	 * listeners, files, clients of other servers) */
+	static int64_t gxhttp_conns(void)
+	{
+		struct rlimit r;
+
+		if (getrlimit(RLIMIT_NOFILE, &r) != 0 || r.rlim_cur == RLIM_INFINITY || r.rlim_cur > 1u << 30)
+			return 1 << 20;
+		return r.rlim_cur < 64 ? 16 : (int64_t)(r.rlim_cur / 4 * 3);
+	}
+}
+
+fn C.gxhttp_conns() i64
+
+pub const MAX_BODY = 64 << 20
+pub const MAX_BODIES = 256 << 20
+const MAX_LINE = 8192
+const MAX_HEADERS = 100
+
+// a header: its name in lower case
+pub struct Header {
+	name string
+	value string
+}
+
+pub struct Request {
+	method string
+	target string // as sent: the path and the query
+	path string   // decoded, without the query
+	query_string string
+	version string
+	headers []Header
+	body string
+	conn net.Conn
+	replied bool
+	close bool // the connection closes after this request
+}
+
+// bytes of bodies being read, against limits: per body and in all
+struct Budget {
+	used int
+	max int // 0: none
+	per int
+}
+
+struct State {
+	stopping bool
+	idle map[i64]net.Conn // waiting for a request or reading its headers, by descriptor, oldest first
+	conns int             // connections being served
+	bodies &Budget
+}
+
+pub struct Server {
+	ln net.Listener
+	port int           // the port it listens on (useful after listen(0))
+	grace int          // ms requests in progress have once serve is cancelled (10000)
+	idle_timeout int   // ms a connection may wait for its next request (60000)
+	header_timeout int // ms a request line and headers may take, in all (10000)
+	body_timeout int   // ms a body may pause between reads (30000)
+	write_timeout int  // ms a response may wait for the client to take it (30000)
+	max_conns int      // connections at once (3/4 of the descriptor limit)
+	max_body int       // bytes of one body (MAX_BODY)
+	max_bodies int     // bytes of bodies being read at once (MAX_BODIES)
+	st &State
+}
+
+pub struct Response {
+	status int
+	headers []Header
+	body string
+}
+
+// %XX decoded (and + as a space in a query)
+fn decode(s string, plus bool) string {
+	if s.index("%") == none && !(plus && s.contains("+")) {
+		return s
+	}
+	mut b := list[u8]{}
+	mut i := 0
+	for i < s.len {
+		c := s[i]
+		if c == '%' && i + 2 < s.len && strings.hex_value(s[i + 1]) >= 0 && strings.hex_value(s[i + 2]) >= 0 {
+			b.push(u8(strings.hex_value(s[i + 1]) * 16 + strings.hex_value(s[i + 2])))
+			i += 3
+			continue
+		}
+		b.push(if plus && c == '+' { ' ' } else { c })
+		i++
+	}
+	return string(b)
+}
+
+// s with CR and LF made spaces
+fn one_line(s string) string {
+	if !s.contains("\r") && !s.contains("\n") {
+		return s
+	}
+	mut b := list[u8]{}
+	for c in s {
+		b.push(if c == '\r' || c == '\n' { ' ' } else { c })
+	}
+	return string(b)
+}
+
+// s is a token (RFC 9110 5.6.2): what a method or a header name may be
+fn is_token(s string) bool {
+	punct := "!#$%&'*+-.^_`|~"
+	for c in s {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if !collections.contains(punct.bytes(), c) {
+			return false
+		}
+	}
+	return s.len > 0
+}
+
+// s has a control character (or, with space, a space)
+fn has_ctl(s string, space bool) bool {
+	for c in s {
+		if c < 32 || c == 127 || (space && c == ' ') {
+			return true
+		}
+	}
+	return false
+}
+
+fn find(hs []Header, name string) ?string {
+	n := strings.ascii_lower(name)
+	for h in hs {
+		if h.name == n {
+			return h.value
+		}
+	}
+	return none
+}
+
+fn reason(status int) string {
+	return match status {
+		100 { "Continue" }
+		200 { "OK" }
+		201 { "Created" }
+		204 { "No Content" }
+		301 { "Moved Permanently" }
+		302 { "Found" }
+		304 { "Not Modified" }
+		400 { "Bad Request" }
+		403 { "Forbidden" }
+		404 { "Not Found" }
+		405 { "Method Not Allowed" }
+		413 { "Payload Too Large" }
+		431 { "Request Header Fields Too Large" }
+		500 { "Internal Server Error" }
+		502 { "Bad Gateway" }
+		503 { "Service Unavailable" }
+		else { "Status" }
+	}
+}
+
+// header lines up to the empty one
+fn read_headers(c net.Conn) ![]Header {
+	mut hs := list[Header]{}
+	for {
+		line := c.line_max(MAX_LINE) or { return error("headers cut short") }
+		if line.len == 0 {
+			return hs.take()
+		}
+		if hs.len == MAX_HEADERS {
+			return error(ErrorKind.Invalid, "too many headers")
+		}
+		colon := line.index(":") or { return error(ErrorKind.Invalid, "a header without ':'") }
+		name := line[..colon]
+		if name.len == 0 || name.contains(" ") || name.contains("\t") {
+			// "Name :" or a folded line: proxies disagree on what they mean (RFC 9112 5.1)
+			return error(ErrorKind.Invalid, "a bad header name")
+		}
+		hs.push(Header{name: strings.ascii_lower(name), value: line[colon + 1..].trim()})
+	}
+}
+
+// n more bytes of a body, if the limits allow: what it took so far in *mine
+fn (mut b &Budget) take(n int, mut mine &int) bool {
+	if *mine + n > b.per || (b.max > 0 && b.used + n > b.max) {
+		return false
+	}
+	b.used += n
+	*mine += n
+	return true
+}
+
+// a body sent in chunks, put together
+fn read_chunked(c net.Conn, mut bud &Budget, mut mine &int) !string {
+	mut b := list[u8]{}
+	for {
+		line := c.line_max(MAX_LINE) or { return error("chunked body cut short") }
+		mut size := 0
+		for ch in line {
+			v := strings.hex_value(ch)
+			if v < 0 {
+				break // ;extensions
+			}
+			size = size * 16 + v
+			if size > bud.per {
+				return error(ErrorKind.TooLarge, "body too large")
+			}
+		}
+		if size == 0 {
+			read_headers(c)? // trailers
+			return string(b)
+		}
+		if !bud.take(size, mine) {
+			return error(ErrorKind.TooLarge, "body too large")
+		}
+		data := c.bytes(size) or { return error("chunked body cut short") }
+		b.extend(data)
+		c.line_max(2) or { return error("chunked body cut short") }
+	}
+}
+
+// the Content-Length of headers hs: -1 if there is none; an error if it is
+// malformed or given twice with different values
+fn content_length(hs []Header) !int {
+	mut n := -1
+	for h in hs {
+		if h.name != "content-length" {
+			continue
+		}
+		if h.value.len == 0 || h.value.len > 18 {
+			return error(ErrorKind.Invalid, "a bad Content-Length")
+		}
+		for ch in h.value {
+			if ch < '0' || ch > '9' {
+				return error(ErrorKind.Invalid, "a bad Content-Length")
+			}
+		}
+		v := h.value.parse_int() or { return error(ErrorKind.Invalid, "a bad Content-Length") }
+		if n >= 0 && v != n {
+			return error(ErrorKind.Invalid, "two different Content-Lengths")
+		}
+		n = v
+	}
+	return n
+}
+
+// the body that follows headers hs; "" if there is none. Framing that two
+// servers could read differently (request smuggling: RFC 9112 6.3) is an
+// error: Transfer-Encoding other than chunked, or with a Content-Length.
+// The bytes it reads are taken from bud (*mine: how many, to give back).
+fn read_body(c net.Conn, hs []Header, until_close bool, mut bud &Budget, mut mine &int) !string {
+	n := content_length(hs)?
+	if te := find(hs, "transfer-encoding") {
+		if strings.ascii_lower(te) != "chunked" {
+			return error(ErrorKind.Invalid, "an unsupported Transfer-Encoding")
+		}
+		if n >= 0 {
+			return error(ErrorKind.Invalid, "both Transfer-Encoding and Content-Length")
+		}
+		return read_chunked(c, bud, mine)
+	}
+	if n < 0 {
+		return if until_close { c.rest() } else { "" }
+	}
+	if !bud.take(n, mine) {
+		return error(ErrorKind.TooLarge, "body too large")
+	}
+	return c.bytes(n) or { return error("body cut short") }
+}
+
+// the request whose request line is line, without its body
+fn read_head(c net.Conn, line string) !Request {
+	f := line.split(" ")
+	if f.len != 3 || !f[2].starts_with("HTTP/1.") {
+		return error(ErrorKind.Invalid, "a bad request line")
+	}
+	mut hs := read_headers(c)?
+	conn := strings.ascii_lower(find(hs, "connection") or { "" })
+	q := f[1].index("?")
+	req := Request{
+		method: f[0],
+		target: f[1],
+		path: decode(if q != none { f[1][..q or { 0 }] } else { f[1] }, false),
+		query_string: if q != none { f[1][(q or { 0 }) + 1..] } else { "" },
+		version: f[2],
+		headers: hs,
+		body: "",
+		conn: c,
+		replied: false,
+		close: if f[2] == "HTTP/1.0" { !conn.contains("keep-alive") } else { conn.contains("close") },
+	}
+	return req
+}
+
+// the request's body (after 100 Continue, if asked for)
+fn read_request_body(req &Request, mut bud &Budget, mut mine &int) !string {
+	if strings.ascii_lower(find(req.headers, "expect") or { "" }) == "100-continue" {
+		req.conn.write("HTTP/1.1 100 Continue\r\n\r\n")?
+	}
+	return read_body(req.conn, req.headers, false, bud, mine)
+}
+
+// a header of the request (the name in any case)
+pub fn (r &Request) header(name string) ?string {
+	return find(r.headers, name)
+}
+
+// a query parameter (?name=value), decoded
+pub fn (r &Request) query(name string) ?string {
+	for kv in r.query_string.split("&") {
+		eq := kv.index("=") or {
+			if decode(kv, true) == name {
+				return ""
+			}
+			continue
+		}
+		if decode(kv[..eq], true) == name {
+			return decode(kv[eq + 1..], true)
+		}
+	}
+	return none
+}
+
+// answers the request; a second reply panics
+pub fn (mut r &Request) reply(status int, content_type string, body string) {
+	r.reply_with(status, [Header{name: "Content-Type", value: content_type}], body)
+}
+
+// answers the request with these headers (Content-Length is added); a
+// second reply panics. A header whose name is not a token (a space, a
+// colon, a CR) is left out; a CR or LF in a value becomes a space
+pub fn (mut r &Request) reply_with(status int, headers []Header, body string) {
+	if r.replied {
+		panic("http: ${r.method} ${r.path} was already answered")
+	}
+	r.replied = true
+	mut h := list[u8]{}
+	h.extend("HTTP/1.1 ${status} ${reason(status)}\r\n")
+	for x in headers {
+		if x.value.len > 0 && is_token(x.name) {
+			// a CR or LF would end the header and start another the
+			// client wrote (a decoded query in a Location, say): spaces,
+			// as Go does
+			h.extend("${x.name}: ${one_line(x.value)}\r\n")
+		}
+	}
+	h.extend("Content-Length: ${body.len}\r\n")
+	if r.close {
+		h.extend("Connection: close\r\n")
+	}
+	h.extend("\r\n")
+	if r.method != "HEAD" {
+		h.extend(body)
+	}
+	r.conn.write(string(h)) or {}
+}
+
+// listen on port (all addresses; 0 picks a free port: see srv.port)
+pub fn listen(port int) !Server {
+	return server(net.listen(port)?)
+}
+
+// listen on port alongside other threads (parallel's workers), each with a
+// server of its own: the kernel spreads the connections between them
+pub fn listen_shared(port int) !Server {
+	return server(net.listen_shared(port)?)
+}
+
+pub fn server(ln net.Listener) !Server {
+	return Server{
+		ln: ln,
+		port: ln.port,
+		grace: 10000,
+		idle_timeout: 60000,
+		header_timeout: 10000,
+		body_timeout: 30000,
+		write_timeout: 30000,
+		max_conns: int(C.gxhttp_conns()),
+		max_body: MAX_BODY,
+		max_bodies: MAX_BODIES,
+		st: &State{stopping: false, idle: map[i64]net.Conn{}, conns: 0, bodies: &Budget{used: 0, max: 0, per: 0}},
+	}
+}
+
+// stop: no more connections; idle ones close, busy ones after their request
+pub fn (mut srv Server) stop() {
+	if srv.st.stopping {
+		return
+	}
+	srv.st.stopping = true
+	srv.ln.close()
+	for _fd, c in srv.st.idle {
+		c.close() // its task's read ends
+	}
+	// closing the listener wakes the accept loop
+}
+
+// an error status, and the connection closes
+fn refuse(c net.Conn, status int, why string) {
+	c.write("HTTP/1.1 ${status} ${reason(status)}\r\nContent-Length: ${why.len + 1}\r\nConnection: close\r\n\r\n${why}\n") or {}
+}
+
+fn ended(mut srv Server) {
+	srv.st.conns -= 1
+}
+
+// requests on c, one at a time, until it closes, times out or the server
+// stops
+fn connection(c net.Conn, mut srv Server, handler fn (mut)(mut &Request)) {
+	defer ended(srv)
+	defer c.close()
+	for {
+		mut more := false
+		pool {
+			srv.st.idle[i64(c.fd)] = c
+			c.timeouts(i64(srv.idle_timeout), i64(srv.write_timeout))
+			mut req := blank(c)
+			mut why := ""
+			if c.ready() { // the next request has begun: the header timeout counts
+				c.timeouts(i64(srv.header_timeout), i64(srv.write_timeout))
+				taskgroup(i64(srv.header_timeout)) {
+					mut line := c.line_max(MAX_LINE) or { "" }
+					for line.len == 0 && c.open() && !srv.st.stopping { // blank lines before a request are allowed
+						line = c.line_max(MAX_LINE) or { break }
+					}
+					if line.len > 0 {
+						req = read_head(c, line) or e {
+							why = e.msg
+							blank(c)
+						}
+					}
+				} or {
+					why = "" // too slow: closed without a word
+					req = blank(c)
+				}
+			}
+			srv.st.idle.remove(i64(c.fd))
+			if why.len > 0 {
+				refuse(c, 400, why)
+				break
+			}
+			if req.method.len > 0 {
+				c.timeouts(i64(srv.body_timeout), i64(srv.write_timeout))
+				mut mine := 0
+				req.body = read_request_body(&req, srv.st.bodies, &mine) or {
+					srv.st.bodies.used -= mine
+					if err.kind == ErrorKind.TooLarge {
+						refuse(c, 413, err.msg)
+					} else {
+						refuse(c, 400, err.msg)
+					}
+					break
+				}
+				srv.st.bodies.used -= mine // the body is the request's now (in its pool)
+				handler(&req)
+				if !req.replied {
+					req.reply(500, "text/plain", "no reply to ${req.method} ${req.path}\n")
+				}
+				more = !req.close && !srv.st.stopping
+			}
+		}
+		if !more {
+			break
+		}
+	}
+}
+
+// no request (yet)
+fn blank(c net.Conn) Request {
+	return Request{
+		method: "",
+		target: "",
+		path: "",
+		query_string: "",
+		version: "",
+		headers: []Header{},
+		body: "",
+		conn: c,
+		replied: false,
+		close: true,
+	}
+}
+
+// a connection past max_conns: the oldest idle one (or one still sending
+// its headers) makes room; false if every one is busy
+fn make_room(mut srv Server) bool {
+	mut fd := i64(-1)
+	for k, _c in srv.st.idle {
+		fd = k
+		break
+	}
+	old := srv.st.idle.get(fd) or { return false }
+	srv.st.idle.remove(fd)
+	old.close() // its task's read ends
+	return true
+}
+
+// runs the server: handler(req) for every request, each connection in a
+// task of its own, until the server stops: srv.stop(), or cancellation
+// (SIGINT or SIGTERM, or of the task running serve). The accept loop is the
+// taskgroup's body, cancelled at once; the connections are its tasks,
+// which have srv.grace ms to finish what they are doing.
+pub fn serve(mut srv Server, handler fn (mut)(mut &Request)) {
+	srv.st.bodies.max = srv.max_bodies
+	srv.st.bodies.per = if srv.max_body > 0 { srv.max_body } else { MAX_BODY }
+	taskgroup(0, i64(srv.grace)) {
+		for !srv.st.stopping {
+			c := srv.ln.accept() or { // closed, cancelled, or a real error
+				srv.stop()
+				break
+			}
+			if srv.max_conns > 0 && srv.st.conns >= srv.max_conns && !make_room(srv) {
+				refuse(c, 503, "too many connections")
+				c.close()
+				continue
+			}
+			srv.st.conns += 1
+			spawn connection(c, srv, handler)
+		}
+	}
+}
+
+// a header of the response (the name in any case)
+pub fn (r Response) header(name string) ?string {
+	return find(r.headers, name)
+}
+
+// a request on connection c, which stays open (unless the server closes
+// it); the response read in full. host: for the Host header. Fails with
+// ErrorKind.Invalid, sending nothing, if method is not a token, path is
+// empty or has a space or control character, or host has a control
+// character: any of these could add headers or a second request
+pub fn request(c net.Conn, method string, host string, path string, body string) !Response {
+	if !is_token(method) {
+		return error(ErrorKind.Invalid, "http: a bad method")
+	}
+	if path.len == 0 || has_ctl(path, true) {
+		return error(ErrorKind.Invalid, "http: a bad path")
+	}
+	if has_ctl(host, false) {
+		return error(ErrorKind.Invalid, "http: a bad host")
+	}
+	mut h := list[u8]{}
+	h.extend("${method} ${path} HTTP/1.1\r\nHost: ${host}\r\n")
+	if body.len > 0 || method == "POST" || method == "PUT" {
+		h.extend("Content-Length: ${body.len}\r\n")
+	}
+	h.extend("\r\n")
+	h.extend(body)
+	c.write(string(h))?
+	line := c.line_max(MAX_LINE) or { return error("http: no response") }
+	f := line.split(" ")
+	if f.len < 2 || !f[0].starts_with("HTTP/1.") {
+		return error(ErrorKind.Invalid, "http: a bad status line")
+	}
+	status := f[1].parse_int() or { return error(ErrorKind.Invalid, "http: a bad status line") }
+	mut hs := read_headers(c)?
+	mut bud := Budget{used: 0, max: 0, per: MAX_BODY}
+	mut mine := 0
+	b := if method == "HEAD" || status == 204 || status == 304 { "" } else { read_body(c, hs, true, &bud, &mine)? }
+	return Response{status: status, headers: hs, body: b}
+}
+
+// a GET on a connection of its own, closed after
+pub fn get(host string, port int, path string) !Response {
+	c := net.connect(host, port)?
+	defer c.close()
+	return request(c, "GET", host, path, "")
+}

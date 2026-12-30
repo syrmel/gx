@@ -1,0 +1,1 @@
+tests/check/list_owner_fail.gx:2:18: error: a map can't hold a list yet (list[int]); hold a []T, or a &T to what holds the list [E1011]

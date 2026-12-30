@@ -1,0 +1,8 @@
+#<procedure>
+#<procedure adder>
+#<procedure car>
+#<procedure named>
+
+("a\"b\\c" sym "line\nbreak")
+(a"b\c sym)
+(1 . 2)(1 2 . 3)'x(quote x y)

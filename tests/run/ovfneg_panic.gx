@@ -1,0 +1,8 @@
+fn neg(x i16) i16 {
+	return -x
+}
+
+fn main() {
+	println("${neg(-32767)}")
+	println("${neg(-32768)}")
+}

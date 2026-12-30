@@ -1,0 +1,2 @@
+tests/check/runbind_fail.gx:13:3: error: 'f' outlives this pool, but this function value is bound to memory of the pool (a pointer allocated in it, or a copy bind made there); bind outside the pool (sentence 2: nothing points at a home that dies sooner) [E2003]
+tests/check/runbind_fail.gx:13:3: note: the value is in this pool (level 1), the place it is stored in is in the arena this function was entered with (level 0): a place must live at least as long as what is stored in it

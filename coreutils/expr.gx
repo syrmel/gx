@@ -1,0 +1,371 @@
+// expr: evaluate an expression (GNU coreutils' expr, C locale).
+//   expr EXPRESSION
+// Integers of any size (lib/bigint, where GNU uses GMP); ':' and match use
+// POSIX basic regular expressions through the C library, anchored at the
+// start. Exit status: 0 if the result is neither empty nor zero, 1 if it is,
+// 2 for an invalid expression.
+#include <regex.h>
+#include <stdlib.h>
+#include <string.h>
+import "lib/bigint.gx"
+import "common.gx"
+import "lib/os.gx"
+
+C {
+	static regex_t ex_re;
+	static regmatch_t ex_m[2];
+	static char ex_err[256];
+
+	/* 0 matched, 1 no match, -1 the pattern is bad (ex_err says why);
+	 * *groups: whether it has \(...\) */
+	static int ex_match(const char *s, const char *pat, int *groups)
+	{
+		size_t n = strlen(pat);
+		char *p = malloc(n + 2);
+		int r;
+
+		if (!p)
+			abort();
+		p[0] = '^'; /* anchored; a leading ^ is the anchor itself */
+		memcpy(p + 1, pat[0] == '^' ? pat + 1 : pat, n + 1 - (pat[0] == '^'));
+		r = regcomp(&ex_re, p, 0);
+		free(p);
+		if (r) {
+			regerror(r, &ex_re, ex_err, sizeof ex_err);
+			return -1;
+		}
+		*groups = ex_re.re_nsub > 0;
+		r = regexec(&ex_re, s, 2, ex_m, 0);
+		regfree(&ex_re);
+		return r ? 1 : 0;
+	}
+	static int64_t ex_start(int k) { return (int64_t)ex_m[k].rm_so; }
+	static int64_t ex_end(int k) { return (int64_t)ex_m[k].rm_eo; }
+	static const char *ex_error(void) { return ex_err; }
+}
+
+fn C.ex_match(s &C.char, pat &C.char, groups &i32) i32
+fn C.ex_start(k i32) i64
+fn C.ex_end(k i32) i64
+fn C.ex_error() &C.char
+
+enum Val {
+	Num { n bigint.Int }
+	Str { s string }
+}
+
+// the arguments and where the parser is
+struct P {
+	a []string
+	pos int
+}
+
+fn main() int {
+	mut a := os.args()[1..]
+	if a.len == 1 && (a[0] == "--help" || a[0] == "--version") {
+		println(if a[0] == "--help" { "Usage: expr EXPRESSION" } else { "expr (G coreutils)" })
+		return 0
+	}
+	if a.len > 0 && a[0] == "--" {
+		a = a[1..]
+	}
+	if a.len == 0 {
+		common.usage("missing operand")
+		return 2 // expr's status for an invalid expression, usage errors too
+	}
+	mut p := P{a: a, pos: 0}
+	v := eval(&p, true) or {
+		common.warn(err.msg)
+		return 2
+	}
+	if p.pos < p.a.len {
+		common.warn("syntax error: unexpected argument ${common.q(p.a[p.pos])}")
+		return 2
+	}
+	println(text(v))
+	return if null(v) { 1 } else { 0 }
+}
+
+fn text(v Val) string {
+	return match v {
+		Num(x) { x.n.str() }
+		Str(x) { x.s }
+	}
+}
+
+// empty, or zero (also a string of zeros, as GNU's null())
+fn null(v Val) bool {
+	match v {
+		Num(x) {
+			return x.n.is_zero()
+		}
+		Str(x) {
+			mut s := x.s
+			if s.len == 0 {
+				return true
+			}
+			if s[0] == '-' {
+				s = s[1..]
+			}
+			if s.len == 0 {
+				return false
+			}
+			for c in s {
+				if c != '0' {
+					return false
+				}
+			}
+			return true
+		}
+	}
+}
+
+// the value as an integer, if it is one
+fn int_of(v Val) ?bigint.Int {
+	return match v {
+		Num(x) { x.n }
+		Str(x) { bigint.parse(x.s) }
+	}
+}
+
+fn next_is(mut p &P, tok string) bool {
+	if p.pos < p.a.len && p.a[p.pos] == tok {
+		p.pos++
+		return true
+	}
+	return false
+}
+
+fn str(s string) Val {
+	return Val.Str{s: s}
+}
+
+fn num(mut n bigint.Int) Val {
+	return Val.Num{n: n}
+}
+
+// a | b
+fn eval(mut p &P, ev bool) !Val {
+	mut l := eval1(p, ev)?
+	for next_is(p, "|") {
+		mut r := eval1(p, ev && null(l))?
+		if null(l) {
+			l = if null(r) { num(bigint.of(0)) } else { r }
+		}
+	}
+	return l
+}
+
+// a & b
+fn eval1(mut p &P, ev bool) !Val {
+	mut l := eval2(p, ev)?
+	for next_is(p, "&") {
+		r := eval2(p, ev && !null(l))?
+		if null(l) || null(r) {
+			l = num(bigint.of(0))
+		}
+	}
+	return l
+}
+
+// comparisons: as integers when both are, else as strings
+fn eval2(mut p &P, ev bool) !Val {
+	mut l := eval3(p, ev)?
+	for {
+		mut op := ""
+		for o in ["<", "<=", "=", "==", "!=", ">=", ">"] {
+			if op == "" && next_is(p, o) {
+				op = o
+			}
+		}
+		if op == "" {
+			return l
+		}
+		mut r := eval3(p, ev)?
+		if !ev {
+			continue
+		}
+		mut c := 0
+		mut li := int_of(l)
+		mut ri := int_of(r)
+		if li != none && ri != none {
+			c = bigint.cmp(li or { bigint.of(0) }, ri or { bigint.of(0) })
+		} else {
+			ls := text(l)
+			rs := text(r)
+			c = if ls < rs { -1 } else if ls > rs { 1 } else { 0 }
+		}
+		t := match_op(op, c)
+		l = num(bigint.of(if t { 1 } else { 0 }))
+	}
+}
+
+fn match_op(op string, c int) bool {
+	return match op {
+		"<" { c < 0 }
+		"<=" { c <= 0 }
+		"=", "==" { c == 0 }
+		"!=" { c != 0 }
+		">=" { c >= 0 }
+		else { c > 0 }
+	}
+}
+
+fn arith(mut l Val, mut r Val, op string, ev bool) !Val {
+	if !ev {
+		return l
+	}
+	mut a := int_of(l) or { return error("non-integer argument") }
+	mut b := int_of(r) or { return error("non-integer argument") }
+	match op {
+		"+" {
+			return num(bigint.add(a, b))
+		}
+		"-" {
+			return num(bigint.sub(a, b))
+		}
+		"*" {
+			return num(bigint.mul(a, b))
+		}
+		else {
+			if b.is_zero() {
+				return error("division by zero")
+			}
+			mut qr := bigint.divmod(a, b)
+			return num(if op == "/" { qr.q } else { qr.r })
+		}
+	}
+}
+
+// a + b, a - b
+fn eval3(mut p &P, ev bool) !Val {
+	mut l := eval4(p, ev)?
+	for {
+		op := if next_is(p, "+") { "+" } else if next_is(p, "-") { "-" } else { "" }
+		if op == "" {
+			return l
+		}
+		mut r := eval4(p, ev)?
+		l = arith(l, r, op, ev)?
+	}
+}
+
+// a * b, a / b, a % b
+fn eval4(mut p &P, ev bool) !Val {
+	mut l := eval5(p, ev)?
+	for {
+		op := if next_is(p, "*") { "*" } else if next_is(p, "/") { "/" } else if next_is(p, "%") { "%" } else { "" }
+		if op == "" {
+			return l
+		}
+		mut r := eval5(p, ev)?
+		l = arith(l, r, op, ev)?
+	}
+}
+
+// s : regex
+fn eval5(mut p &P, ev bool) !Val {
+	mut l := eval6(p, ev)?
+	for next_is(p, ":") {
+		mut r := eval6(p, ev)?
+		if ev {
+			l = colon(l, r)?
+		}
+	}
+	return l
+}
+
+fn colon(s Val, pat Val) !Val {
+	t := text(s)
+	mut groups := i32(0)
+	m := C.ex_match(t.cstr(), text(pat).cstr(), &groups)
+	if m < 0 {
+		return error(string(C.ex_error()))
+	}
+	if groups != 0 {
+		if m != 0 || C.ex_start(1) < 0 {
+			return str("")
+		}
+		return str(t[C.ex_start(1)..C.ex_end(1)])
+	}
+	return num(bigint.of(if m == 0 { C.ex_end(0) } else { 0 }))
+}
+
+// an index or length for substr: negative is 0 (nothing), huge the maximum
+fn size_of(mut v Val) ?u64 {
+	n := int_of(v)?
+	if n.neg {
+		return 0
+	}
+	s := n.str()
+	if s.len > 19 {
+		return 0xFFFFFFFFFFFFFFFF
+	}
+	return u64(s.parse_int() or { 0x7FFFFFFFFFFFFFFF })
+}
+
+// + TOKEN, length, match, index, substr
+fn eval6(mut p &P, ev bool) !Val {
+	if next_is(p, "+") {
+		if p.pos >= p.a.len {
+			return error("syntax error: missing argument after ${common.q("+")}")
+		}
+		p.pos++
+		return str(p.a[p.pos - 1])
+	}
+	if next_is(p, "length") {
+		s := eval6(p, ev)?
+		return num(bigint.of(text(s).len))
+	}
+	if next_is(p, "match") {
+		mut s := eval6(p, ev)?
+		mut pat := eval6(p, ev)?
+		return if ev { colon(s, pat)? } else { s }
+	}
+	if next_is(p, "index") {
+		s := text(eval6(p, ev)?)
+		chars := text(eval6(p, ev)?)
+		for i, c in s {
+			if chars.contains(string(c)) {
+				return num(bigint.of(i + 1))
+			}
+		}
+		return num(bigint.of(0))
+	}
+	if next_is(p, "substr") {
+		s := text(eval6(p, ev)?)
+		mut i1 := eval6(p, ev)?
+		mut i2 := eval6(p, ev)?
+		pos := size_of(i1) or { return str("") }
+		len := size_of(i2) or { return str("") }
+		n := u64(s.len)
+		if pos == 0 || len == 0 || pos > n {
+			return str("")
+		}
+		take := if len < n - pos + 1 { len } else { n - pos + 1 }
+		return str(s[pos - 1..pos - 1 + take])
+	}
+	return eval7(p, ev)
+}
+
+// ( EXPR ), or a value
+fn eval7(mut p &P, ev bool) !Val {
+	if p.pos >= p.a.len {
+		return error("syntax error: missing argument after ${common.q(p.a[p.pos - 1])}")
+	}
+	if next_is(p, "(") {
+		v := eval(p, ev)?
+		if next_is(p, ")") {
+			return v
+		}
+		if p.pos >= p.a.len {
+			return error("syntax error: expecting ')' after ${common.q(p.a[p.pos - 1])}")
+		}
+		return error("syntax error: expecting ')' instead of ${common.q(p.a[p.pos])}")
+	}
+	if next_is(p, ")") {
+		return error("syntax error: unexpected ')'")
+	}
+	p.pos++
+	return str(p.a[p.pos - 1])
+}

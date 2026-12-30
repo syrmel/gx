@@ -1,0 +1,10 @@
+tests/check/marks_fn_fail.gx:35:24: error: cannot use fn(mut &Cfg) int as fn(&Cfg) int in argument to use_reader [E1087]
+tests/check/marks_fn_fail.gx:35:24: note: the type asked for lacks marks this function has: where it is declared, write fn(mut &Cfg) int (by hand: gx fix doesn't change a type)
+tests/check/marks_fn_fail.gx:38:29: error: cannot use fn (mut)() int as fn() int in argument to call_reader_ctx [E1087]
+tests/check/marks_fn_fail.gx:38:29: note: the type asked for lacks marks this function has: where it is declared, write fn (mut)() int (by hand: gx fix doesn't change a type)
+tests/check/marks_fn_fail.gx:41:14: error: &Cfg doesn't fit Viewer: its method view writes its receiver, which Viewer's view doesn't allow (declare it fn (mut) view there to allow that) [E1110]
+tests/check/marks_fn_fail.gx:11:20: note: interface method 'view' doesn't allow writing its receiver: declare it `fn (mut) view` if a type that fits may (gx fix writes it)
+tests/check/marks_fn_fail.gx:42:13: error: &Cfg doesn't fit Taker: its method take writes through a parameter Taker's take doesn't mark mut [E1110]
+tests/check/marks_fn_fail.gx:13:27: note: 'c' isn't mut, in interface method take: declare it so if a type that fits may need it (gx fix writes it)
+tests/check/marks_fn_fail.gx:45:30: error: cannot use read-only &Cfg as &Cfg in argument to use_writer: what is read-only can't be given where it may be written [E1086]
+tests/check/marks_fn_fail.gx:44:2: note: 'ro' isn't mut, so it is read-only: declare it `mut ro := ...` to write through it or hand it to a writer (gx fix writes it)

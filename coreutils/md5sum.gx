@@ -1,0 +1,7 @@
+// md5sum: compute and check md5 digests (GNU coreutils' options; lib/hash).
+#stdout full
+import "digest.gx"
+
+fn main() int {
+	return digest.run("md5")
+}

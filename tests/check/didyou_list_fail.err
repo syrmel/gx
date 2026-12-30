@@ -1,0 +1,1 @@
+tests/check/didyou_list_fail.gx:3:2: error: list[int] has no method 'psh' (did you mean 'push'? push, extend, pop, insert, clear, take, sort, get, clone, cptr) [E1145]

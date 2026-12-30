@@ -1,0 +1,53 @@
+// R2: a list or slice in a field or element of a local made in a pool's block,
+// holding nothing older, lives in that pool: pushing the pool's own data into
+// it is accepted. What must stay refused: tests/listhome.sh.
+struct Sub {
+	tags list[string]
+	arr []list[string]
+}
+
+struct Rec {
+	name string
+	tags list[string]
+}
+
+struct Box {
+	sub &Sub
+	val Rec
+}
+
+fn fresh() &Sub {
+	return &Sub{tags: list[string]{}, arr: [list[string]{}]}
+}
+
+fn main() {
+	for r in 0..3 {
+		pool {
+			req := "req-${r}"
+			t := "${req}-t"
+			mut rec := &Rec{name: req, tags: list[string]{}}
+			rec.tags.push(t)
+			println(rec.tags[0])
+
+			mut val := Rec{name: req, tags: list[string]{}}
+			val.tags.push(t)
+			println(val.tags[0])
+
+			mut b := &Box{sub: fresh(), val: Rec{name: req, tags: list[string]{}}}
+			b.sub.tags.push(t)
+			b.sub.tags.insert(0, "${req}-first")
+			b.sub.arr[0].push(t)
+			b.val.tags.push("${req}-v")
+			for i in 0..40 {
+				b.sub.tags.push("${req}-${i}")
+			}
+			println("${b.sub.tags.len} ${b.sub.tags[0]} ${b.sub.tags[41]} ${b.sub.arr[0][0]} ${b.val.tags[0]}")
+			b.sub.arr[0..1][0].push("${req}-s") // (through a slice of a field)
+			println(b.sub.arr[0][1])
+
+			mut l := [fresh()]
+			l[0].tags.push(t)
+			println(l[0].tags[0])
+		}
+	}
+}

@@ -1,0 +1,8 @@
+fn w(i int, n int) int {
+	return i
+}
+
+fn main() {
+	n := -1
+	r := parallel(n, w)
+}

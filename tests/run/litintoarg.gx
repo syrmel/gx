@@ -1,0 +1,75 @@
+// a local of the pool bound to a literal is made there, so it may be given for an into parameter. The
+// literal written as the argument, f(&F{..}), may not be where its type holds references, strings
+// included (E2011, hole 6, tests/check/litkeep_fail)
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct H {
+	name string
+	n int
+	l ?&Leaf
+}
+
+fn seth(into h &H) {
+	h.l = &Leaf{x: 6}
+}
+
+struct Log {
+	lines list[string]
+	byid map[int]string
+}
+
+struct Opts {
+	items list[?&Leaf]
+}
+
+fn addopt(into o &Opts) {
+	o.items.push(&Leaf{x: 9})
+}
+
+struct Reg {
+	by map[int]&Leaf
+	xs list[&Leaf]
+}
+
+fn addreg(into r &Reg) {
+	r.by[2] = &Leaf{x: 1}
+	r.xs.push(&Leaf{x: 2})
+}
+
+fn note(into l &Log) {
+	l.lines.push("a${1}")
+	l.byid[1] = "b"
+}
+
+fn setl(into p &F) {
+	p.l = &Leaf{x: 5}
+}
+
+fn main() {
+	pool {
+		mut a := &F{l: none, x: 1}
+		setl(a)
+		mut b := &F{l: none, x: 2}
+		setl(b)
+		mut c := &F{l: &Leaf{x: 3}, x: 4}
+		setl(c)
+		mut h := &H{name: "h", n: 1, l: none}
+		seth(h)
+		mut log := &Log{lines: list[string]{}, byid: map[int]string{}}
+		note(log)
+		mut o := &Opts{items: list[?&Leaf]{none}}
+		addopt(o)
+		mut r := &Reg{by: map[int]&Leaf{1: &Leaf{x: 0}}, xs: list[&Leaf]{&Leaf{x: 3}}}
+		addreg(r)
+		mut log2 := &Log{lines: list[string]{"x"}, byid: map[int]string{1: "y"}}
+		note(log2)
+	}
+	println("ok")
+}

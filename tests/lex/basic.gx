@@ -1,0 +1,26 @@
+#include <stdio.h>
+
+// every token class at least once
+fn C.printf(fmt &char, ...) int
+
+C {
+	static int twice(int x) { return x * 2; /* } */ }
+	static const char *brace = "}";
+}
+
+fn find(m map[string]int, k string) ?int {
+	return m[k]
+}
+
+fn main() {
+	mut n := 0x2a
+	f := 1.5e3
+	b := 0b101
+	nl := '\n'
+	n += b
+	if n >= 43 && f != 0.5 || !true {
+		C.printf("%d\n", n)
+	}
+	for i in 0..10 { n++ }
+	return
+}

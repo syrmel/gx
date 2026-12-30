@@ -1,0 +1,4 @@
+fn main() {
+	m := map[string]list[int]{} // not yet
+	_ := m
+}

@@ -1,0 +1,8 @@
+const MAX = 60 * 60
+const NAME string = "gx"
+fn f() {
+	for x in xs {
+	}
+	for i, c in "ab" {
+	}
+}

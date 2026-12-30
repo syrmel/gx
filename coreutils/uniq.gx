@@ -1,0 +1,272 @@
+// uniq: report or omit repeated lines (GNU coreutils' options, C locale).
+//   uniq [-cdDiuz] [-f N] [-s N] [-w N] [--all-repeated[=M]] [--group[=M]]
+//        [INPUT [OUTPUT]]
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "lib/strings.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Opts {
+	count bool
+	repeated bool   // -d: one of each repeated group
+	all bool        // -D / --all-repeated: every line of repeated groups
+	all_mode string // none, prepend, separate
+	unique bool     // -u
+	group string    // --group: "" (off), separate, prepend, append, both
+	fold bool       // -i
+	skip_fields u64
+	skip_chars u64
+	width u64
+	limited bool // -w given: compare at most width bytes (0: nothing)
+	eol u8
+}
+
+// where output goes: stdout, or the OUTPUT file
+struct Out {
+	file io.File
+	to_file bool
+}
+
+fn (o Out) put(s string) {
+	if o.to_file {
+		o.file.write(s) or {
+			common.warn("write error: ${err.msg}")
+			exit(1)
+		}
+	} else {
+		print(s)
+	}
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'c', long: "count", arg: flag.NONE},
+		flag.Opt{short: 'd', long: "repeated", arg: flag.NONE},
+		flag.Opt{short: 'D', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "all-repeated", arg: flag.OPTIONAL},
+		flag.Opt{short: 0, long: "group", arg: flag.OPTIONAL},
+		flag.Opt{short: 'f', long: "skip-fields", arg: flag.REQUIRED},
+		flag.Opt{short: 'i', long: "ignore-case", arg: flag.NONE},
+		flag.Opt{short: 's', long: "skip-chars", arg: flag.REQUIRED},
+		flag.Opt{short: 'u', long: "unique", arg: flag.NONE},
+		flag.Opt{short: 'w', long: "check-chars", arg: flag.REQUIRED},
+		flag.Opt{short: 'z', long: "zero-terminated", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut o := Opts{count: false, repeated: false, all: false, all_mode: "none", unique: false, group: "", fold: false,
+		skip_fields: 0, skip_chars: 0, width: 0, limited: false, eol: '\n'}
+	for f in p.opts {
+		match f.name {
+			"count" {
+				o.count = true
+			}
+			"repeated" {
+				o.repeated = true
+			}
+			"D", "all-repeated" {
+				o.all = true
+				if f.has_value {
+					o.all_mode = choose(f.value, ["none", "prepend", "separate"], "--all-repeated") or { return 1 }
+				}
+			}
+			"group" {
+				o.group = "separate"
+				if f.has_value {
+					o.group = choose(f.value, ["separate", "prepend", "append", "both"], "--group") or { return 1 }
+				}
+			}
+			"skip-fields" {
+				o.skip_fields = number(f.value, "invalid number of fields to skip") or { return 1 }
+			}
+			"skip-chars" {
+				o.skip_chars = number(f.value, "invalid number of bytes to skip") or { return 1 }
+			}
+			"check-chars" {
+				o.width = number(f.value, "invalid number of bytes to compare") or { return 1 }
+				o.limited = true
+			}
+			"ignore-case" {
+				o.fold = true
+			}
+			"unique" {
+				o.unique = true
+			}
+			"zero-terminated" {
+				o.eol = 0
+			}
+			else {}
+		}
+	}
+	if o.group != "" && (o.repeated || o.all || o.unique || o.count) {
+		return common.usage("--group is mutually exclusive with -c/-d/-D/-u")
+	}
+	if o.all && o.count {
+		return common.usage("printing all duplicated lines and repeat counts is meaningless")
+	}
+	if p.args.len > 2 {
+		return common.usage("extra operand ${common.q(p.args[2])}")
+	}
+	in_name := if p.args.len > 0 { p.args[0] } else { "-" }
+	file := if in_name == "-" { io.stdin() } else {
+		io.open(in_name) or {
+			common.warn("${common.qf(in_name)}: ${err.msg}")
+			return 1
+		}
+	}
+	mut out := Out{file: io.stdout(), to_file: false}
+	if p.args.len == 2 && p.args[1] != "-" {
+		out.file = io.create(p.args[1]) or {
+			common.warn("${common.qf(p.args[1])}: ${err.msg}")
+			return 1
+		}
+		out.to_file = true
+	}
+	mut r := io.reader(file)
+	run(&r, o, out)
+	if msg := r.error() {
+		common.warn("${common.qf(in_name)}: ${msg.msg}")
+		return 1
+	}
+	return 0
+}
+
+fn choose(v string, words []string, opt string) ?string {
+	mut found := ""
+	for w in words {
+		if w == v {
+			return w
+		}
+		if v != "" && w.starts_with(v) {
+			found = if found == "" { w } else { "?" }
+		}
+	}
+	if found != "" && found != "?" {
+		return found
+	}
+	common.warn("${if found == "" { "invalid" } else { "ambiguous" }} argument ${common.q(v)} for ${common.q(opt)}")
+	mut list := "Valid arguments are:"
+	for w in words {
+		list = list + "\n  - ${common.q(w)}"
+	}
+	eprintln(list)
+	common.usage("")
+	return none
+}
+
+fn number(v string, what string) ?u64 {
+	return flag.count(v) or {
+		if err.kind == ErrorKind.TooLarge {
+			return 0xFFFFFFFFFFFFFFFF // GNU treats it as "skip everything"
+		}
+		common.warn("${common.qf(v)}: ${what}")
+		return none
+	}
+}
+
+// the part of a line that is compared
+fn key(line string, o Opts) string {
+	mut i := 0
+	for _ in 0..o.skip_fields {
+		for i < line.len && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		for i < line.len && line[i] != ' ' && line[i] != '\t' {
+			i++
+		}
+		if i >= line.len {
+			break
+		}
+	}
+	rest := u64(line.len - i)
+	i += int(if o.skip_chars < rest { o.skip_chars } else { rest })
+	mut k := line[i..]
+	if o.limited && o.width < u64(k.len) {
+		k = k[..o.width]
+	}
+	return k
+}
+
+fn same(a string, b string, o Opts) bool {
+	ka := key(a, o)
+	kb := key(b, o)
+	if !o.fold {
+		return ka == kb
+	}
+	if ka.len != kb.len {
+		return false
+	}
+	for i, c in ka {
+		if strings.ascii_lower_byte(c) != strings.ascii_lower_byte(kb[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+fn run(mut r &io.Reader, o Opts, out Out) {
+	eol := string(o.eol)
+	// The current group's first line, without its end: the cell owns its
+	// copy and frees it when the next group replaces it, where lift() would
+	// leave every group's line in the outer arena.
+	mut prev_line := cell("")
+	mut have := false
+	mut n := u64(0)      // lines in the current group
+	mut groups := u64(0) // groups printed (for the separators)
+	for pool {
+		raw := r.until(o.eol) or { break }
+		line := if raw.len > 0 && raw[raw.len - 1] == o.eol { raw[..raw.len - 1] } else { raw }
+		prev := prev_line[]
+		if have && same(prev, line, o) {
+			n++
+			if o.all && (n == 2) {
+				if o.all_mode == "prepend" || (o.all_mode == "separate" && groups > 0) {
+					out.put(eol)
+				}
+				groups++
+				out.put(prev + eol)
+			}
+			if o.all || o.group != "" {
+				out.put(line + eol)
+			}
+		} else {
+			if have {
+				finish(prev, n, o, out)
+			}
+			if o.group != "" {
+				if groups > 0 || o.group == "prepend" || o.group == "both" {
+					out.put(eol)
+				}
+				groups++
+				out.put(line + eol)
+			}
+			prev_line[] = line
+			have = true
+			n = 1
+		}
+	}
+	if have {
+		pool {
+			finish(prev_line[], n, o, out)
+		}
+	}
+	if o.group != "" && groups > 0 && (o.group == "append" || o.group == "both") {
+		out.put(eol)
+	}
+}
+
+// at the end of a group of n lines: what the options print for it
+fn finish(first string, n u64, o Opts, out Out) {
+	if o.all || o.group != "" {
+		return
+	}
+	if (o.repeated && n < 2) || (o.unique && n > 1) {
+		return
+	}
+	if o.count {
+		out.put("${n:7} ${first}${string(o.eol)}")
+	} else {
+		out.put(first + string(o.eol))
+	}
+}

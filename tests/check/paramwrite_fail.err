@@ -1,0 +1,2 @@
+tests/check/paramwrite_fail.gx:2:2: error: cannot write through read-only []int; copy it with .clone() to change it [E1271]
+tests/check/paramwrite_fail.gx:1:6: note: 'xs' isn't mut, so it is read-only: declare it `mut xs []int` to write through it or hand it to a writer (gx fix writes it)

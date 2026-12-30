@@ -1,0 +1,156 @@
+// what a function stores through a parameter must outlive the argument's
+// memory: one error per function (milestone 37)
+struct Box {
+	s string
+	xs []string
+	next ?&Box
+}
+
+enum Slot {
+	Full { b &Box }
+	Empty
+}
+
+fn put(mut b &Box, keep s string) {
+	b.s = s
+}
+
+fn copy(mut to &Box, keep mut from &Box) {
+	to.s = from.s
+}
+
+fn link(mut a &Box, keep mut b &Box) {
+	a.next = b
+}
+
+fn via(mut b &Box, keep s string) {
+	put(b, s)
+}
+
+fn fill(mut slot Slot, keep s string) {
+	match slot {
+		Full(f) {
+			f.b.s = s
+		}
+		Empty {}
+	}
+}
+
+// data it makes: through a local, a slice it fills, an error, a map's copy
+fn tagged(into b &Box, keep s string) {
+	mut t := s
+	t = t + "!"
+	b.s = t
+}
+
+fn gather(into b &Box, keep s string) {
+	mut t := list[string]{s}
+	t.push(s.trim())
+	b.xs = t.clone()
+}
+
+fn get(s string) !string {
+	return error("no ${s}")
+}
+
+fn failed(into b &Box, keep s string) {
+	v := get(s) or {
+		b.s = err.msg
+		return
+	}
+	println(v)
+}
+
+fn from_map(into b &Box, keep mut m map[string]string) {
+	for k, v in m {
+		b.s = v
+		println(k)
+	}
+}
+
+fn made_in_pool(mut outer &Box) {
+	pool {
+		put(outer, "made ${outer.s.len}")
+	}
+}
+
+fn transitive(mut outer &Box) {
+	pool {
+		via(outer, "made ${outer.s.len}")
+	}
+}
+
+fn from_pool_box(mut outer &Box) {
+	pool {
+		mut inner := &Box{s: "inner ${outer.s.len}", xs: []string{}, next: none}
+		copy(outer, inner)
+	}
+}
+
+fn pool_pointer(mut outer &Box) {
+	pool {
+		link(outer, &Box{s: "", xs: []string{}, next: none})
+	}
+}
+
+fn variant(keep mut outer &Box) {
+	pool {
+		fill(Slot.Full{b: outer}, "made ${outer.s.len}")
+	}
+}
+
+fn local(mut outer &Box) {
+	pool {
+		tagged(outer, "static")
+	}
+}
+
+fn filled(mut outer &Box) {
+	pool {
+		gather(outer, "static")
+	}
+}
+
+fn error_text(mut outer &Box) {
+	pool {
+		failed(outer, "static")
+	}
+}
+
+fn map_copy(into outer &Box) {
+	mut m := map[string]string{"k": "v"}
+	pool {
+		from_map(outer, m)
+	}
+}
+
+fn fn_value(mut outer &Box) {
+	mut f := put
+	pool {
+		f(outer, "made ${outer.s.len}")
+	}
+}
+
+fn two_pools(mut outer &Box) {
+	pool {
+		s := "made ${outer.s.len}"
+		pool {
+			put(outer, lift(s))
+		}
+	}
+}
+
+fn main() {
+	mut b := &Box{s: "", xs: []string{}, next: none}
+	made_in_pool(b)
+	transitive(b)
+	from_pool_box(b)
+	pool_pointer(b)
+	variant(b)
+	local(b)
+	filled(b)
+	error_text(b)
+	map_copy(b)
+	fn_value(b)
+	two_pools(b)
+}

@@ -1,0 +1,39 @@
+// messy input: gxc -f must produce messy.out
+#include <stdio.h>
+import "../../lib/json.gx"
+
+struct Node {
+	name string // the name
+	next ?&Node // the next one
+	kids []&Node
+	m map[string]?int
+}
+fn C.cb(ctx ?&void, n int) int {
+	return n * 2 + 1
+}
+fn (n &Node) walk(f fn(int) int) []string {
+	mut out := []string{}
+	for i in 0..10 {
+		out.push("${i}"); out.push(n.name)
+	}
+	x := -f(3) + f(-4)
+	y := &Node{name: "a", next: none, kids: []&Node{}, m: map[string]?int{}}
+	z := if x > 0 {1} else {-1}
+	total := x +
+		y.name.len +
+		z
+	r := maybe()?
+	s := !true || x != 3 && *p.q
+
+	return out
+}
+fn maybe() ?int { return none }
+fn e() ! {
+	C {
+   int   messy_c ;  /* kept as written */
+}
+}
+
+fn paren_after_brace(c bool, v int) int {
+	return if c { (v & 3) | 4 } else { 1 }
+}

@@ -1,0 +1,3 @@
+tests/check/error_value_fail.gx:5:9: error: error(...) can only be returned from a function returning !T [E1298]
+tests/check/error_value_fail.gx:9:2: error: error(...) does nothing here; return it [E1333]
+tests/check/error_value_fail.gx:13:15: error: error takes a message (a string) or an Error, not int [E1173]

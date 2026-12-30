@@ -1,0 +1,1 @@
+tests/parse/fmtflags_fail.gx:2:15: error: '-' (left-align) and '0' (zero padding) can't be combined [E0025]

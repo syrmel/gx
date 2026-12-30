@@ -1,0 +1,78 @@
+// Interface values hold a pointer: the pool and local-address rules apply
+// to them as to the pointer, and a call through one is checked against
+// every method of its type that became the interface somewhere (but one
+// through an immutable local, against the method of the type it was made
+// from). One case
+// per function (the escape pass reports one error per function).
+interface Sink {
+	fn (mut) write(keep s string) !
+}
+
+struct Keeper {
+	lines list[string]
+}
+
+fn (mut k &Keeper) write(keep s string) ! {
+	k.lines.push(s) // keeps what it is given
+}
+
+struct Counter {
+	n int
+}
+
+fn (mut c &Counter) write(s string) ! {
+	c.n += s.len // keeps nothing
+}
+
+struct Holder {
+	s Sink
+}
+
+fn holds_local() Holder {
+	mut k := Keeper{lines: list[string]{}}
+	return Holder{s: &k} // a local's address in a struct
+}
+
+fn returns_local() Sink {
+	mut k := Keeper{lines: list[string]{}}
+	return &k
+}
+
+fn stores_through() {
+	mut w := Sink(&Keeper{lines: list[string]{}})
+	pool {
+		w.write("x${1}") or {} // Keeper.write stores pool data into memory outliving the pool
+	}
+}
+
+fn made_in_pool() {
+	mut h := Holder{s: &Counter{n: 0}}
+	pool {
+		h.s = &Counter{n: 1} // a pointer into the pool, in a value outliving it
+	}
+	h.s.write("x") or {}
+}
+
+// the union rule's known limit: Counter keeps nothing, but a call through
+// a Sink parameter is checked against Keeper.write too (Keeper became a
+// Sink above), so this correct function is rejected; fill[W: Sink] would
+// be checked with Counter alone. Through a local made from
+// one type (w := Sink(&Counter{...})) the call is checked against that
+// type's method only (tests/run/iface.gx).
+fn counters(mut w Sink) {
+	pool {
+		w.write("y${2}") or {}
+	}
+}
+
+fn only_counters() {
+	counters(&Counter{n: 0})
+}
+
+fn main() {
+	holds_local()
+	returns_local()
+	stores_through()
+	made_in_pool()
+	only_counters()
+}

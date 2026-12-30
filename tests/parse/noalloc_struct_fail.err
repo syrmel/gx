@@ -1,0 +1,1 @@
+tests/parse/noalloc_struct_fail.gx:2:1: error: noalloc goes before a function with a body [E0071]

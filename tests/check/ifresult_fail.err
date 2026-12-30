@@ -1,0 +1,3 @@
+tests/check/ifresult_fail.gx:7:14: error: unhandled result from a: use or { } or ? [E1237]
+tests/check/ifresult_fail.gx:12:8: error: the branches of an if expression have different types, !int and int [E1243]
+tests/check/ifresult_fail.gx:17:20: error: unhandled result from a: use or { } or ? [E1237]

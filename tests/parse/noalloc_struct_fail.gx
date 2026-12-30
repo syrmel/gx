@@ -1,0 +1,2 @@
+// noalloc goes before a function with a body
+noalloc fn C.abort()

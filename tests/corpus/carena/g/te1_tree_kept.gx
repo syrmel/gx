@@ -1,0 +1,20 @@
+// the tree of one expression, kept for the next one (te_bugs.c, BUG=1)
+struct Node {
+	v f64
+}
+
+fn compile(text string) &Node {
+	return &Node{v: f64(text.len)}
+}
+
+fn main() {
+	mut last := &Node{v: 0.0}
+	for line in ["1+2", "3*4+x", "5"] {
+		pool {
+			mut root := compile(line)
+			println(root.v - last.v)
+			last = root // BUG
+		}
+	}
+	println(last.v)
+}

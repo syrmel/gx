@@ -1,0 +1,51 @@
+// insert(i, v) with calls in the receiver, the index and the value: the C
+// compiles, the element lands in the list itself, and the order is push's
+// (SPEC 5.3: the receiver, then i, then v).
+struct B {
+	xs list[string]
+}
+
+fn say(s string) string {
+	println("eval ${s}")
+	return "v ${s}"
+}
+
+fn at(i int) int {
+	println("index ${i}")
+	return i
+}
+
+fn grow(into ls list[list[string]]) string {
+	for _ in 0..100 {
+		ls.push(list[string]{})
+	}
+	return "grown"
+}
+
+fn bump(mut n &int) int {
+	*n += 1
+	return *n
+}
+
+fn main() {
+	mut l := list[string]{"a"}
+	l.insert(0, say("1"))
+	l.insert(at(1), "lit")
+	l.insert(at(3), say("2"))
+	println(l.join(","))
+
+	mut b := B{xs: list[string]{}}
+	b.xs.insert(at(0), say("3"))
+	println(b.xs.join(","))
+
+	mut ls := list[list[string]]{list[string]{}, list[string]{}}
+	ls[at(1)].insert(at(0), say("4"))
+	ls[0].insert(0, grow(ls)) // ls moves while the value is made
+	println("${ls.len} ${ls[0].join(",")} ${ls[1].join(",")}")
+
+	mut n := 0
+	mut k := list[int]{}
+	k.insert(bump(&n) - 1, n) // the index first: n is 1 when read
+	k.insert(0, bump(&n))
+	println("${k[0]} ${k[1]}")
+}

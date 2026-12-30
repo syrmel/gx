@@ -1,0 +1,1 @@
+tests/check/emptyindex_fail.gx:4:13: error: [] is a cell's value (c[], c[] = v); read-only []int is indexed by a position [E1246]

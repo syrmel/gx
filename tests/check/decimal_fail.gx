@@ -1,0 +1,16 @@
+// decimal: exact literals only, no mixing with other numbers, no integer-only operators
+const NOT_EXACT decimal = 0.1 + 0.2
+
+fn C.takes(d decimal) i32
+
+fn main() {
+	d := decimal(1.5)
+	n := 3
+	too_long := decimal(0.12345678901234567890123456789)
+	mixed := d + n
+	rem := d % 2
+	bits := d & 1
+	m := d.mod(2)
+	sc := d.round("2")
+	println("${d:x}")
+}

@@ -1,0 +1,5 @@
+struct N { v int; next ?&N }
+fn f() N {
+	mut x := N{v: 1, next: none}
+	return N{v: 2, next: &x}
+}

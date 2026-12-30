@@ -1,0 +1,33 @@
+tests/allocs/exits.gx:8: maybe: allocates in its caller's arena
+tests/allocs/exits.gx:10:10:	an interpolation
+tests/allocs/exits.gx:15: wrapped: allocates in its caller's arena
+tests/allocs/exits.gx:16:12:	a list literal
+tests/allocs/exits.gx:18:11:	an interpolation, kept (pushed), in a loop
+tests/allocs/exits.gx:27: wrapped_field: allocates in its caller's arena
+tests/allocs/exits.gx:28:12:	a list literal
+tests/allocs/exits.gx:30:16:	an interpolation, kept (pushed), in a loop
+tests/allocs/exits.gx:35: in_literal: allocates in its caller's arena
+tests/allocs/exits.gx:37:15:	maybe()
+tests/allocs/exits.gx:42: in_slice: allocates in its caller's arena
+tests/allocs/exits.gx:44:10:	a slice literal
+tests/allocs/exits.gx:44:11:	maybe()
+tests/allocs/exits.gx:44:32:	a slice literal
+tests/allocs/exits.gx:46:9:	a slice literal
+tests/allocs/exits.gx:46:10:	an interpolation
+tests/allocs/exits.gx:49: in_call: allocates in its caller's arena
+tests/allocs/exits.gx:51:10:	in_literal()
+tests/allocs/exits.gx:51:21:	in_slice()
+tests/allocs/exits.gx:51:40:	maybe()
+tests/allocs/exits.gx:56: in_field: allocates in its caller's arena
+tests/allocs/exits.gx:58:11:	maybe()
+tests/allocs/exits.gx:63: in_method: allocates in its caller's arena
+tests/allocs/exits.gx:65:11:	maybe()
+tests/allocs/exits.gx:70: in_panic: allocates nothing in its caller's arena
+tests/allocs/exits.gx:77: main: allocates in the program's arena
+tests/allocs/exits.gx:78:10:	wrapped()
+tests/allocs/exits.gx:78:27:	wrapped_field()
+tests/allocs/exits.gx:79:13:	in_literal()
+tests/allocs/exits.gx:79:32:	in_slice()
+tests/allocs/exits.gx:79:51:	in_call()
+tests/allocs/exits.gx:79:65:	in_field()
+tests/allocs/exits.gx:79:80:	in_method()

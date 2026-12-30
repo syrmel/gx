@@ -1,0 +1,17 @@
+// pub (milestone 36): another module's names are private unless declared pub
+import "lib/priv.gx"
+
+fn main() {
+	o := priv.make()             // pub: fine
+	println("${o.twice()} ${o.n} ${priv.LIMIT} ${priv.hidden().n}")
+	x := priv.helper()           // a private function
+	y := priv.SECRET             // a private constant
+	h := priv.Hidden{n: 1}       // a private struct, in a literal
+	z := priv.Mode.On            // a private enum
+	i := o.inner()               // a private method
+	f := priv.helper             // as a value
+	c := priv.Color.Red          // pub: fine
+}
+
+fn take(h priv.Hidden) {         // a private type, by name
+}

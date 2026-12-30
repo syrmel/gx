@@ -1,0 +1,1 @@
+tests/check/pushlocal_fail.gx:3:11: error: cannot push a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]

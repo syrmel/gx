@@ -1,0 +1,6 @@
+(root
+  (link sqlite3)
+  (cconst SQLITE_OK int)
+  (fn f () void (block
+    (|= x 1)
+    (<<= y 2))))

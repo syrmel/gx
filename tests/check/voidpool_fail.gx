@@ -1,0 +1,8 @@
+struct S { n int }
+fn C.keep_it(p &void)
+fn main() {
+	pool {
+		mut s := &S{n: 1}
+		C.keep_it(s)
+	}
+}

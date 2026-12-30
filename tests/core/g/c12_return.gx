@@ -1,0 +1,15 @@
+// c12: a function returns the address of its own slot
+// expect: refused E2035
+struct Leaf {
+	x int
+}
+
+fn bad() &Leaf {
+	mut y := Leaf{x: 1}
+	return &y
+}
+
+fn main() {
+	z := bad()
+	println("${z.x}")
+}

@@ -1,0 +1,10 @@
+# gxc -v findings in lib, examples, tools and coreutils, per rule
+# (tests/vet.sh): never raised; lowered as code is rewritten.
+# The 1 value-match left: tools/fuzz.gx expr, whose arms are themselves
+# match expressions.
+value-if 0
+value-match 1
+chain 0
+bind 0
+guard 0
+get 0

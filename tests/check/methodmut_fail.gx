@@ -1,0 +1,6 @@
+struct P { x int }
+fn (mut p &P) inc() { p.x++ }
+fn main() {
+	p := P{x: 1}
+	p.inc()
+}

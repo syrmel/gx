@@ -1,0 +1,7 @@
+fn mix(a i8, b i8) i8 {
+	return a + b
+}
+
+fn main() {
+	x := mix(-i8(-128), i8(u16(44651)))
+}

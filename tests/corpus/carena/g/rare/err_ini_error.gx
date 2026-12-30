@@ -1,0 +1,42 @@
+// ini2 through `error`: the message is the view, and it is kept
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Config {
+	values list[string]
+}
+
+fn check(value string) ! {
+	return error(value)
+}
+
+fn lines() []string {
+	text := io.read_file(os.args()[1]) or { panic(err.msg) }
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		return all[..all.len - 1]
+	}
+	return all
+}
+
+fn main() {
+	mut cfg := &Config{values: list[string]{}}
+	mut section := ""
+	for raw in lines() {
+		if raw.starts_with("[") {
+			section = raw[1..raw.len - 1]
+			continue
+		}
+		pool {
+			line := "${raw}"
+			eq := line.index("=") or { continue }
+			value := line[eq + 1..]
+			if section == "include" {
+				check(value) or e { cfg.values.push(e.msg) } // BUG
+			}
+		}
+	}
+	for v in cfg.values {
+		println(v)
+	}
+}

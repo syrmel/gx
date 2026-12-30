@@ -1,0 +1,16 @@
+// error(...) fails only when returned from a !T function; elsewhere it makes
+// an Error, which follows the pool rules like any struct holding a string.
+
+fn opt() ?int {
+	return error("x")
+}
+
+fn discarded() {
+	error("x")
+}
+
+fn not_a_message() !int {
+	return error(5)
+}
+
+fn main() {}

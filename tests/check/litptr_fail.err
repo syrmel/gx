@@ -1,0 +1,13 @@
+tests/check/litptr_fail.gx:17:10: error: a slice literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/litptr_fail.gx:22:14: error: a struct literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/litptr_fail.gx:27:15: error: a struct literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/litptr_fail.gx:32:16: error: a struct literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/litptr_fail.gx:37:25: error: a map literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/litptr_fail.gx:42:10: error: a slice literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/litptr_fail.gx:47:10: error: a slice literal cannot hold a pointer to a local variable: it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2010]
+tests/check/litptr_fail.gx:50:28: error: param_lit keeps 'p' past the call: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/litptr_fail.gx:50:28: note: 'p' isn't keep: declare it `keep mut p &int` if param_lit may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/litptr_fail.gx:54:38: error: param_map keeps 'p' past the call: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/litptr_fail.gx:54:38: note: 'p' isn't keep: declare it `keep mut p &int` if param_map may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/litptr_fail.gx:58:39: error: param_extend keeps 'ps' past the call: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/litptr_fail.gx:58:39: note: 'ps' isn't keep: declare it `keep mut ps []&int` if param_extend may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)

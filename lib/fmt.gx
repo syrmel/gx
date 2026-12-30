@@ -1,0 +1,316 @@
+// fmt: printf-style formatting of one value at a time, by a run-time spec.
+//
+//   import "lib/fmt.gx"
+//   sp := fmt.spec("%-8.3f")?           // flags - + space # 0, width, .precision, verb
+//   s := fmt.float(3.14159, sp)         // "3.142   "
+//   fmt.signed(-42, fmt.spec("%+06d")?) // "-00042"
+//   fmt.unsigned(255, fmt.spec("%#x")?) // "0xff"
+//   fmt.str("abc", fmt.spec("%5.2s")?)  // "   ab"
+//   fmt.write_signed(io.stdout(), 7, sp)? // the same, to any io.Writer
+//
+// G has no variadic functions, so a format with several conversions is
+// parsed by the caller (as coreutils' printf does), a Spec per conversion;
+// a Spec's fields can be set directly too (a width taken from an argument).
+// The results are C's printf's, in the C locale: integers and strings are
+// formatted here, floats by C's snprintf from the Spec (no format text
+// reaches C). Widths and precisions count bytes, as C's do.
+import "io.gx"
+#include <stdio.h>
+
+C {
+	/* v by %[flags][width][.prec]verb, from a Spec's parts (verb checked by
+	 * the caller); into buf (cap bytes): the length it needs */
+	static size_t gxfmt_float(int flags, int64_t width, int64_t prec, int verb, double v, char *buf, size_t cap)
+	{
+		char f[16];
+		int k = 0, n;
+
+		f[k++] = '%';
+		if (flags & 1)
+			f[k++] = '-';
+		if (flags & 2)
+			f[k++] = '+';
+		if (flags & 4)
+			f[k++] = ' ';
+		if (flags & 8)
+			f[k++] = '#';
+		if (flags & 16)
+			f[k++] = '0';
+		f[k++] = '*';
+		f[k++] = '.';
+		f[k++] = '*';
+		f[k++] = (char)verb;
+		f[k] = '\0';
+		if (width > 1 << 30 || prec > 1 << 30)
+			return 0;
+		n = snprintf(buf, cap, f, (int)width, prec < 0 ? -1 : (int)prec, v);
+		return n < 0 ? 0 : (size_t)n;
+	}
+}
+
+fn C.gxfmt_float(flags i32, width i64, prec i64, verb i32, v f64, buf &C.char, cap usize) usize
+
+// one conversion: %[flags][width][.prec]verb
+pub struct Spec {
+	left bool  // -: pad on the right
+	plus bool  // +: a sign on non-negative numbers
+	space bool // ' ': a space there instead
+	alt bool   // #: 0 before octal, 0x before hex, a point in every float
+	zero bool  // 0: pad numbers with zeros (not with -, nor an integer with a precision)
+	width int  // the least bytes (0: no padding)
+	prec int   // integers: least digits; floats: digits (f e) or significant (g); strings: most bytes; -1: none
+	verb u8    // d i o u x X  f F e E g G a A  s c
+}
+
+// a Spec with nothing but a verb
+pub nowait fn plain(verb u8) Spec {
+	return Spec{left: false, plus: false, space: false, alt: false, zero: false, width: 0, prec: -1, verb: verb}
+}
+
+// s, a whole conversion as in C's printf ("%-8.3f"; no length modifiers,
+// no *), as a Spec; an error names what is wrong
+pub nowait fn spec(s string) !Spec {
+	if s.len < 2 || s[0] != '%' {
+		return error(ErrorKind.Invalid, "a format spec starts with %: ${s}")
+	}
+	mut sp := plain(0)
+	mut i := 1
+	for i < s.len && "-+ #0".contains(string(s[i])) {
+		match s[i] {
+			'-' { sp.left = true }
+			'+' { sp.plus = true }
+			' ' { sp.space = true }
+			'#' { sp.alt = true }
+			else { sp.zero = true }
+		}
+		i++
+	}
+	for i < s.len && s[i] >= '0' && s[i] <= '9' {
+		sp.width = sp.width * 10 + int(s[i] - '0')
+		if sp.width > 1 << 30 {
+			return error(ErrorKind.TooLarge, "a width too large: ${s}")
+		}
+		i++
+	}
+	if i < s.len && s[i] == '.' {
+		i++
+		sp.prec = 0
+		for i < s.len && s[i] >= '0' && s[i] <= '9' {
+			sp.prec = sp.prec * 10 + int(s[i] - '0')
+			if sp.prec > 1 << 30 {
+				return error(ErrorKind.TooLarge, "a precision too large: ${s}")
+			}
+			i++
+		}
+	}
+	if i != s.len - 1 || !"diouxXfFeEgGaAsc".contains(string(s[i])) {
+		return error(ErrorKind.Invalid, "not a conversion (%[flags][width][.precision]verb): ${s}")
+	}
+	sp.verb = s[i]
+	return sp
+}
+
+// the digits of u in base b (no sign, at least prec of them; "" for 0
+// with precision 0, as C)
+fn digits(u u64, b u64, upper bool, prec int) string {
+	mut r := list[u8]{} // least significant first
+	mut x := u
+	for x > 0 {
+		k := x % b
+		r.push(if k < 10 { u8(k) + '0' } else { u8(k - 10) + if upper { 'A' } else { 'a' } })
+		x /= b
+	}
+	if u == 0 && prec != 0 {
+		r.push('0')
+	}
+	for r.len < prec {
+		r.push('0')
+	}
+	mut d := []u8.zero(r.len)
+	for i in 0..r.len {
+		d[i] = r[r.len - 1 - i]
+	}
+	return string(d)
+}
+
+// sign or prefix, then digits, padded to sp.width: zeros between the two
+// (0 flag, no precision, not left), else spaces on one side
+fn place(head string, body string, sp Spec, numeric bool) string {
+	n := head.len + body.len
+	if n >= sp.width {
+		return head + body
+	}
+	mut b := list[u8]{}
+	if sp.left {
+		b.extend(head)
+		b.extend(body)
+		for i in n..sp.width {
+			b.push(' ')
+		}
+	} else if sp.zero && numeric {
+		b.extend(head)
+		for i in n..sp.width {
+			b.push('0')
+		}
+		b.extend(body)
+	} else {
+		for i in n..sp.width {
+			b.push(' ')
+		}
+		b.extend(head)
+		b.extend(body)
+	}
+	return string(b)
+}
+
+fn int_body(u u64, sp Spec) string {
+	match sp.verb {
+		'o' {
+			mut d := digits(u, 8, false, sp.prec)
+			if sp.alt && (d.len == 0 || d[0] != '0') {
+				d = "0" + d
+			}
+			return d
+		}
+		'x', 'X' { return digits(u, 16, sp.verb == 'X', sp.prec) }
+		else { return digits(u, 10, false, sp.prec) }
+	}
+}
+
+fn int_head(u u64, sp Spec) string {
+	return if sp.alt && u != 0 && sp.verb == 'x' { "0x" } else if sp.alt && u != 0 && sp.verb == 'X' { "0X" } else { "" }
+}
+
+// v by sp (d i: signed; o u x X: v's bits as unsigned, as C)
+pub nowait fn signed(v i64, sp Spec) string {
+	if !"diouxX".contains(string(sp.verb)) {
+		panic("fmt.signed: %${string(sp.verb)} isn't an integer conversion")
+	}
+	if sp.verb != 'd' && sp.verb != 'i' {
+		return unsigned(u64%(v), sp)
+	}
+	neg := v < 0
+	u := if neg { u64(0) -% u64%(v) } else { u64(v) }
+	sign := if neg { "-" } else if sp.plus { "+" } else if sp.space { " " } else { "" }
+	return place(sign, int_body(u, sp), sp, sp.prec < 0)
+}
+
+// v by sp (o u x X; d i as u)
+pub nowait fn unsigned(v u64, sp Spec) string {
+	if !"diouxX".contains(string(sp.verb)) {
+		panic("fmt.unsigned: %${string(sp.verb)} isn't an integer conversion")
+	}
+	return place(int_head(v, sp), int_body(v, sp), sp, sp.prec < 0)
+}
+
+// v by sp (f F e E g G a A), as C's printf does it
+pub nowait fn float(v f64, sp Spec) string {
+	if !"fFeEgGaA".contains(string(sp.verb)) {
+		panic("fmt.float: %${string(sp.verb)} isn't a floating-point conversion")
+	}
+	flags := i32((if sp.left { 1 } else { 0 }) | (if sp.plus { 2 } else { 0 }) | (if sp.space { 4 } else { 0 }) |
+			(if sp.alt { 8 } else { 0 }) | (if sp.zero { 16 } else { 0 }))
+	mut buf := []u8.zero(64)
+	n := int(C.gxfmt_float(flags, i64(sp.width), i64(sp.prec), i32(sp.verb), v, buf.cptr(), usize(buf.len)))
+	if n >= buf.len { // a wide one: again, with room
+		buf = []u8.zero(n + 1)
+		C.gxfmt_float(flags, i64(sp.width), i64(sp.prec), i32(sp.verb), v, buf.cptr(), usize(buf.len))
+	}
+	return string(buf[..n])
+}
+
+// s by sp (s: at most prec bytes of it, padded to width with spaces; c: its
+// first byte)
+pub nowait fn str(s string, sp Spec) string {
+	if sp.verb != 's' && sp.verb != 'c' {
+		panic("fmt.str: %${string(sp.verb)} isn't a string conversion")
+	}
+	mut t := s
+	if sp.verb == 'c' {
+		t = if s.len > 0 { s[..1] } else { "" }
+	} else if sp.prec >= 0 && sp.prec < s.len {
+		t = s[..sp.prec]
+	}
+	return place("", t, sp, false)
+}
+
+pub fn write_signed(w io.Writer, v i64, sp Spec) ! {
+	w.write(signed(v, sp))?
+}
+
+pub fn write_unsigned(w io.Writer, v u64, sp Spec) ! {
+	w.write(unsigned(v, sp))?
+}
+
+pub fn write_float(w io.Writer, v f64, sp Spec) ! {
+	w.write(float(v, sp))?
+}
+
+pub fn write_str(w io.Writer, s string, sp Spec) ! {
+	w.write(str(s, sp))?
+}
+
+test "integers, as C" {
+	assert_eq(signed(42, spec("%d")?), "42")
+	assert_eq(signed(-42, spec("%+06d")?), "-00042")
+	assert_eq(signed(42, spec("%+d")?), "+42")
+	assert_eq(signed(42, spec("% d")?), " 42")
+	assert_eq(signed(42, spec("%-5d")?), "42   ")
+	assert_eq(signed(42, spec("%5.3d")?), "  042")
+	assert_eq(signed(42, spec("%05.3d")?), "  042") // a precision turns 0 off
+	assert_eq(signed(0, spec("%.0d")?), "")
+	assert_eq(signed(-9223372036854775807 - 1, spec("%d")?), "-9223372036854775808")
+	assert_eq(unsigned(255, spec("%#x")?), "0xff")
+	assert_eq(unsigned(255, spec("%#08X")?), "0X0000FF")
+	assert_eq(unsigned(0, spec("%#x")?), "0")
+	assert_eq(unsigned(8, spec("%#o")?), "010")
+	assert_eq(unsigned(0, spec("%#.0o")?), "0")
+	assert_eq(unsigned(18446744073709551615, spec("%u")?), "18446744073709551615")
+	assert_eq(signed(-1, spec("%x")?), "ffffffffffffffff")
+}
+
+test "floats and strings, as C" {
+	assert_eq(float(3.14159, spec("%-8.3f")?), "3.142   ")
+	assert_eq(float(1.5, spec("%e")?), "1.500000e+00")
+	assert_eq(float(0.0001, spec("%g")?), "0.0001")
+	assert_eq(float(2.0, spec("%#g")?), "2.00000")
+	assert_eq(float(-1.25, spec("%010.2f")?), "-000001.25")
+	assert_eq(float(1.0, spec("%300f")?).len, 300)
+	assert_eq(str("abc", spec("%5.2s")?), "   ab")
+	assert_eq(str("abc", spec("%-5s")?), "abc  ")
+	assert_eq(str("abc", spec("%c")?), "a")
+}
+
+test "specs" {
+	sp := spec("%-+ #012.5f")?
+	assert(sp.left && sp.plus && sp.space && sp.alt && sp.zero)
+	assert_eq(sp.width, 12)
+	assert_eq(sp.prec, 5)
+	spec("%") or { return }
+	assert(false)
+}
+
+test "bad specs" {
+	spec("%ld") or {
+		spec("d") or {
+			spec("%5") or { return }
+		}
+	}
+	assert(false)
+}
+
+test "to a writer" {
+	mut b := Builder{buf: list[u8]{}}
+	write_signed(&b, 7, spec("%03d")?)?
+	write_str(&b, "!", plain('s'))?
+	assert_eq(string(b.buf), "007!")
+}
+
+// a writer for the test above
+struct Builder {
+	buf list[u8]
+}
+
+fn (mut b &Builder) write(s string) ! {
+	b.buf.extend(s)
+}

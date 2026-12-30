@@ -1,0 +1,35 @@
+// gmd: Markdown to HTML on standard input or the named files (CommonMark's core).
+//   gmd [-t] [FILE]...      -t: plain text, without markup
+#stdout full
+import "lib/flag.gx"
+import "lib/io.gx"
+import "lib/markdown.gx"
+import "lib/os.gx"
+
+fn main() int {
+	p := flag.parse([flag.Opt{short: 't', long: "", arg: flag.NONE}], os.args()) or {
+		eprintln("gmd: ${err.msg}")
+		eprintln("usage: gmd [-t] [FILE]...")
+		return 2
+	}
+	text := p.opts.len > 0
+	files := p.args
+	if files.len == 0 {
+		s := io.read_all(io.stdin()) or {
+			eprintln("gmd: stdin: ${err.msg}")
+			return 1
+		}
+		print(if text { markdown.to_text(s) } else { markdown.to_html(s) })
+		return 0
+	}
+	mut status := 0
+	for name in files {
+		s := io.read_file(name) or {
+			eprintln("gmd: ${name}: ${err.msg}")
+			status = 1
+			continue
+		}
+		print(if text { markdown.to_text(s) } else { markdown.to_html(s) })
+	}
+	return status
+}

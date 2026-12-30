@@ -1,0 +1,228 @@
+// lib/net's Unix stream sockets: listen_unix and connect_unix(_for) give the
+// TCP listener and connection (lines, bytes, timeouts), the socket file (a stale
+// one replaced, a live server of either kind, a file, a link or a directory
+// refused and left alone, the file removed by close but not a newer server's),
+// paths refused (too long, a control byte, nothing there), and a connect to a
+// server whose queue is full gives up with TimedOut.
+import "lib/io.gx"
+import "lib/net.gx"
+import "lib/os.gx"
+
+C {
+	#include <string.h>
+	#include <sys/socket.h>
+	#include <sys/un.h>
+	#include <unistd.h>
+	/* a Unix stream server nobody accepts from, backlog 0: its fd, or -1 */
+	static int sink_listen(const char *path)
+	{
+		struct sockaddr_un a;
+		int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+
+		memset(&a, 0, sizeof a);
+		a.sun_family = AF_UNIX;
+		strcpy(a.sun_path, path);
+		if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 0) != 0)
+			return -1;
+		return fd;
+	}
+	static void sink_close(int fd, const char *path)
+	{
+		close(fd);
+		unlink(path);
+	}
+}
+
+fn C.sink_listen(path &C.char) i32
+fn C.sink_close(fd i32, path &C.char)
+
+fn kind(k ErrorKind) string {
+	return if k == ErrorKind.Exists {
+		"Exists"
+	} else if k == ErrorKind.NotFound {
+		"NotFound"
+	} else if k == ErrorKind.Invalid {
+		"Invalid"
+	} else if k == ErrorKind.TimedOut {
+		"TimedOut"
+	} else {
+		"other"
+	}
+}
+
+fn listen_kind(path string) string {
+	l := net.listen_unix(path) or {
+		return if err.msg.contains("in use") { "refused: in use" } else { "refused: ${kind(err.kind)}" }
+	}
+	l.close()
+	return "listened"
+}
+
+fn exists(path string) bool {
+	os.lstat(path) or { return false }
+	return true
+}
+
+fn serve(c net.Conn) {
+	defer c.close()
+	for {
+		pool {
+			line := c.line() or { break }
+			if line == "BYTES" {
+				b := c.bytes(5) or { break }
+				c.write("five: ${b}\n") or { break }
+			} else {
+				c.write("echo: ${line}\n") or { break }
+			}
+		}
+	}
+}
+
+fn accept_n(ln net.Listener, n int) {
+	taskgroup {
+		for i in 0..n {
+			c := ln.accept() or { return }
+			spawn serve(c)
+		}
+	}
+}
+
+fn client(path string, id int, mut out map[string]string) {
+	c := net.connect_unix(path) or {
+		out["${id}"] = err.msg
+		return
+	}
+	mut got := ""
+	c.write("hello ${id}.0\n") or { return }
+	got += (c.line() or { "?" }) + "; "
+	c.write("hello ${id}.1\n") or { return }
+	got += (c.line() or { "?" }) + "; "
+	c.write("BYTES\nabcdefgh\n") or { return }
+	got += (c.line() or { "?" })
+	out["${id}"] = got
+	c.close()
+	c.write("after close\n") or { out["${id} write after close"] = "refused" }
+}
+
+fn main() {
+	// a name of its own: runs of this test overlap (make -j, emut), and a live
+	// server at a shared path is not replaced
+	stem := io.temp("/tmp", "unixstream.") or { panic(err.msg) }
+	stem.file.close() or {}
+	dir := "${stem.path}.d"
+	os.mkdir(dir, 0o700) or { panic(err.msg) }
+	sp := "${dir}/server"
+
+	ln := net.listen_unix(sp) or { panic(err.msg) }
+	println("listening: port ${ln.port}, file ${exists(sp)}")
+	mut out := map[string]string{}
+	taskgroup {
+		spawn accept_n(ln, 3)
+		for id in 0..3 {
+			spawn client(sp, id, out)
+		}
+	}
+	mut keys := out.keys()
+	keys.sort()
+	for k in keys {
+		println("${k}: ${out[k]}")
+	}
+
+	// a live server of either kind at the path is not replaced
+	println("a live stream server: ${listen_kind(sp)}")
+	other := "${dir}/other"
+	dg := net.listen_unixgram(other) or { panic(err.msg) }
+	println("a live datagram server: ${listen_kind(other)}")
+	dg.close()
+	net.listen_unixgram(sp) or { println("a datagram listen on a live stream server: ${err.msg.contains("in use")}") }
+
+	// a socket file nobody listens on (the live server's file moved away, the
+	// server closed) is replaced
+	stale := "${dir}/stale"
+	os.rename(sp, stale) or { panic(err.msg) }
+	ln.close() // finds nothing at sp: stale stays
+	println("stale file left: ${exists(stale)}")
+	l2 := net.listen_unix(stale) or { panic(err.msg) }
+	c2 := net.connect_unix(stale) or { panic(err.msg) }
+	a2 := l2.accept() or { panic(err.msg) }
+	c2.write("to the replacement\n") or { panic(err.msg) }
+	println(a2.line() or { "?" })
+	c2.close()
+	a2.close()
+	l2.close()
+	println("replacement's file removed at close: ${!exists(stale)}")
+
+	// a listener whose file was deleted and made again by a newer one leaves the
+	// newer one's file alone when it closes
+	s1 := net.listen_unix(sp) or { panic(err.msg) }
+	os.unlink(sp) or { panic(err.msg) }
+	s2 := net.listen_unix(sp) or { panic(err.msg) }
+	s1.close()
+	println("newer server's file kept: ${exists(sp)}")
+	s2.close()
+	s2.close()
+	println("file removed at close: ${!exists(sp)}")
+	s2.accept() or { println("accept on a closed listener: ${err.kind == ErrorKind.Broken}") }
+
+	// what is not a socket is not ours to remove
+	f := io.create(sp) or { panic(err.msg) }
+	f.close() or {}
+	println("a file: ${listen_kind(sp)}, still there ${exists(sp)}")
+	os.unlink(sp) or {}
+	os.symlink("elsewhere", sp) or { panic(err.msg) }
+	println("a link: ${listen_kind(sp)}, still there ${exists(sp)}")
+	os.unlink(sp) or {}
+	os.mkdir(sp, 0o700) or { panic(err.msg) }
+	println("a directory: ${listen_kind(sp)}, still there ${exists(sp)}")
+	os.rmdir(sp) or {}
+
+	// a read timeout ends a read as the input would
+	t := net.listen_unix(sp) or { panic(err.msg) }
+	tc := net.connect_unix(sp) or { panic(err.msg) }
+	ta := t.accept() or { panic(err.msg) }
+	tc.timeouts(30, 0)
+	r := tc.line() or { "none" }
+	println("silence: ${r}, timed_out ${tc.timed_out()}")
+	ta.close()
+	tc.close()
+	t.close()
+
+	// a server whose queue is full: connect_unix_for gives up, one that is
+	// answered works
+	sink := "${dir}/sink"
+	sfd := C.sink_listen(sink.cstr())
+	if sfd < 0 {
+		panic("no sink")
+	}
+	mut held := list[net.Conn]{}
+	mut timed_out := false
+	for i in 0..20 { // the queue holds a connection or two; one of these is refused
+		c := net.connect_unix_for(sink, 100) or {
+			timed_out = err.kind == ErrorKind.TimedOut
+			break
+		}
+		held.push(c)
+	}
+	println("a full queue: TimedOut ${timed_out}, some got in ${held.len > 0}")
+	for c in held {
+		c.close()
+	}
+	C.sink_close(sfd, sink.cstr())
+
+	mut x := "x"
+	for i in 0..9 {
+		x = x + x // 512
+	}
+	long := "${dir}/${x}"
+	println("too long: ${listen_kind(long)}")
+	room := 107 - dir.len - 1 // the name that makes the whole path 107 bytes
+	println("107 bytes: ${listen_kind("${dir}/${x[..room]}")}, 108 bytes: ${listen_kind("${dir}/${x[..room + 1]}")}")
+	println("a control byte: ${listen_kind("${dir}/a\nb")}")
+	println("empty: ${listen_kind("")}")
+	net.connect_unix(long) or { println("too long to connect: ${kind(err.kind)}") }
+	net.connect_unix("${dir}/a\nb") or { println("a control byte to connect: ${kind(err.kind)}") }
+	net.connect_unix("${dir}/nobody") or { println("nobody there: ${err.msg.contains("No such file")}") }
+	net.connect_unix_for("${dir}/nobody", 50) or { println("nobody there, for: ${err.msg.contains("No such file")}") }
+	os.rmdir(dir) or { println("directory not empty: ${dir}") }
+	os.unlink(stem.path) or {}
+}

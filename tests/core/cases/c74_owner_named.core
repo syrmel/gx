@@ -1,0 +1,9 @@
+# a name for an entry (G: x := m[k]) reads it in place: the owner may replace the entry, and the old copy lives to the end of the name's block (3.20)
+# expect: ok
+# fault-under: owner-nopin
+fn main() {
+    let o = new P_Str{}
+    let x = o.e
+    o.e = "q"
+    o.add(x)
+}

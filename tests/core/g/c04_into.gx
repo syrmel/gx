@@ -1,0 +1,20 @@
+// c04: a callee makes data in the pool and stores it in an outer value
+// expect: refused E2011
+struct N {
+	g ?&N
+	x int
+}
+
+fn mk(into p &N) {
+	p.g = &N{g: none, x: 1}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		mk(outer)
+	}
+	if p := outer.g {
+		println("${p.x}")
+	}
+}

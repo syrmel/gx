@@ -1,0 +1,22 @@
+from nobody: sender has a path false, unix:
+ping from true
+pong
+silence: TimedOut, timed_out true
+client file removed: true
+a live server: refused: in use
+stale file left: true
+to the replacement
+replacement's file removed at close: true
+newer server's file kept: true
+to the newer
+file removed at close: true
+a file: refused: Exists, still there true
+a link: refused: Exists, still there true
+a directory: refused: Exists, still there true
+a server that never reads: stopped by TimedOut, some sent true
+too long: refused: Invalid
+107 bytes: listened, 108 bytes: refused: Invalid
+a control byte: refused: Invalid
+empty: refused: Invalid
+too long to dial: Invalid
+nobody there: NotFound

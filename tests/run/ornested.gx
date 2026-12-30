@@ -1,0 +1,78 @@
+// an or block's error exists only when the block uses it, so an or inside
+// another needs no name unless both use theirs: or e { } names one
+fn f(x int) !int {
+	if x < 0 {
+		return error("f(${x}) failed")
+	}
+	return x
+}
+
+fn g(x int) !int {
+	if x > 9 {
+		return error("g(${x}) failed")
+	}
+	return x
+}
+
+fn ignored_inside(x int) int {
+	return f(x) or {
+		g(x) or {} // the inner block doesn't use its error
+		println("outer: ${err.msg}")
+		-1
+	}
+}
+
+fn used_inside(x int) int {
+	return f(x) or { // the outer block doesn't use its error
+		v := g(-x * 10) or {
+			println("inner: ${err.msg}")
+			0
+		}
+		v + 100
+	}
+}
+
+fn both_named(x int) int {
+	return f(x) or {
+		v := g(-x * 10) or e {
+			println("outer ${err.msg}, inner ${e.msg}")
+			0
+		}
+		v
+	}
+}
+
+fn outer_named(x int) int {
+	return f(x) or outer {
+		g(-x * 10) or {
+			println("in: ${err.msg}; around: ${outer.msg}")
+		}
+		-2
+	}
+}
+
+fn deep(x int) int {
+	return f(x) or {
+		if x < -5 {
+			for i in 0..1 {
+				println("deep ${i}: ${err.msg}")
+			}
+		}
+		-3
+	}
+}
+
+fn main() {
+	println("${ignored_inside(-1)} ${ignored_inside(4)}")
+	println("${used_inside(-2)} ${used_inside(3)}")
+	println("${both_named(-3)}")
+	println("${outer_named(-4)}")
+	println("${deep(-6)}")
+	pool {
+		w := f(-7) or e2 {
+			println("${e2.msg} in a pool")
+			-7
+		}
+		println("${w}")
+	}
+}

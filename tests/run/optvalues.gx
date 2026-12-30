@@ -1,0 +1,91 @@
+struct Pos {
+	line int
+	col int
+}
+
+struct Token {
+	text string
+	value ?i64          // optional fields
+	pos ?Pos
+}
+
+enum Color { Red; Green }
+
+fn describe(o ?int) string {
+	if o == none {
+		return "none"
+	}
+	v := o or { 0 }
+	return "some ${v}"
+}
+
+fn first_even(xs []int) ?int {
+	for x in xs {
+		if x % 2 == 0 {
+			return x                  // T into ?T
+		}
+	}
+	return none
+}
+
+fn half(o ?int) ?int {
+	v := o?
+	return if v % 2 == 0 { v / 2 } else { none }
+}
+
+fn pass_on(o ?string) ?string {
+	return o                          // a ?T value as it is
+}
+
+fn main() {
+	println("${describe(5)} ${describe(none)} ${describe(first_even([1, 3, 8]))}")
+	println("${half(10) or { -1 }} ${half(3) or { -1 }} ${half(none) or { -1 }}")
+	mut toks := list[Token]{}
+	for w in "12 x 40".fields() {
+		toks.push(Token{text: w, value: w.parse_int() or { none }, pos: Pos{line: 1, col: int(toks.len)}})
+	}
+	toks.push(Token{text: "eof", value: none, pos: none})
+	mut sum := i64(0)
+	for t in toks {
+		n := t.value or { continue }
+		sum += n
+	}
+	p := toks[3].pos or { Pos{line: -1, col: -1} }
+	q := toks[1].pos or { Pos{line: -1, col: -1} }
+	println("sum ${sum}, eof at ${p.line}, x at col ${q.col}, ${toks[1].value == none} ${toks[0].value != none}")
+
+	mut slots := [?int(1), none, 3]
+	slots[1] = 2
+	slots[2] = none
+	mut shown := list[string]{}
+	for s in slots {
+		shown.push(describe(s))
+	}
+	println(shown.join(", "))
+
+	mut nick := map[string]?string{"al": "Big Al", "bo": none}
+	nick["cy"] = none
+	for k, v in nick {
+		print("${k}=${v or { "-" }} ")
+	}
+	println("")
+	got := nick.get("bo")          // ??string: is "bo" there, and is it set?
+	inner := got or { panic("bo missing") }
+	println("bo present: ${got != none}, set: ${inner != none}")
+	println(pass_on("hi") or { "none" })
+
+	c := ?Color(Color.Green)
+	match c or { Color.Red } {
+		Red { println("red") }
+		Green { println("green") }
+	}
+	mut kept := ?string(none)
+	pool {
+		kept = lift(?string("made " + "here"))
+	}
+	println(kept or { "lost" })
+	mut maybe := ?int(none)
+	maybe = 7
+	maybe = if maybe != none { none } else { 1 }
+	println(describe(maybe))
+}

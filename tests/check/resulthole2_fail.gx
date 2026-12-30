@@ -1,0 +1,92 @@
+// As resulthole_fail.gx (one run reports at most 20 errors): through a
+// function value, an interface, a generic, a built-in and a channel, each of
+// which gxc 0.34.0 accepted and read freed memory through; then bind, which
+// it refused already, and an or's value made here, which it accepted and
+// which did no harm: refused now, as any call's result is.
+import "lib/io.gx"
+
+struct T {
+	n int
+	s string
+}
+struct S {
+	name string
+	t ?&T
+	l list[string]
+	items list[&T]
+	b Box
+	f fn() string
+}
+struct Box {
+	s string
+}
+fn nothing() string {
+	return ""
+}
+fn mk(n int) !string {
+	if n < 0 {
+		return error("negative ${n}")
+	}
+	return "made string number ${n}"
+}
+fn mkp(n int) !&T {
+	return &T{n: n, s: "made ${n}"}
+}
+fn mkb(n int) !Box {
+	return Box{s: "made box ${n}"}
+}
+fn mkl(n int) ![]string {
+	return ["made element ${n}", "two"]
+}
+fn bad(n int) !int {
+	return error("made error message ${n}")
+}
+fn mko(n int) !?string {
+	return "made optional ${n}"
+}
+
+fn set_fnvalue(mut s &S, f fn(int) !string) {
+	s.name = f(42) or { "" }
+}
+
+interface Maker {
+	fn make(n int) !string
+}
+struct M {
+	k int
+}
+fn (m &M) make(n int) !string {
+	return mk(n + m.k)
+}
+fn set_iface(mut s &S, m Maker) {
+	s.name = m.make(42) or { "" }
+}
+
+fn id_generic[X](x X) !X {
+	return x
+}
+fn set_generic(mut s &S) {
+	s.name = id_generic(mk(42) or { "" }) or { "" }
+}
+
+fn set_readfile(mut s &S) {
+	s.name = io.read_file("tests/check/resulthole_fail.gx") or { "" }
+}
+
+fn set_recv(mut s &S, c chan[string]) ! {
+	s.name = c.recv()? or { "" }
+}
+
+fn show_bind(x string) string {
+	return x
+}
+fn set_bind(mut s &S) ! {
+	s.f = bind(show_bind, mk(42)?)
+}
+
+fn set_or_value(mut s &S) {
+	s.name = mk(-1) or { "fallback " }
+}
+
+fn main() {
+}

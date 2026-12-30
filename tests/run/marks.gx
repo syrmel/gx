@@ -1,0 +1,50 @@
+// under the marks what isn't mut is read-only (SPEC 9.9, 9.10)
+struct Cfg { n int }
+struct Row { n int; xs []int }
+
+fn peek(c &Cfg, i int) int { return c.n + i }
+fn poke(mut c &Cfg, i int) int {
+	c.n = i
+	return i
+}
+
+// a value receiver that only reads, reached through read-only rows
+fn (r Row) total() int {
+	mut t := r.n
+	for x in r.xs {
+		t += x
+	}
+	return t
+}
+
+fn (mut r &Row) bump() { r.n++ }
+fn (r &Row) first() int { return r.xs[0] }
+
+fn sum(rows []Row) int {
+	mut t := 0
+	for r in rows {
+		t += r.total() + r.first()
+	}
+	return t
+}
+
+// a struct with no read-only form, passed on whole to a reader
+fn inner(rows []Row) int { return width(rows[0]) }
+fn width(r Row) int { return r.xs.len }
+fn count(m map[string]int) int { return m.len }
+fn tail(xs []int) []int { return xs[1..] }
+
+fn main() {
+	mut cfg := &Cfg{n: 1}
+	println("${peek(cfg, 2)} ${poke(cfg, 5)} ${cfg.n}")
+	mut rows := list[Row]{}
+	rows.push(Row{n: 1, xs: [1, 2]})
+	rows[0].bump()
+	println("${sum(rows)} ${inner(rows)}")
+	m := map[string]int{"a": 1}
+	println("${count(m)}")
+	mut xs := [1, 2, 3]
+	mut t := tail(xs)
+	t[0] = 9
+	println("${xs[1]}")
+}

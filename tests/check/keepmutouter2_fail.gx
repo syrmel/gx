@@ -1,0 +1,52 @@
+// rule 22 through an interface method and a function value: what the type
+// says (keep mut), not what a function's body does
+struct Box {
+	s string
+	xs list[string]
+}
+
+interface Copier {
+	fn (mut) take(keep mut b &Box)
+}
+
+struct Holder {
+	b &Box
+}
+
+fn (mut h &Holder) take(keep mut b &Box) {
+	h.b.xs = b.xs
+}
+
+fn bcopy(mut a &Box, keep mut b &Box) {
+	a.xs = b.xs
+}
+
+fn add(mut b &Box, keep s string) {
+	b.xs.push(s)
+}
+
+fn viaiface(mut outer &Box) {
+	pool {
+		mut inner := &Box{s: "p", xs: list[string]{}}
+		mut h := &Holder{b: inner}
+		mut c := Copier(h)
+		c.take(outer)
+		add(inner, "x${outer.s}")
+	}
+}
+
+fn viavalue(mut outer &Box) {
+	f := bcopy
+	pool {
+		mut inner := &Box{s: "q", xs: list[string]{}}
+		f(inner, outer)
+		add(inner, "y${outer.s}")
+	}
+}
+
+fn main() {
+	mut outer := &Box{s: "o", xs: list[string]{}}
+	viaiface(outer)
+	viavalue(outer)
+	println(outer.xs.join(","))
+}

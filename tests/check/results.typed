@@ -1,0 +1,33 @@
+(root
+  (fn parse_digit ((c u8)) (! int) (block
+    (if (|| (< c:u8 '0':u8):bool (> c:u8 '9':u8):bool):bool (block
+      (return (call error (interp "not a digit: ":string c:u8):string):error)) nil)
+    (return (call int (- c:u8 '0':u8):u8):int)))
+  (fn find ((s string) (ch u8)) (? int) (block
+    (for-in i 0:int (. s:string len):int (block
+      (if (== (index s:string i:int):u8 ch:u8):bool (block
+        (return i:int)) nil)))
+    (return none:none)))
+  (fn sum ((s string)) (! int) (block
+    (let mut total 0:int)
+    (for-in i 0:int (. s:string len):int (block
+      (+= total:int (prop (call parse_digit (index s:string i:int):u8):!int):int)))
+    (return total:int)))
+  (fn save ((ok bool)) (! void) (block
+    (if (! ok:bool):bool (block
+      (return (call error "save failed":string):error)) nil)))
+  (fn main () void (block
+    (let a (or (call parse_digit '7':u8):!int (block
+      (- 1:int):int)):int)
+    (let b (or (call parse_digit 'x':u8):!int (block
+      (call println (. err:Error msg):string):void
+      0:int)):int)
+    (let pos (or (call find "hello":string 'l':u8):?int (block
+      99:int)):int)
+    (let n (or (call sum "123":string):!int (block
+      (call panic (. err:Error msg):string):void)):int)
+    (or (call save true:bool):!void (block
+      (call println "unreachable":string):void)):void
+    (for-in i 0:int 3:int (block
+      (let v (or (call parse_digit 'a':u8):!int (block
+        (continue))):int))))))

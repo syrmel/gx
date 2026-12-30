@@ -1,0 +1,73 @@
+// gxc -j: stores a callee, a sort's comparator or a task makes. Each form
+// accepted, passed up to the callers, and refused (the program does not
+// compile).
+struct B {
+	n int
+}
+
+struct S {
+	t &B
+	last ?&B
+}
+
+fn make(into s &S) {
+	s.t = &B{n: 1}
+}
+
+fn set(mut s &S, keep mut b &B) {
+	s.t = b
+}
+
+fn into_up(into s &S) {
+	make(s)
+}
+
+fn into_bad(into s &S) {
+	pool {
+		make(s)
+	}
+}
+
+fn keep_ok() {
+	mut s := &S{t: &B{n: 1}, last: none}
+	set(s, &B{n: 2})
+	println(s.t.n)
+}
+
+fn keep_up(mut s &S, keep mut b &B) {
+	set(s, b)
+}
+
+fn keep_bad(mut s &S) {
+	pool {
+		set(s, &B{n: 1})
+	}
+}
+
+fn less(mut s &S, keep mut a &B, b &B) bool {
+	s.last = a
+	return a.n < b.n
+}
+
+fn sort_up(keep into xs []&B, into s &S) {
+	xs.sort(bind(less, s))
+}
+
+fn task_ok() {
+	b := &B{n: 1}
+	taskgroup {
+		spawn show(b)
+	}
+}
+
+fn task_bad() {
+	taskgroup {
+		pool {
+			spawn show(&B{n: 1})
+		}
+	}
+}
+
+fn show(b &B) {
+	println(b.n)
+}

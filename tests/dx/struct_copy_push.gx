@@ -1,0 +1,9 @@
+// dx: a slice in a struct copy can't grow apart from the original
+struct S { xs []int }
+fn main() {
+	mut a := S{xs: [1]}
+	mut b := a
+	b.xs.push(2) // want error
+	b.xs[0] = 5
+	println("${a.xs[0]}")
+}

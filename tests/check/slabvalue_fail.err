@@ -1,0 +1,1 @@
+tests/check/slabvalue_fail.gx:5:2: error: can't change a slab value in place; copy it out, change it, and store it back (v := s[id] ... s[id] = v) [E1273]

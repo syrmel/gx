@@ -1,0 +1,1 @@
+tests/check/methodargs_fail.gx:5:7: error: wrong number of arguments to P.add [E1098]

@@ -1,0 +1,22 @@
+// stage D: gxc warns of an into nothing needs (mut is enough, or nothing),
+// but not on a function used as a value: its marks are its type's
+struct Log { lines list[string] }
+
+fn copy_in(into l &Log, keep s string) { l.lines.push(s) } // warned: s is the caller's, mut is enough
+fn count(into l &Log) int { return l.lines.len }      // warned: only read
+fn note(into l &Log, s string) { l.lines.push("note: ${s}") }
+fn quiet(into l &Log, keep s string) { l.lines.push(s) }   // not warned: used as a value with note
+fn bound(mut l &Log, keep s string) {}                // not warned: bound, and assigned a writer
+fn writes(mut l &Log, keep s string) { l.lines.push(s) }
+
+fn main() {
+	mut log := &Log{lines: list[string]{}}
+	copy_in(log, "a")
+	mut f := bind(quiet, log)
+	f = bind(note, log)
+	f("b")
+	mut g := bind(bound, log)
+	g = bind(writes, log)
+	g("c")
+	println("${count(log)}")
+}

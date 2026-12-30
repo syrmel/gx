@@ -1,0 +1,21 @@
+// hole 6: a literal written as the argument is not known to be made here. f stores outer through the literal
+// (keep), loads it back and stores what it makes in it: accepted from 2026-11-24 (0.33.0) to 0.34.0, a use
+// after free. The literal in a literal, f(&N{g: &N{...}, ...}, outer), is the same.
+struct N {
+	g ?&N
+	x int
+}
+
+fn f(into p &N, keep mut q &N) {
+	p.g = q
+	if z := p.g {
+		z.g = &N{g: none, x: 7}
+	}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		f(&N{g: none, x: 1}, outer)
+	}
+}

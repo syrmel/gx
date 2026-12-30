@@ -1,0 +1,51 @@
+// select's rules: it waits, so it is a result (unless it has a default);
+// its arms are channel operations, after ms, or default, each at most once
+fn main() {
+	a := chan[int](1)
+	n := 5
+	select {
+		v := a.recv() {
+			println("${v or { 0 }}")
+		}
+	}
+	select {
+		a.send(1) {}
+		default {}
+	} or {
+		return
+	}
+	select {
+		n.send(1) {}
+	} or { return }
+	select {
+		println("x") {}
+	} or { return }
+	select {
+		x := a.send(1) {}
+	} or { return }
+	select {
+		a.send("one") {}
+	} or { return }
+	select {
+		after 1 {}
+		after 2 {}
+	} or { return }
+	select {
+		default {}
+		default {}
+	}
+	select {
+		a.recv() {}
+		after 5 {}
+		default {}
+	}
+	select {
+		default {}
+	}
+	select {
+		a.recv(1) {}
+	} or { return }
+	select {
+		after "soon" {}
+	} or { return }
+}

@@ -1,0 +1,423 @@
+// digest: what cksum, md5sum, sha1sum, sha256sum and sha512sum share: hashing
+// files, the output formats, and checking lists of sums (-c).
+import "lib/io.gx"
+import "lib/flag.gx"
+import "lib/hash.gx"
+import "lib/strings.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Opts {
+	algo hash.Algo
+	tag bool    // ALGO (name) = hex
+	binary bool // hex *name
+	zero bool   // -z: NUL ends lines, names unescaped
+	legacy bool // cksum's crc, bsd, sysv output
+	check bool
+	quiet bool
+	status bool
+	strict bool
+	warn bool
+	ignore_missing bool
+}
+
+const ALGOS = "bsd sysv crc md5 sha1 sha224 sha256 sha384 sha512 blake2b sm3"
+
+fn algo_of(name string) ?hash.Algo {
+	return match name {
+		"bsd" { hash.Algo.Bsd }
+		"sysv" { hash.Algo.Sysv }
+		"crc" { hash.Algo.Crc }
+		"md5" { hash.Algo.Md5 }
+		"sha1" { hash.Algo.Sha1 }
+		"sha224" { hash.Algo.Sha224 }
+		"sha256" { hash.Algo.Sha256 }
+		"sha384" { hash.Algo.Sha384 }
+		"sha512" { hash.Algo.Sha512 }
+		else { none }
+	}
+}
+
+// the name in tagged lines: MD5, SHA256...
+fn tag_of(a hash.Algo) string {
+	return match a {
+		Md5 { "MD5" }
+		Sha1 { "SHA1" }
+		Sha224 { "SHA224" }
+		Sha256 { "SHA256" }
+		Sha384 { "SHA384" }
+		Sha512 { "SHA512" }
+		else { "" }
+	}
+}
+
+fn hex_len(a hash.Algo) int {
+	return match a {
+		Md5 { 32 }
+		Sha1 { 40 }
+		Sha224 { 56 }
+		Sha256 { 64 }
+		Sha384 { 96 }
+		Sha512 { 128 }
+		else { 0 }
+	}
+}
+
+// main for cksum (algo "": -a, CRC by default) and the *sum programs
+pub fn run(fixed string) int {
+	cksum := fixed == ""
+	mut specs := [
+		flag.Opt{short: 'b', long: "binary", arg: flag.NONE},
+		flag.Opt{short: 'c', long: "check", arg: flag.NONE},
+		flag.Opt{short: 0, long: "ignore-missing", arg: flag.NONE},
+		flag.Opt{short: 0, long: "quiet", arg: flag.NONE},
+		flag.Opt{short: 0, long: "status", arg: flag.NONE},
+		flag.Opt{short: 0, long: "strict", arg: flag.NONE},
+		flag.Opt{short: 't', long: "text", arg: flag.NONE},
+		flag.Opt{short: 'w', long: "warn", arg: flag.NONE},
+		flag.Opt{short: 0, long: "tag", arg: flag.NONE},
+		flag.Opt{short: 'z', long: "zero", arg: flag.NONE},
+	]
+	if cksum {
+		specs = [
+			flag.Opt{short: 'a', long: "algorithm", arg: flag.REQUIRED},
+			flag.Opt{short: 'c', long: "check", arg: flag.NONE},
+			flag.Opt{short: 0, long: "ignore-missing", arg: flag.NONE},
+			flag.Opt{short: 0, long: "quiet", arg: flag.NONE},
+			flag.Opt{short: 0, long: "status", arg: flag.NONE},
+			flag.Opt{short: 0, long: "strict", arg: flag.NONE},
+			flag.Opt{short: 0, long: "tag", arg: flag.NONE},
+			flag.Opt{short: 0, long: "untagged", arg: flag.NONE},
+			flag.Opt{short: 'w', long: "warn", arg: flag.NONE},
+			flag.Opt{short: 'z', long: "zero", arg: flag.NONE},
+		]
+	}
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	start := if cksum { hash.Algo.Crc } else { algo_of(fixed) or { hash.Algo.Sha256 } }
+	mut o := Opts{algo: start, tag: false, binary: false, zero: false, legacy: cksum, check: false, quiet: false,
+		status: false, strict: false, warn: false, ignore_missing: false}
+	mut untagged := false
+	for f in p.opts {
+		match f.name {
+			"algorithm" {
+				mut found := ""
+				for w in ALGOS.fields() {
+					if w == f.value {
+						found = w
+					}
+				}
+				if found == "" {
+					common.warn("invalid argument ${common.q(f.value)} for '--algorithm'")
+					mut list := "Valid arguments are:"
+					for w in ALGOS.fields() {
+						list = list + "\n  - ${common.q(w)}"
+					}
+					eprintln(list)
+					return common.usage("")
+				}
+				o.algo = algo_of(found) or {
+					common.warn("${found} is not supported here")
+					return 1
+				}
+				o.legacy = found == "bsd" || found == "sysv" || found == "crc"
+			}
+			"binary" {
+				o.binary = true
+			}
+			"text" {
+				o.binary = false
+			}
+			"check" {
+				o.check = true
+			}
+			"ignore-missing" {
+				o.ignore_missing = true
+			}
+			"quiet" {
+				o.quiet = true
+			}
+			"status" {
+				o.status = true
+			}
+			"strict" {
+				o.strict = true
+			}
+			"warn" {
+				o.warn = true
+			}
+			"tag" {
+				o.tag = true
+			}
+			"untagged" {
+				untagged = true
+			}
+			"zero" {
+				o.zero = true
+			}
+			else {}
+		}
+	}
+	if cksum && !o.legacy {
+		o.tag = !untagged
+	}
+	mut files := p.args
+	if files.len == 0 {
+		files = ["-"]
+	}
+	if o.check {
+		mut status := 0
+		for name in files {
+			if check(name, o) != 0 {
+				status = 1
+			}
+		}
+		return status
+	}
+	mut status := 0
+	for name in files pool {
+		mut h := digest(name, o.algo) or {
+			common.warn("${common.qf(name)}: ${err.msg}")
+			status = 1
+			continue
+		}
+		print(line(h, name, p.args.len > 0, o))
+	}
+	return status
+}
+
+// the file's hasher, finished reading; the error if it can't be read
+fn digest(name string, a hash.Algo) !hash.Hasher {
+	file := if name == "-" { io.stdin() } else { io.open(name)? }
+	mut r := io.reader(file)
+	mut h := hash.new(a)
+	for pool {
+		s := r.chunk() or { break }
+		h.update(s)
+	}
+	if name != "-" {
+		file.close() or {}
+	}
+	if msg := r.error() {
+		return error(msg)
+	}
+	return h
+}
+
+fn line(mut h hash.Hasher, name string, named bool, o Opts) string {
+	eol := if o.zero { "\x00" } else { "\n" }
+	match o.algo {
+		Crc {
+			sum := h.sum()
+			v := u32(sum[0]) << 24 | u32(sum[1]) << 16 | u32(sum[2]) << 8 | u32(sum[3])
+			return "${v} ${h.total}${if named { " " + name } else { "" }}${eol}"
+		}
+		Bsd {
+			sum := h.sum()
+			v := u32(sum[2]) << 8 | u32(sum[3])
+			blocks := (h.total + 1023) / 1024
+			return "${v:05} ${blocks:5}${if named { " " + name } else { "" }}${eol}"
+		}
+		Sysv {
+			sum := h.sum()
+			r := u32(sum[0]) << 24 | u32(sum[1]) << 16 | u32(sum[2]) << 8 | u32(sum[3])
+			mut s := (r & 0xffff) + (r >> 16)
+			s = (s & 0xffff) + (s >> 16)
+			blocks := (h.total + 511) / 512
+			return "${s} ${blocks}${if named { " " + name } else { "" }}${eol}"
+		}
+		else {}
+	}
+	hex := h.hex()
+	esc := !o.zero && needs_escape(name)
+	shown := if esc { escape(name) } else { name }
+	if o.tag {
+		return "${if esc { "\\" } else { "" }}${tag_of(o.algo)} (${shown}) = ${hex}${eol}"
+	}
+	return "${if esc { "\\" } else { "" }}${hex} ${if o.binary { "*" } else { " " }}${shown}${eol}"
+}
+
+fn needs_escape(s string) bool {
+	return s.contains("\\") || s.contains("\n") || s.contains("\r")
+}
+
+fn escape(s string) string {
+	return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+}
+
+fn unescape(s string) ?string {
+	mut b := list[u8]{}
+	mut i := 0
+	for i < s.len {
+		if s[i] != '\\' {
+			b.push(s[i])
+			i++
+			continue
+		}
+		if i + 1 >= s.len {
+			return none
+		}
+		match s[i + 1] {
+			'\\' {
+				b.push('\\')
+			}
+			'n' {
+				b.push('\n')
+			}
+			'r' {
+				b.push('\r')
+			}
+			else {
+				return none
+			}
+		}
+		i += 2
+	}
+	return string(b)
+}
+
+// one line of a list of sums: the file's name, its expected hex digest, and
+// the algorithm (tagged lines name theirs)
+struct Entry {
+	name string
+	hex string
+	algo hash.Algo
+}
+
+fn is_hex(s string) bool {
+	for c in s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return s.len > 0
+}
+
+fn parse_entry(s string, o Opts) ?Entry {
+	esc := s.starts_with("\\")
+	if esc {
+		s = s[1..]
+	}
+	// tagged: ALGO (name) = hex
+	if at := s.index(" (") {
+		tag := s[..at]
+		close := s.last_index(") = ")
+		mut algo := o.algo
+		mut known := false
+		for name in ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"] {
+			a := algo_of(name) or { continue }
+			if tag_of(a) == tag {
+				algo = a
+				known = true
+			}
+		}
+		if known && close != none && (o.legacy || algo == o.algo) {
+			c := close or { 0 }
+			name := s[at + 2..c]
+			hex := s[c + 4..]
+			if hex.len == hex_len(algo) && is_hex(hex) {
+				n := if esc { unescape(name)? } else { name }
+				return Entry{name: n, hex: hex, algo: algo}
+			}
+		}
+	}
+	// untagged: hex, a space, ' ' or '*', the name
+	if o.legacy {
+		return none
+	}
+	want := hex_len(o.algo)
+	if s.len < want + 2 || !is_hex(s[..want]) || s[want] != ' ' || (s[want + 1] != ' ' && s[want + 1] != '*') {
+		return none
+	}
+	name := s[want + 2..]
+	n := if esc { unescape(name)? } else { name }
+	return Entry{name: n, hex: s[..want], algo: o.algo}
+}
+
+fn plural(n u64, one string, many string) string {
+	return if n == 1 { one } else { many }
+}
+
+// -c: check the sums listed in the file called list
+fn check(list string, o Opts) int {
+	file := if list == "-" { io.stdin() } else {
+		io.open(list) or {
+			common.warn("${common.qf(list)}: ${err.msg}")
+			return 1
+		}
+	}
+	mut r := io.reader(file)
+	mut lineno := u64(0)
+	mut good_lines := u64(0)
+	mut improper := u64(0)
+	mut unreadable := u64(0)
+	mut mismatched := u64(0)
+	mut verified := u64(0)
+	what := if o.legacy { "" } else { " ${tag_of(o.algo)}" }
+	for pool {
+		raw := r.until(if o.zero { u8(0) } else { u8('\n') }) or { break }
+		lineno++
+		mut text := raw
+		if text.ends_with("\n") || text.ends_with("\x00") {
+			text = text[..text.len - 1]
+		}
+		if text.ends_with("\r") {
+			text = text[..text.len - 1]
+		}
+		if text.starts_with("#") {
+			continue
+		}
+		e := parse_entry(text, o) or {
+			improper++
+			if o.warn {
+				common.warn("${common.qf(list)}: ${lineno}: improperly formatted${what} checksum line")
+			}
+			continue
+		}
+		good_lines++
+		shown := if needs_escape(e.name) { "\\" + escape(e.name) } else { e.name }
+		mut h := digest(e.name, e.algo) or {
+			if o.ignore_missing && err.kind == ErrorKind.NotFound {
+				continue
+			}
+			common.warn("${common.qf(e.name)}: ${err.msg}")
+			unreadable++
+			if !o.status {
+				println("${shown}: FAILED open or read")
+			}
+			continue
+		}
+		mut hh := h
+		verified++
+		ok := hh.hex() == strings.ascii_lower(e.hex)
+		if !ok {
+			mismatched++
+		}
+		if !o.status && (!ok || !o.quiet) {
+			println("${shown}: ${if ok { "OK" } else { "FAILED" }}")
+		}
+	}
+	if list != "-" {
+		file.close() or {}
+	}
+	label := if list == "-" { "standard input" } else { list }
+	if good_lines == 0 {
+		common.warn("${common.qf(label)}: no properly formatted checksum lines found")
+		return 1
+	}
+	if o.ignore_missing && verified == 0 {
+		common.warn("${common.qf(list)}: no file was verified")
+		return 1
+	}
+	if !o.status {
+		if improper > 0 {
+			common.warn("WARNING: ${improper} ${plural(improper, "line is", "lines are")} improperly formatted")
+		}
+		if unreadable > 0 {
+			common.warn("WARNING: ${unreadable} listed ${plural(unreadable, "file", "files")} could not be read")
+		}
+		if mismatched > 0 {
+			common.warn("WARNING: ${mismatched} computed ${plural(mismatched, "checksum", "checksums")} did NOT match")
+		}
+	}
+	return if mismatched > 0 || unreadable > 0 || (o.strict && improper > 0) { 1 } else { 0 }
+}

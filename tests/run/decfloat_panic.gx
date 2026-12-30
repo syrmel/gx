@@ -1,0 +1,4 @@
+fn main() {
+	f := 1e31
+	d := decimal(f)
+}

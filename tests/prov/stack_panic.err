@@ -1,0 +1,1 @@
+tests/prov/stack_panic.gx:14: panic: provenance: a value made in a pool (depth 1) stored where it outlives the pool (depth 0)

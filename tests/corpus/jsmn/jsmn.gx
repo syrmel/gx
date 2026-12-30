@@ -1,0 +1,327 @@
+// jsmn: a minimalistic JSON tokenizer. A port to G of jsmn.h (zserge/jsmn
+// 25647e6), Copyright (c) 2010 Serge Zaitsev, MIT licence (the notice is in
+// THIRD-PARTY): it does not allocate and does not build a tree; it fills an
+// array of tokens (kind, start and end in the text, number of children) that
+// the caller provides, and says how many it needs.
+//
+// The original's two compile-time options are the fields of Parser: strict
+// (JSMN_STRICT: a primitive must be a number, true, false or null, an object's
+// keys must be strings, ...) and parent_links (JSMN_PARENT_LINKS: tokens
+// know their parent, which changes how brackets are matched). The text is
+// js[..], its length js.len; passing no tokens (counting) is the original's
+// tokens == NULL.
+
+pub const UNDEFINED = 0
+pub const OBJECT = 1
+pub const ARRAY = 2
+pub const STRING = 4
+pub const PRIMITIVE = 8
+
+// not enough tokens were provided; an invalid character inside a JSON string;
+// the text is not a full JSON packet, more bytes expected
+pub const ERROR_NOMEM = -1
+pub const ERROR_INVAL = -2
+pub const ERROR_PART = -3
+
+// type: object, array, string or primitive; start and end: the token's
+// place in the text; size: its children (a key has one, its value); parent:
+// the token's parent with parent_links, else unused
+pub struct Token {
+	kind int
+	start int
+	end int
+	size int
+	parent int
+}
+
+pub struct Parser {
+	pos int      // offset in the JSON string
+	toknext int  // next token to allocate
+	toksuper int // superior token node, e.g. parent object or array
+	strict bool
+	parent_links bool
+}
+
+// a parser at the start of a text (jsmn_init)
+pub fn init(strict bool, parent_links bool) &Parser {
+	return &Parser{pos: 0, toknext: 0, toksuper: -1, strict: strict, parent_links: parent_links}
+}
+
+// a fresh unused token from the token pool: its index, or -1
+fn alloc_token(mut p &Parser, mut tokens []Token) int {
+	if p.toknext >= tokens.len {
+		return -1
+	}
+	i := p.toknext
+	p.toknext++
+	tokens[i].start = -1
+	tokens[i].end = -1
+	tokens[i].size = 0
+	tokens[i].parent = -1
+	return i
+}
+
+fn fill_token(mut tokens []Token, i int, kind int, start int, end int) {
+	tokens[i].kind = kind
+	tokens[i].start = start
+	tokens[i].end = end
+	tokens[i].size = 0
+}
+
+// the next token as a JSON primitive
+fn parse_primitive(mut p &Parser, js string, mut tokens []Token, counting bool) int {
+	start := p.pos
+	mut found := false
+	for p.pos < js.len && js[p.pos] != 0 {
+		c := js[p.pos]
+		// in strict mode a primitive must be followed by "," or "}" or "]"
+		if (!p.strict && c == ':') || c == '\t' || c == '\r' || c == '\n' || c == ' ' || c == ',' || c == ']' || c == '}' {
+			found = true
+			break
+		}
+		if c < 32 || c >= 127 {
+			p.pos = start
+			return ERROR_INVAL
+		}
+		p.pos++
+	}
+	if !found && p.strict {
+		// in strict mode a primitive must be followed by a comma/object/array
+		p.pos = start
+		return ERROR_PART
+	}
+	if counting {
+		p.pos--
+		return 0
+	}
+	t := alloc_token(p, tokens)
+	if t < 0 {
+		p.pos = start
+		return ERROR_NOMEM
+	}
+	fill_token(tokens, t, PRIMITIVE, start, p.pos)
+	if p.parent_links {
+		tokens[t].parent = p.toksuper
+	}
+	p.pos--
+	return 0
+}
+
+// the next token as a JSON string
+fn parse_string(mut p &Parser, js string, mut tokens []Token, counting bool) int {
+	start := p.pos
+
+	// skip the starting quote
+	p.pos++
+
+	for p.pos < js.len && js[p.pos] != 0 {
+		c := js[p.pos]
+
+		// quote: end of string
+		if c == '"' {
+			if counting {
+				return 0
+			}
+			t := alloc_token(p, tokens)
+			if t < 0 {
+				p.pos = start
+				return ERROR_NOMEM
+			}
+			fill_token(tokens, t, STRING, start + 1, p.pos)
+			if p.parent_links {
+				tokens[t].parent = p.toksuper
+			}
+			return 0
+		}
+
+		// backslash: a quoted symbol is expected
+		if c == '\\' && p.pos + 1 < js.len {
+			p.pos++
+			e := js[p.pos]
+			if e == '"' || e == '/' || e == '\\' || e == 'b' || e == 'f' || e == 'r' || e == 'n' || e == 't' {
+				// an allowed escaped symbol
+			} else if e == 'u' {
+				// an escaped symbol \uXXXX
+				p.pos++
+				mut i := 0
+				for i < 4 && p.pos < js.len && js[p.pos] != 0 {
+					// if it isn't a hex character we have an error
+					h := js[p.pos]
+					if !((h >= 48 && h <= 57) || (h >= 65 && h <= 70) || (h >= 97 && h <= 102)) {
+						p.pos = start
+						return ERROR_INVAL
+					}
+					p.pos++
+					i++
+				}
+				p.pos--
+			} else {
+				// an unexpected symbol
+				p.pos = start
+				return ERROR_INVAL
+			}
+		}
+		p.pos++
+	}
+	p.pos = start
+	return ERROR_PART
+}
+
+// parse the text and fill the tokens: the number of tokens, or an error;
+// with counting, tokens are not filled and the number is how many are needed
+pub fn parse(mut p &Parser, js string, mut tokens []Token, counting bool) int {
+	mut count := p.toknext
+
+	for p.pos < js.len && js[p.pos] != 0 {
+		c := js[p.pos]
+		match c {
+			'{', '[' {
+				count++
+				if !counting {
+					t := alloc_token(p, tokens)
+					if t < 0 {
+						return ERROR_NOMEM
+					}
+					if p.toksuper != -1 {
+						// in strict mode an object or array can't become a key
+						if p.strict && tokens[p.toksuper].kind == OBJECT {
+							return ERROR_INVAL
+						}
+						tokens[p.toksuper].size++
+						if p.parent_links {
+							tokens[t].parent = p.toksuper
+						}
+					}
+					tokens[t].kind = if c == '{' { OBJECT } else { ARRAY }
+					tokens[t].start = p.pos
+					p.toksuper = p.toknext - 1
+				}
+			}
+			'}', ']' {
+				if !counting {
+					kind := if c == '}' { OBJECT } else { ARRAY }
+					if p.parent_links {
+						if p.toknext < 1 {
+							return ERROR_INVAL
+						}
+						mut t := p.toknext - 1
+						for {
+							if tokens[t].start != -1 && tokens[t].end == -1 {
+								if tokens[t].kind != kind {
+									return ERROR_INVAL
+								}
+								tokens[t].end = p.pos + 1
+								p.toksuper = tokens[t].parent
+								break
+							}
+							if tokens[t].parent == -1 {
+								if tokens[t].kind != kind || p.toksuper == -1 {
+									return ERROR_INVAL
+								}
+								break
+							}
+							t = tokens[t].parent
+						}
+					} else {
+						mut i := p.toknext - 1
+						for i >= 0 {
+							if tokens[i].start != -1 && tokens[i].end == -1 {
+								if tokens[i].kind != kind {
+									return ERROR_INVAL
+								}
+								p.toksuper = -1
+								tokens[i].end = p.pos + 1
+								break
+							}
+							i--
+						}
+						// error if unmatched closing bracket
+						if i == -1 {
+							return ERROR_INVAL
+						}
+						for i >= 0 {
+							if tokens[i].start != -1 && tokens[i].end == -1 {
+								p.toksuper = i
+								break
+							}
+							i--
+						}
+					}
+				}
+			}
+			'"' {
+				r := parse_string(p, js, tokens, counting)
+				if r < 0 {
+					return r
+				}
+				count++
+				if p.toksuper != -1 && !counting {
+					tokens[p.toksuper].size++
+				}
+			}
+			'\t', '\r', '\n', ' ' {
+				// white space
+			}
+			':' {
+				p.toksuper = p.toknext - 1
+			}
+			',' {
+				if !counting && p.toksuper != -1 && tokens[p.toksuper].kind != ARRAY && tokens[p.toksuper].kind != OBJECT {
+					if p.parent_links {
+						p.toksuper = tokens[p.toksuper].parent
+					} else {
+						mut i := p.toknext - 1
+						for i >= 0 {
+							if tokens[i].kind == ARRAY || tokens[i].kind == OBJECT {
+								if tokens[i].start != -1 && tokens[i].end == -1 {
+									p.toksuper = i
+									break
+								}
+							}
+							i--
+						}
+					}
+				}
+			}
+			else {
+				if p.strict {
+					// in strict mode primitives are numbers and booleans, and
+					// anything else is an unexpected character
+					if !(c == '-' || (c >= '0' && c <= '9') || c == 't' || c == 'f' || c == 'n') {
+						return ERROR_INVAL
+					}
+					// and they must not be keys of the object
+					if !counting && p.toksuper != -1 {
+						k := tokens[p.toksuper].kind
+						if k == OBJECT || (k == STRING && tokens[p.toksuper].size != 0) {
+							return ERROR_INVAL
+						}
+					}
+				}
+				// in non-strict mode every unquoted value is a primitive
+				r := parse_primitive(p, js, tokens, counting)
+				if r < 0 {
+					return r
+				}
+				count++
+				if p.toksuper != -1 && !counting {
+					tokens[p.toksuper].size++
+				}
+			}
+		}
+		p.pos++
+	}
+
+	if !counting {
+		mut i := p.toknext - 1
+		for i >= 0 {
+			// an unmatched opened object or array
+			if tokens[i].start != -1 && tokens[i].end == -1 {
+				return ERROR_PART
+			}
+			i--
+		}
+	}
+
+	return count
+}

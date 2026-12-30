@@ -1,0 +1,13 @@
+fn make(i int) string { return "v${i}" }
+fn main() {
+	mut best := cell("")
+	for i in 0..12 {
+		pool {
+			s := make(i)
+			if s.len >= best[].len {
+				best[] = s
+			}
+		}
+	}
+	println(best[])
+}

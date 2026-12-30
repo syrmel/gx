@@ -1,0 +1,2 @@
+tests/check/mut_fail.gx:3:2: error: cannot assign to immutable 'x'; declare it with mut [E1279]
+tests/check/mut_fail.gx:2:2: note: 'x' isn't mut, so it is read-only: declare it `mut x := ...` to write through it or hand it to a writer (gx fix writes it)

@@ -1,0 +1,1 @@
+tests/check/didyou_str_fail.gx:3:8: error: string has no method 'trimm' (did you mean 'trim'? cstr, bytes, trim, fields, parse_int, parse_float, parse_decimal, split, index, last_index, replace, contains, starts_with, ends_with; the field .len) [E1145]

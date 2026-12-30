@@ -1,0 +1,914 @@
+// markdown_inline: CommonMark's inlines: the text of a paragraph or heading
+// to emphasis, code, links, images, autolinks, breaks and escapes.
+//
+//   import inl "lib/markdown_inline.gx"
+//   ins := inl.parse("some *emphasis* and `code`")   // list[In]; ins[0] is the root
+//
+// The result is an arena: a list of In, each naming its first and last child,
+// its next and previous sibling and its parent by index (-1: none), so
+// moving a run of siblings under a new emphasis node is a few assignments and
+// the whole pass is linear. The algorithm is the spec's appendix: a stack of
+// delimiter runs (* and _) resolved by process_emphasis, and a stack of
+// brackets for links and images.
+//
+// Not built: raw HTML (a `<` that starts no autolink is text), reference
+// links ([a][b], [a]: there are no definitions), and Unicode's tables
+// (punctuation and white space beyond ASCII are the common ranges).
+
+import ent "html_entities.gx"
+
+pub enum IKind {
+	Root
+	Text
+	Soft
+	Hard
+	Code
+	Emph
+	Strong
+	Link
+	Image
+}
+
+pub struct In {
+	kind IKind
+	text string // Text, Code
+	dest string // Link, Image
+	title string
+	first int
+	last int
+	next int
+	prev int
+	parent int
+}
+
+// a delimiter run waiting for its partner
+struct Delim {
+	cc u8
+	num int  // delimiters left in it
+	orig int // how many it began with
+	node int // its text node
+	prev int
+	next int
+	can_open bool
+	can_close bool
+}
+
+// an open [ or ![
+struct Bracket {
+	node int
+	prev int
+	prev_delim int // the delimiter stack's top when it was opened
+	image bool
+	active bool
+}
+
+struct S {
+	subject string
+	pos int
+	ins list[In]
+	delims list[Delim]
+	dtop int // the top of the delimiter stack
+	brackets list[Bracket]
+	btop int
+}
+
+fn new_in(kind IKind, text string) In {
+	return In{kind: kind, text: text, dest: "", title: "", first: -1, last: -1, next: -1, prev: -1, parent: -1}
+}
+
+fn (into s &S) add_node(kind IKind, keep text string) int {
+	s.ins.push(new_in(kind, text))
+	return s.ins.len - 1
+}
+
+// appends node n as the last child of p
+fn (mut s &S) append(p int, n int) {
+	s.ins[n].parent = p
+	s.ins[n].prev = s.ins[p].last
+	s.ins[n].next = -1
+	if s.ins[p].last != -1 {
+		s.ins[s.ins[p].last].next = n
+	} else {
+		s.ins[p].first = n
+	}
+	s.ins[p].last = n
+}
+
+fn (mut s &S) unlink(n int) {
+	p := s.ins[n].parent
+	pv := s.ins[n].prev
+	nx := s.ins[n].next
+	if pv != -1 {
+		s.ins[pv].next = nx
+	} else if p != -1 {
+		s.ins[p].first = nx
+	}
+	if nx != -1 {
+		s.ins[nx].prev = pv
+	} else if p != -1 {
+		s.ins[p].last = pv
+	}
+	s.ins[n].parent = -1
+	s.ins[n].prev = -1
+	s.ins[n].next = -1
+}
+
+fn peek(s string, i int) int {
+	return if i >= 0 && i < s.len { int(s[i]) } else { -1 }
+}
+
+fn is_punct(c u8) bool {
+	return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+}
+
+fn is_alnum(c u8) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+fn is_hex(c u8) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// the code point that ends just before byte i of str (decoding UTF-8 backwards), or '\n' at the start
+fn cp_before(str string, i int) int {
+	if i <= 0 {
+		return 10
+	}
+	mut j := i - 1
+	for j > 0 && (str[j] & 0xc0) == 0x80 {
+		j--
+	}
+	return cp_at(str, j)
+}
+
+// the code point at byte i, or '\n' past the end
+fn cp_at(str string, i int) int {
+	if i >= str.len {
+		return 10
+	}
+	c := int(str[i])
+	if c < 0x80 {
+		return c
+	}
+	if c >= 0xf0 && i + 3 < str.len {
+		return (c & 7) * 262144 + (int(str[i + 1]) & 63) * 4096 + (int(str[i + 2]) & 63) * 64 + (int(str[i + 3]) & 63)
+	}
+	if c >= 0xe0 && i + 2 < str.len {
+		return (c & 15) * 4096 + (int(str[i + 1]) & 63) * 64 + (int(str[i + 2]) & 63)
+	}
+	if c >= 0xc0 && i + 1 < str.len {
+		return (c & 31) * 64 + (int(str[i + 1]) & 63)
+	}
+	return c
+}
+
+// Unicode white space: Zs, tab, line feed, form feed, carriage return
+fn uni_space(cp int) bool {
+	return cp == 32 || (cp >= 9 && cp <= 13) || cp == 0xa0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200a) || cp == 0x202f || cp == 0x205f || cp == 0x3000
+}
+
+// Unicode punctuation (P and S): ASCII's, and the common ranges beyond it
+fn uni_punct(cp int) bool {
+	if cp < 128 {
+		return is_punct(u8(cp))
+	}
+	if cp >= 0xa1 && cp <= 0xbf {
+		return !(cp == 0xaa || cp == 0xad || cp == 0xb2 || cp == 0xb3 || cp == 0xb5 || cp == 0xb9 || cp == 0xba || (cp >= 0xbc && cp <= 0xbe))
+	}
+	return cp == 0xd7 || cp == 0xf7 || (cp >= 0x2010 && cp <= 0x2027) || (cp >= 0x2030 && cp <= 0x205e) || (cp >= 0x20a0 && cp <= 0x20c0) ||
+		(cp >= 0x2190 && cp <= 0x23ff) || (cp >= 0x2500 && cp <= 0x27bf) || (cp >= 0x2e00 && cp <= 0x2e7f) ||
+		(cp >= 0x3001 && cp <= 0x3003) || (cp >= 0x3008 && cp <= 0x3011) || (cp >= 0x3014 && cp <= 0x301f) || (cp >= 0xff01 && cp <= 0xff0f) ||
+		(cp >= 0xff1a && cp <= 0xff20) || (cp >= 0xff3b && cp <= 0xff40) || (cp >= 0xff5b && cp <= 0xff65)
+}
+
+// UTF-8 of a code point; U+FFFD for what isn't one
+fn utf8(cp int) string {
+	mut c := cp
+	if c <= 0 || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff) {
+		c = 0xfffd
+	}
+	mut b := list[u8]{}
+	if c < 0x80 {
+		b.push(u8(c))
+	} else if c < 0x800 {
+		b.push(u8(0xc0 + c / 64))
+		b.push(u8(0x80 + c % 64))
+	} else if c < 0x10000 {
+		b.push(u8(0xe0 + c / 4096))
+		b.push(u8(0x80 + (c / 64) % 64))
+		b.push(u8(0x80 + c % 64))
+	} else {
+		b.push(u8(0xf0 + c / 262144))
+		b.push(u8(0x80 + (c / 4096) % 64))
+		b.push(u8(0x80 + (c / 64) % 64))
+		b.push(u8(0x80 + c % 64))
+	}
+	return string(b)
+}
+
+// the entity at the start of s ("&amp;", "&#35;", "&#x22;"): its length and what it stands for, or 0
+fn entity_at(str string, from int) int {
+	if from >= str.len || str[from] != '&' {
+		return 0
+	}
+	mut i := from + 1
+	if i < str.len && str[i] == '#' {
+		i++
+		hex := i < str.len && (str[i] == 'x' || str[i] == 'X')
+		if hex {
+			i++
+		}
+		d0 := i
+		for i < str.len && (if hex { is_hex(str[i]) } else { str[i] >= '0' && str[i] <= '9' }) {
+			i++
+		}
+		n := i - d0
+		if n < 1 || n > (if hex { 6 } else { 7 }) || i >= str.len || str[i] != ';' {
+			return 0
+		}
+		return i + 1 - from
+	}
+	n0 := i
+	for i < str.len && is_alnum(str[i]) {
+		i++
+	}
+	if i - n0 < 2 || i - n0 > 32 || i >= str.len || str[i] != ';' || !((str[n0] >= 'a' && str[n0] <= 'z') || (str[n0] >= 'A' && str[n0] <= 'Z')) {
+		return 0
+	}
+	return i + 1 - from
+}
+
+// what an entity (as entity_at found it, "&...;") stands for; the text itself if unknown
+fn entity_text(e string) string {
+	if e[1] == '#' {
+		mut v := 0
+		if e[2] == 'x' || e[2] == 'X' {
+			for k in 3..e.len - 1 {
+				v = v * 16 + (if e[k] <= '9' { int(e[k] - '0') } else { int(e[k] | 0x20) - int('a') + 10 })
+			}
+		} else {
+			for k in 2..e.len - 1 {
+				v = v * 10 + int(e[k] - '0')
+			}
+		}
+		return utf8(v)
+	}
+	r := ent.lookup(e[1..e.len - 1])
+	return if r == "" { e } else { r }
+}
+
+// backslash escapes and entities, as in a link's destination, title or a code fence's info
+pub fn unescape(str string) string {
+	if !str.contains("\\") && !str.contains("&") {
+		return str
+	}
+	mut b := list[u8]{}
+	mut i := 0
+	for i < str.len {
+		c := str[i]
+		if c == '\\' && i + 1 < str.len && is_punct(str[i + 1]) {
+			b.push(str[i + 1])
+			i += 2
+		} else if c == '&' {
+			n := entity_at(str, i)
+			if n > 0 {
+				b.extend(entity_text(str[i..i + n]))
+				i += n
+			} else {
+				b.push(c)
+				i++
+			}
+		} else {
+			b.push(c)
+			i++
+		}
+	}
+	return string(b)
+}
+
+// percent-encodes what a URL can't hold, leaving what it can (and valid %XX)
+fn normalize_uri(str string) string {
+	mut b := list[u8]{}
+	for i, c in str {
+		if is_alnum(c) || ";/?:@&=+$,-_.!~*'()#".contains(string(c)) {
+			b.push(c)
+		} else if c == '%' && i + 2 < str.len + 0 && is_hex(str[i + 1]) && is_hex(str[i + 2]) {
+			b.push(c)
+		} else {
+			b.push('%')
+			b.push("0123456789ABCDEF"[int(c) / 16])
+			b.push("0123456789ABCDEF"[int(c) % 16])
+		}
+	}
+	return string(b)
+}
+
+// ---- the inline parser ----------------------------------------------------
+
+// parses the text of a block into inlines: a list of In whose first, the
+// root, holds the nodes of the text
+pub fn parse(text string) list[In] {
+	mut s := &S{subject: text.trim(), pos: 0, ins: list[In]{}, delims: list[Delim]{}, dtop: -1, brackets: list[Bracket]{}, btop: -1}
+	s.add_node(IKind.Root, "")
+	for s.pos < s.subject.len {
+		s.inline_at()
+	}
+	s.process_emphasis(-1)
+	return s.ins
+}
+
+fn (into s &S) text_node(keep t string) {
+	n := s.add_node(IKind.Text, t)
+	s.append(0, n)
+}
+
+fn (into s &S) inline_at() {
+	c := s.subject[s.pos]
+	match c {
+		'\n' {
+			s.newline()
+		}
+		'\\' {
+			s.backslash()
+		}
+		'`' {
+			s.backticks()
+		}
+		'*', '_' {
+			s.delimiter(c)
+		}
+		'[' {
+			s.pos++
+			n := s.add_node(IKind.Text, "[")
+			s.append(0, n)
+			s.add_bracket(n, false)
+		}
+		'!' {
+			s.pos++
+			if s.pos < s.subject.len && s.subject[s.pos] == '[' {
+				s.pos++
+				n := s.add_node(IKind.Text, "![")
+				s.append(0, n)
+				s.add_bracket(n, true)
+			} else {
+				s.text_node("!")
+			}
+		}
+		']' {
+			s.close_bracket()
+		}
+		'<' {
+			if !s.autolink() {
+				s.pos++
+				s.text_node("<")
+			}
+		}
+		'&' {
+			n := entity_at(s.subject, s.pos)
+			if n > 0 {
+				s.text_node(entity_text(s.subject[s.pos..s.pos + n]))
+				s.pos += n
+			} else {
+				s.pos++
+				s.text_node("&")
+			}
+		}
+		else {
+			start := s.pos
+			s.pos++
+			for s.pos < s.subject.len && !"\n`[]\\!<&*_".contains(string(s.subject[s.pos])) {
+				s.pos++
+			}
+			s.text_node(s.subject[start..s.pos])
+		}
+	}
+}
+
+fn (into s &S) newline() {
+	s.pos++
+	last := s.ins[0].last
+	mut hard := false
+	if last != -1 && s.ins[last].kind == IKind.Text && s.ins[last].text.len > 0 && s.ins[last].text[s.ins[last].text.len - 1] == ' ' {
+		t := s.ins[last].text
+		hard = t.len >= 2 && t[t.len - 2] == ' '
+		mut e := t.len
+		for e > 0 && t[e - 1] == ' ' {
+			e--
+		}
+		s.ins[last].text = t[0..e]
+	}
+	n := s.add_node(if hard { IKind.Hard } else { IKind.Soft }, "")
+	s.append(0, n)
+	for s.pos < s.subject.len && s.subject[s.pos] == ' ' {
+		s.pos++
+	}
+}
+
+fn (into s &S) backslash() {
+	s.pos++
+	if s.pos < s.subject.len && s.subject[s.pos] == '\n' {
+		s.pos++
+		n := s.add_node(IKind.Hard, "")
+		s.append(0, n)
+		for s.pos < s.subject.len && s.subject[s.pos] == ' ' {
+			s.pos++
+		}
+	} else if s.pos < s.subject.len && is_punct(s.subject[s.pos]) {
+		s.text_node(s.subject[s.pos..s.pos + 1])
+		s.pos++
+	} else {
+		s.text_node("\\")
+	}
+}
+
+fn (into s &S) backticks() {
+	open0 := s.pos
+	for s.pos < s.subject.len && s.subject[s.pos] == '`' {
+		s.pos++
+	}
+	ticks := s.pos - open0
+	after := s.pos
+	for s.pos < s.subject.len {
+		if s.subject[s.pos] != '`' {
+			s.pos++
+			continue
+		}
+		run0 := s.pos
+		for s.pos < s.subject.len && s.subject[s.pos] == '`' {
+			s.pos++
+		}
+		if s.pos - run0 == ticks {
+			mut b := list[u8]{}
+			for c in s.subject[after..run0] {
+				b.push(if c == '\n' { u8(' ') } else { c })
+			}
+			mut contents := string(b)
+			if contents.len > 0 && contents[0] == ' ' && contents[contents.len - 1] == ' ' && contents.trim() != "" {
+				contents = contents[1..contents.len - 1]
+			}
+			n := s.add_node(IKind.Code, contents)
+			s.append(0, n)
+			return
+		}
+	}
+	s.pos = after
+	s.text_node(s.subject[open0..after])
+}
+
+// a run of * or _: what it may do, from the characters around it
+fn (into s &S) delimiter(cc u8) {
+	start := s.pos
+	mut end := start
+	for end < s.subject.len && s.subject[end] == cc {
+		end++
+	}
+	before := cp_before(s.subject, start)
+	after := cp_at(s.subject, end)
+	after_ws := uni_space(after)
+	after_p := uni_punct(after)
+	before_ws := uni_space(before)
+	before_p := uni_punct(before)
+	left := !after_ws && (!after_p || before_ws || before_p)
+	right := !before_ws && (!before_p || after_ws || after_p)
+	mut can_open := left
+	mut can_close := right
+	if cc == '_' {
+		can_open = left && (!right || before_p)
+		can_close = right && (!left || after_p)
+	}
+	s.pos = end
+	n := s.add_node(IKind.Text, s.subject[start..end])
+	s.append(0, n)
+	if can_open || can_close {
+		s.delims.push(Delim{cc: cc, num: end - start, orig: end - start, node: n, prev: s.dtop, next: -1, can_open: can_open,
+			can_close: can_close})
+		if s.dtop != -1 {
+			s.delims[s.dtop].next = s.delims.len - 1
+		}
+		s.dtop = s.delims.len - 1
+	}
+}
+
+fn (mut s &S) remove_delim(d int) {
+	pv := s.delims[d].prev
+	nx := s.delims[d].next
+	if pv != -1 {
+		s.delims[pv].next = nx
+	}
+	if nx == -1 {
+		s.dtop = pv
+	} else {
+		s.delims[nx].prev = pv
+	}
+}
+
+fn (into s &S) process_emphasis(bottom int) {
+	mut ob := []int.zero(12)
+	for i in 0..12 {
+		ob[i] = bottom
+	}
+	mut closer := s.dtop
+	for closer != -1 && s.delims[closer].prev != bottom {
+		closer = s.delims[closer].prev
+	}
+	for closer != -1 {
+		if !s.delims[closer].can_close {
+			closer = s.delims[closer].next
+			continue
+		}
+		cc := s.delims[closer].cc
+		ci := (if cc == '*' { 0 } else { 6 }) + (if s.delims[closer].can_open { 3 } else { 0 }) + s.delims[closer].orig % 3
+		mut opener := s.delims[closer].prev
+		mut found := false
+		for opener != -1 && opener != bottom && opener != ob[ci] {
+			odd := (s.delims[closer].can_open || s.delims[opener].can_close) && s.delims[closer].orig % 3 != 0 &&
+				(s.delims[opener].orig + s.delims[closer].orig) % 3 == 0
+			if s.delims[opener].cc == cc && s.delims[opener].can_open && !odd {
+				found = true
+				break
+			}
+			opener = s.delims[opener].prev
+		}
+		old := closer
+		if !found {
+			closer = s.delims[closer].next
+			ob[ci] = s.delims[old].prev
+			if !s.delims[old].can_open {
+				s.remove_delim(old)
+			}
+			continue
+		}
+		use := if s.delims[closer].num >= 2 && s.delims[opener].num >= 2 { 2 } else { 1 }
+		oi := s.delims[opener].node
+		cl := s.delims[closer].node
+		s.delims[opener].num -= use
+		s.delims[closer].num -= use
+		ot := s.ins[oi].text
+		ct := s.ins[cl].text
+		s.ins[oi].text = ot[0..ot.len - use]
+		s.ins[cl].text = ct[0..ct.len - use]
+		em := s.add_node(if use == 1 { IKind.Emph } else { IKind.Strong }, "")
+		// what lies between the two text nodes goes under the new node
+		mut t := s.ins[oi].next
+		for t != -1 && t != cl {
+			nx := s.ins[t].next
+			s.unlink(t)
+			s.append(em, t)
+			t = nx
+		}
+		s.ins[em].parent = s.ins[oi].parent
+		s.ins[em].prev = oi
+		s.ins[em].next = cl
+		s.ins[oi].next = em
+		s.ins[cl].prev = em
+		// the delimiters between are gone
+		if s.delims[opener].next != closer {
+			s.delims[opener].next = closer
+			s.delims[closer].prev = opener
+		}
+		if s.delims[opener].num == 0 {
+			s.unlink(oi)
+			s.remove_delim(opener)
+		}
+		if s.delims[closer].num == 0 {
+			s.unlink(cl)
+			nx := s.delims[closer].next
+			s.remove_delim(closer)
+			closer = nx
+		}
+	}
+	for s.dtop != -1 && s.dtop != bottom {
+		s.remove_delim(s.dtop)
+	}
+}
+
+fn (mut s &S) add_bracket(node int, image bool) {
+	s.brackets.push(Bracket{node: node, prev: s.btop, prev_delim: s.dtop, image: image, active: true})
+	s.btop = s.brackets.len - 1
+}
+
+fn (mut s &S) remove_bracket() {
+	s.btop = s.brackets[s.btop].prev
+}
+
+// spaces, at most one line ending, spaces
+fn (mut s &S) spnl() {
+	for s.pos < s.subject.len && s.subject[s.pos] == ' ' {
+		s.pos++
+	}
+	if s.pos < s.subject.len && s.subject[s.pos] == '\n' {
+		s.pos++
+		for s.pos < s.subject.len && s.subject[s.pos] == ' ' {
+			s.pos++
+		}
+	}
+}
+
+// a link destination at pos: <...>, or characters up to white space with balanced parentheses
+fn (mut s &S) link_dest() ?string {
+	str := s.subject
+	if peek(str, s.pos) == int('<') {
+		mut i := s.pos + 1
+		for i < str.len {
+			c := str[i]
+			if c == '>' {
+				d := str[s.pos + 1..i]
+				s.pos = i + 1
+				return normalize_uri(unescape(d))
+			}
+			if c == '<' || c == '\n' {
+				return none
+			}
+			if c == '\\' && i + 1 < str.len && is_punct(str[i + 1]) {
+				i++
+			}
+			i++
+		}
+		return none
+	}
+	start := s.pos
+	mut depth := 0
+	for s.pos < str.len {
+		c := str[s.pos]
+		if c == '\\' && s.pos + 1 < str.len && is_punct(str[s.pos + 1]) {
+			s.pos += 2
+		} else if c == '(' {
+			depth++
+			s.pos++
+		} else if c == ')' {
+			if depth < 1 {
+				break
+			}
+			depth--
+			s.pos++
+		} else if c == ' ' || c == '\n' || c == '\t' || c < 32 {
+			break
+		} else {
+			s.pos++
+		}
+	}
+	if s.pos == start && peek(str, s.pos) != int(')') {
+		return none
+	}
+	if depth != 0 {
+		return none
+	}
+	return normalize_uri(unescape(str[start..s.pos]))
+}
+
+// a link title: "...", '...' or (...), with backslash escapes
+fn (mut s &S) link_title() ?string {
+	str := s.subject
+	open := peek(str, s.pos)
+	if open != int('"') && open != int('\'') && open != int('(') {
+		return none
+	}
+	close := if open == int('(') { u8(')') } else { u8(open) }
+	mut i := s.pos + 1
+	for i < str.len {
+		c := str[i]
+		if c == '\\' && i + 1 < str.len && is_punct(str[i + 1]) {
+			i += 2
+			continue
+		}
+		if c == close {
+			t := str[s.pos + 1..i]
+			s.pos = i + 1
+			return unescape(t)
+		}
+		if open == int('(') && c == '(' {
+			return none
+		}
+		i++
+	}
+	return none
+}
+
+fn (into s &S) close_bracket() {
+	s.pos++
+	start := s.pos
+	if s.btop == -1 {
+		s.text_node("]")
+		return
+	}
+	if !s.brackets[s.btop].active {
+		s.text_node("]")
+		s.remove_bracket()
+		return
+	}
+	opener := s.btop
+	image := s.brackets[opener].image
+	mut matched := false
+	mut dest := ""
+	mut title := ""
+	if peek(s.subject, s.pos) == int('(') {
+		s.pos++
+		s.spnl()
+		if d := s.link_dest() {
+			dest = d
+			s.spnl()
+			// a title needs a space before it
+			if s.pos > 0 && (s.subject[s.pos - 1] == ' ' || s.subject[s.pos - 1] == '\n') {
+				if t := s.link_title() {
+					title = t
+				}
+			}
+			s.spnl()
+			if peek(s.subject, s.pos) == int(')') {
+				s.pos++
+				matched = true
+			}
+		}
+		if !matched {
+			s.pos = start
+		}
+	}
+	if !matched {
+		s.remove_bracket()
+		s.pos = start
+		s.text_node("]")
+		return
+	}
+	node := s.add_node(if image { IKind.Image } else { IKind.Link }, "")
+	s.ins[node].dest = dest
+	s.ins[node].title = title
+	onode := s.brackets[opener].node
+	mut t := s.ins[onode].next
+	for t != -1 {
+		nx := s.ins[t].next
+		s.unlink(t)
+		s.append(node, t)
+		t = nx
+	}
+	s.append(0, node)
+	s.process_emphasis(s.brackets[opener].prev_delim)
+	s.remove_bracket()
+	s.unlink(onode)
+	if !image {
+		mut b := s.btop
+		for b != -1 {
+			if !s.brackets[b].image {
+				s.brackets[b].active = false
+			}
+			b = s.brackets[b].prev
+		}
+	}
+}
+
+// <scheme:...> and <user@host>
+fn (into s &S) autolink() bool {
+	str := s.subject
+	start := s.pos
+	i := start + 1
+	// the scheme: a letter, then 1 to 31 of letters, digits, + . -, and a colon
+	if i < str.len && ((str[i] >= 'a' && str[i] <= 'z') || (str[i] >= 'A' && str[i] <= 'Z')) {
+		mut j := i + 1
+		for j < str.len && (is_alnum(str[j]) || str[j] == '+' || str[j] == '.' || str[j] == '-') {
+			j++
+		}
+		if j < str.len && str[j] == ':' && j - i >= 2 && j - i <= 32 {
+			mut k := j + 1
+			for k < str.len && str[k] != '>' && str[k] != '<' && str[k] > 32 {
+				k++
+			}
+			if k < str.len && str[k] == '>' {
+				d := str[i..k]
+				n := s.add_node(IKind.Link, "")
+				s.ins[n].dest = normalize_uri(d)
+				t := s.add_node(IKind.Text, d)
+				s.append(n, t)
+				s.append(0, n)
+				s.pos = k + 1
+				return true
+			}
+		}
+	}
+	// an email address
+	mut j := i
+	for j < str.len && (is_alnum(str[j]) || ".!#$%&'*+/=?^_`{|}~-".contains(string(str[j]))) {
+		j++
+	}
+	if j > i && j < str.len && str[j] == '@' {
+		mut k := j + 1
+		mut ok := false
+		for {
+			// a label: a letter or digit, then up to 61 of those and -, ending in a letter or digit
+			l0 := k
+			for k < str.len && (is_alnum(str[k]) || str[k] == '-') {
+				k++
+			}
+			if k == l0 || k - l0 > 63 || !is_alnum(str[l0]) || !is_alnum(str[k - 1]) {
+				ok = false
+				break
+			}
+			ok = true
+			if k < str.len && str[k] == '.' {
+				k++
+				continue
+			}
+			break
+		}
+		if ok && k < str.len && str[k] == '>' {
+			d := str[i..k]
+			n := s.add_node(IKind.Link, "")
+			s.ins[n].dest = "mailto:" + normalize_uri(d)
+			t := s.add_node(IKind.Text, d)
+			s.append(n, t)
+			s.append(0, n)
+			s.pos = k + 1
+			return true
+		}
+	}
+	return false
+}
+
+// ---- HTML -----------------------------------------------------------------
+
+pub fn escape_into(mut b list[u8], str string) {
+	for c in str {
+		match c {
+			'&' { b.extend("&amp;") }
+			'<' { b.extend("&lt;") }
+			'>' { b.extend("&gt;") }
+			'"' { b.extend("&quot;") }
+			else { b.push(c) }
+		}
+	}
+}
+
+// the text of a node's children without any tags: what an image's alt is
+fn plain_into(ins list[In], n int, mut b list[u8]) {
+	mut c := ins[n].first
+	for c != -1 {
+		k := ins[c].kind
+		if k == IKind.Text || k == IKind.Code {
+			escape_into(b, ins[c].text)
+		} else if k == IKind.Soft || k == IKind.Hard {
+			b.push('\n')
+		} else {
+			plain_into(ins, c, b)
+		}
+		c = ins[c].next
+	}
+}
+
+// the inlines of a node as HTML
+pub fn html_into(ins list[In], n int, mut b list[u8]) {
+	mut c := ins[n].first
+	for c != -1 {
+		match ins[c].kind {
+			Text {
+				escape_into(b, ins[c].text)
+			}
+			Soft {
+				b.push('\n')
+			}
+			Hard {
+				b.extend("<br />\n")
+			}
+			Code {
+				b.extend("<code>")
+				escape_into(b, ins[c].text)
+				b.extend("</code>")
+			}
+			Emph {
+				b.extend("<em>")
+				html_into(ins, c, b)
+				b.extend("</em>")
+			}
+			Strong {
+				b.extend("<strong>")
+				html_into(ins, c, b)
+				b.extend("</strong>")
+			}
+			Link {
+				b.extend("<a href=\"")
+				escape_into(b, ins[c].dest)
+				b.extend("\"")
+				if ins[c].title != "" {
+					b.extend(" title=\"")
+					escape_into(b, ins[c].title)
+					b.extend("\"")
+				}
+				b.extend(">")
+				html_into(ins, c, b)
+				b.extend("</a>")
+			}
+			Image {
+				b.extend("<img src=\"")
+				escape_into(b, ins[c].dest)
+				b.extend("\" alt=\"")
+				plain_into(ins, c, b)
+				b.extend("\"")
+				if ins[c].title != "" {
+					b.extend(" title=\"")
+					escape_into(b, ins[c].title)
+					b.extend("\"")
+				}
+				b.extend(" />")
+			}
+			Root {}
+		}
+		c = ins[c].next
+	}
+}

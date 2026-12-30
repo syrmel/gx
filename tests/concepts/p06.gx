@@ -1,0 +1,11 @@
+fn make(i int) string { return "w${i % 3}" }
+fn main() {
+	mut counts := map[string]int{}
+	for i in 0..7 {
+		pool {
+			w := make(i)
+			counts[w] = (counts.get(w) or { 0 }) + 1
+		}
+	}
+	println("${counts.len} ${counts["w0"]}")
+}

@@ -1,0 +1,2 @@
+type_fail.gx:13
+gxc: C.when.at is C.div_t in G: the C field is another type

@@ -1,0 +1,29 @@
+// rule 23: an interface holding a struct made in the pool that holds an older pointer
+// (the hole of 2026-11-10: accepted by 0.32.0, a use after free)
+struct Node {
+	name string
+}
+
+struct Wrap {
+	n &Node
+}
+
+interface Namer {
+	fn (into) set(i int)
+}
+
+fn (into w &Wrap) set(i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn main() {
+	mut node := &Node{name: "a"}
+	for i in 0..3 {
+		pool {
+			mut w := &Wrap{n: node}
+			mut x := Namer(w)
+			x.set(i)
+		}
+	}
+	println(node.name)
+}

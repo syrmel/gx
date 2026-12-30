@@ -1,0 +1,6 @@
+tests/check/list_conv_fail.gx:6:7: error: list(xs) takes one slice: a new list of its elements [E1121]
+tests/check/list_conv_fail.gx:9:12: error: list(xs) takes a slice, not int [E1122]
+tests/check/list_conv_fail.gx:13:8: error: cannot use []int as list[int] in argument to count [E1087]
+tests/check/list_conv_fail.gx:12:2: note: 'xs' grows: make it a list[int] (mut xs := list[int]{...})
+tests/check/list_conv_fail.gx:17:8: error: cannot use &[]int as list[int] in argument to count [E1087]
+tests/check/list_conv_fail.gx:16:2: note: 'xs' grows: make it a list[int] (mut xs := list[int]{...})

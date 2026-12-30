@@ -1,0 +1,17 @@
+// c40: a write is a write: clearing a field through a parameter without mut is refused by the types (E1270),
+// though nil is no memory; with mut, the parallel refuses it
+// expect: refused E1270
+struct N {
+	g ?&N
+	x int
+}
+
+fn clear(p &N, i int, n int) int {
+	p.g = none
+	return 0
+}
+
+fn main() {
+	mut a := &N{g: none, x: 0}
+	r := parallel(2, bind(clear, a))
+}

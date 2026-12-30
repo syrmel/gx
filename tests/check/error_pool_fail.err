@@ -1,0 +1,2 @@
+tests/check/error_pool_fail.gx:6:3: error: 'es' outlives this pool, but the value was made inside it; store lift(...) instead, a copy in the arena under the pool, kept until that is freed (sentence 2: nothing points at a home that dies sooner) [E2005]
+tests/check/error_pool_fail.gx:6:3: note: the value is in this pool (level 1), the place it is stored in is in the arena this function was entered with (level 0): a place must live at least as long as what is stored in it

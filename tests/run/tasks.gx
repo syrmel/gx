@@ -1,0 +1,129 @@
+// tasks: taskgroup, spawn, yield, sleep. The run queue is FIFO and timers fire
+// in deadline order, so the output is deterministic.
+
+struct Log {
+	lines list[string]
+}
+
+fn (into l &Log) add(keep s string) {
+	l.lines.push(lift(s))
+}
+
+struct Counter {
+	n int
+}
+
+fn (mut c &Counter) bump() {
+	c.n++
+}
+
+fn step(name string, n int, mut c &Counter) {
+	defer println("${name}: done")
+	for i in 0..n {
+		pool {
+			msg := "${name}: step ${i}"
+			yield() // the pool's arena stays this task's while others run
+			println(msg)
+		}
+		c.n++
+	}
+}
+
+fn nap(ms int, mut seen map[string]int) {
+	sleep(i64(ms)) or { return }
+	seen["${ms} ms"] = ms
+	println("woke after ${ms} ms")
+}
+
+fn first[T](xs []T, mut out map[int]T) {
+	out[0] = xs[0]
+}
+
+// a task that starts tasks of its own
+fn parent(mut c &Counter) {
+	taskgroup {
+		spawn c.bump()
+		spawn c.bump()
+	}
+	println("parent: children done, count ${c.n}")
+}
+
+fn depth(n int) int {
+	return if n == 0 { 0 } else { 1 + depth(n - 1) }
+}
+
+fn deep(mut out map[string]int) {
+	out["depth"] = depth(5000)
+}
+
+fn early(mut c &Counter) int {
+	taskgroup {
+		spawn c.bump()
+		return 7 // waits for the task first
+	}
+}
+
+fn main() {
+	mut c := Counter{n: 0}
+	taskgroup {
+		spawn step("a", 3, &c)
+		spawn step("b", 2, &c)
+		println("spawned a and b")
+	}
+	println("count ${c.n}")
+
+	mut seen := map[string]int{}
+	taskgroup {
+		spawn nap(30, seen)
+		spawn nap(10, seen)
+		spawn nap(20, seen)
+	}
+	for k, v in seen {
+		println("${k}: ${v}")
+	}
+
+	taskgroup {
+		spawn parent(&c)
+		spawn c.bump()
+	}
+	println("count ${c.n}")
+
+	mut firsts := map[int]string{}
+	taskgroup {
+		spawn first(["x", "y"], firsts)
+	}
+	println("first ${firsts[0]}")
+
+	for round in 0..3 {
+		taskgroup {
+			spawn c.bump()
+			if round == 1 {
+				break // waits, then leaves the loop
+			}
+		}
+		println("round ${round}")
+	}
+	println("count ${c.n} early ${early(&c)} count ${c.n}")
+
+	// many tasks: stacks are reused
+	mut many := Counter{n: 0}
+	taskgroup {
+		for i in 0..10000 {
+			spawn many.bump()
+		}
+	}
+	println("many ${many.n}")
+
+	mut out := map[string]int{}
+	taskgroup {
+		spawn deep(out)
+	}
+	println("depth ${out["depth"]}")
+
+	mut log := Log{lines: list[string]{}}
+	log.add("kept")
+	println("${log.lines.len} ${log.lines[0]}")
+	sleep(1) or {}
+	yield()
+	println("end")
+}

@@ -1,0 +1,13 @@
+eval 1
+index 1
+index 3
+eval 2
+v 1,lit,a,v 2
+index 0
+eval 3
+v 3
+index 1
+index 0
+eval 4
+102 grown v 4
+2 1

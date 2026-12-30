@@ -1,0 +1,13 @@
+// s.replace(old, new) (every occurrence, left to right) and s.last_index(sub)
+fn main() {
+	println("a-b-c".replace("-", "+"))
+	println("aaaa".replace("aa", "b"))
+	println("no match".replace("xyz", "!"))
+	println("[${"xx".replace("x", "")}]")
+	println("path/to/file.gx".replace("/", " / "))
+	i := "a/b/c".last_index("/") or { 99 }
+	j := "abc".last_index("abcd") or { 99 }
+	k := "abcabc".last_index("abc") or { 99 }
+	l := "abc".last_index("") or { 99 }
+	println("${i} ${j} ${k} ${l}")
+}

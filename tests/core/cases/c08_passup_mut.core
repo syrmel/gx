@@ -1,0 +1,13 @@
+# a store through a parameter that is not mut
+# expect: refused
+# fault-under: passup-mut
+fn put(keep q &N, p &N) {
+    p.g = q
+}
+fn main() {
+    let outer = new N{}
+    pool {
+        let a = new N{}
+        put(a, outer)
+    }
+}

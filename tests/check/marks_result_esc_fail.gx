@@ -1,0 +1,14 @@
+// a result is as local as the arguments its type says
+// it may come from, whichever function a value of the type holds
+struct N { n int }
+struct Keep { p &N }
+fn copy_of(p &N) &N { return &N{n: p.n} }
+fn local_via(into k &Keep, keep f fn(&N) &N) {
+	mut x := N{n: 1}
+	k.p = f(&x)                                          // refused: the result may be &x
+}
+fn main() {
+	mut k := &Keep{p: &N{n: 0}}
+	local_via(k, copy_of)
+	println("${k.p.n}")
+}

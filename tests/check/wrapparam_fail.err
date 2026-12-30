@@ -1,0 +1,1 @@
+tests/check/wrapparam_fail.gx:1:8: error: !T types are only allowed as function return types [E1028]

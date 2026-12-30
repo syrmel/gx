@@ -1,0 +1,18 @@
+// dx: an interface value given to you can be called, its type says what it writes
+interface Sink {
+	fn (mut) put(keep s string)
+}
+struct Box { names list[string] }
+fn (mut b &Box) put(keep s string) {
+	b.names.push(s)
+}
+fn fill(k Sink) {
+	k.put("a")
+	k.put("b")
+}
+fn main() {
+	mut b := &Box{names: list[string]{}}
+	fill(b)
+	println("${b.names.len}")
+}
+// out: 2

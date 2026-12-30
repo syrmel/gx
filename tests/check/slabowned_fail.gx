@@ -1,0 +1,11 @@
+// fields a slab owns (strings, slices) can't be written in place
+struct P {
+	x int
+	name string
+}
+fn main() {
+	mut s := slab[P]()
+	id := s.add(P{x: 1, name: "a"})
+	s[id].x = 2 // fine: an int
+	s[id].name = "b"
+}

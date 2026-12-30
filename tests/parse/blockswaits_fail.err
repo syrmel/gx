@@ -1,0 +1,1 @@
+tests/parse/blockswaits_fail.gx:3:1: error: a fn C. can't be both blocks (it runs on another thread) and waits (it calls the scheduler) [E0078]

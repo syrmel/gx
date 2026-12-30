@@ -1,0 +1,9 @@
+tests/core/cover.gx: byvalue: struct values
+tests/core/cover.gx: core: -
+tests/core/cover.gx: main: -
+tests/core/cover.gx: owners: cells, maps, slabs
+tests/core/cover.gx: strings: -
+tests/core/cover.gx: surface: -
+tests/core/cover.gx: tasks: channels, errors, waits
+tests/core/cover.gx: text: -
+tests/core/cover.gx: view: slices and views

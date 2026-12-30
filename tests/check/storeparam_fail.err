@@ -1,0 +1,2 @@
+tests/check/storeparam_fail.gx:13:12: error: put stores data it makes through b (into), and 'outer' is from outside the pool: that data, made in the pool, would outlive it (sentence 2; keep such state in a cell or map, or call it outside the pool, which keeps what the pool would have freed) [E2011]
+tests/check/storeparam_fail.gx:13:12: note: the value is in this pool (level 1), the place it is stored in is in the arena this function was entered with (level 0): a place must live at least as long as what is stored in it

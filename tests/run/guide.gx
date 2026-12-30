@@ -1,0 +1,30 @@
+struct Stats {
+	digits int
+	others int
+	sum int
+}
+
+fn digit(c u8) ?int {
+	if c < '0' || c > '9' {
+		return none
+	}
+	return int(c - '0')
+}
+
+fn scan(s string) Stats {
+	mut st := Stats{digits: 0, others: 0, sum: 0}
+	for i in 0..s.len {
+		d := digit(s[i]) or {
+			st.others++
+			continue
+		}
+		st.digits++
+		st.sum += d
+	}
+	return st
+}
+
+fn main() {
+	st := scan("h4p73n 2026")
+	println("digits=${st.digits} others=${st.others} sum=${st.sum}")
+}

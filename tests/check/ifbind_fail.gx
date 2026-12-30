@@ -1,0 +1,33 @@
+// if v := e: e must be an option (a result is handled first); v is new
+// (no shadowing) and exists only in the first block
+
+fn f() !int {
+	return 1
+}
+
+fn number() {
+	if v := 3 {
+		println("${v}")
+	}
+}
+
+fn result() {
+	if v := f() or { 0 } {
+		println("${v}")
+	}
+}
+
+fn hides() {
+	v := 1
+	if v := ?int(2) {
+	}
+}
+
+fn scope() {
+	if w := ?int(2) {
+	}
+	println("${w}")
+}
+
+fn main() {
+}

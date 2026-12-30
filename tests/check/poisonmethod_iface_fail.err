@@ -1,0 +1,1 @@
+tests/check/poisonmethod_iface_fail.gx:2:18: error: unknown type 'Nope' [E1101]

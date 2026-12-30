@@ -1,0 +1,7 @@
+fn f() {
+	mut outer := ""
+	pool {
+		s := "a" + "b"
+		outer = s
+	}
+}

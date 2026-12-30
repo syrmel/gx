@@ -1,0 +1,46 @@
+// stage B: function types and interface methods carry the marks; a reader
+// stands in for a writer, never a writer for a reader
+struct Cfg { n int }
+
+fn peek(c &Cfg) int { return c.n }
+fn poke(mut c &Cfg) int {
+	c.n++
+	return c.n
+}
+
+interface Viewer { fn view() int }           // only reads its receiver
+interface Bumper { fn (mut) bump() }         // may write it
+interface Taker { fn take(c &Cfg) int }      // reads its argument
+
+fn (mut c &Cfg) view() int {                 // writes its receiver: no Viewer
+	c.n++
+	return c.n
+}
+fn (mut c &Cfg) bump() { c.n++ }
+fn (c &Cfg) take(mut d &Cfg) int {           // writes its argument: no Taker
+	d.n++
+	return d.n
+}
+
+fn use_reader(f fn(&Cfg) int, c &Cfg) int { return f(c) }
+fn use_writer(f fn(mut &Cfg) int, mut c &Cfg) int { return f(c) }
+fn call_ctx(f fn (mut)() int) int { return f() }            // fine: its type says it writes
+fn call_reader_ctx(f fn() int) int { return f() }           // fine: it only reads
+fn bumps(b Bumper) { b.bump() }                             // fine: its type says it writes
+fn mutbumps(mut b Bumper) { b.bump() }                      // fine (mut isn't needed)
+
+fn main() {
+	mut c := &Cfg{n: 0}
+	println("${use_reader(peek, c)}")                          // fine
+	println("${use_reader(poke, c)}")                          // refused: poke writes its parameter
+	println("${use_writer(peek, c)} ${use_writer(poke, c)}")   // fine: a reader stands in for a writer
+	mut g := bind(poke, c)                                     // writes what it is bound to: fn (mut)() int
+	println("${call_reader_ctx(g)}")                           // refused
+	h := bind(peek, c)
+	println("${call_reader_ctx(h)} ${call_ctx(h)}")            // fine both
+	v := Viewer(c)                                             // refused: view writes its receiver
+	t := Taker(c)                                              // refused: take writes its argument
+	mutbumps(c)
+	ro := &Cfg{n: 1}
+	println("${use_writer(peek, ro)}")                         // refused: a writer's argument, read-only
+}

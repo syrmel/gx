@@ -1,0 +1,1 @@
+tests/check/unhandled_fail.gx:5:7: error: unhandled result from f: use or { } or ? [E1237]

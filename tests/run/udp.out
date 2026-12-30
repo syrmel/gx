@@ -1,0 +1,31 @@
+got hello from loopback: true, port true
+echo: hello
+largest: 65507 bytes, equal true
+limit 5: fails: TooLarge
+next: after
+limit 5, 5 bytes: got 5 bytes
+limit 5, 6 bytes: fails: TooLarge
+limit 6, next: got 6 bytes
+first c reads: friend
+empty: 0 bytes
+silence: fails: TimedOut, timed_out true
+stays: fails: TimedOut
+set again: got 5 bytes, timed_out false
+silence again: fails: TimedOut, timed_out true
+connected send_to: Invalid
+unconnected send: Invalid
+limit 0: fails: Invalid
+open false false
+stale recv: fails: Broken
+stale send_to: Broken
+1.2.3.4:53
+[::1]:53
+refused (Invalid)
+unix:/dev/log
+refused (Invalid)
+refused (Invalid)
+refused (Invalid)
+refused (Invalid)
+refused (Invalid)
+refused (Invalid)
+refused (Invalid)

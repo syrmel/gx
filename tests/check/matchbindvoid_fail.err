@@ -1,0 +1,1 @@
+tests/check/matchbindvoid_fail.gx:4:5: error: E.B has no fields to bind [E1286]

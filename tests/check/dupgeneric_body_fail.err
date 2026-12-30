@@ -1,0 +1,1 @@
+tests/check/dupgeneric_body_fail.gx:1:32: error: undefined: Nope [E1105]

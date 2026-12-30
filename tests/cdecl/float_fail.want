@@ -1,0 +1,2 @@
+float_fail.gx:7
+gxc: C.point.x is int in G: the C field is floating point

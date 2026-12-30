@@ -1,0 +1,1 @@
+tests/parse/forin_fail.gx:2:6: error: for-in loop variable must be a name [E0040]

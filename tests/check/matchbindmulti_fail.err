@@ -1,0 +1,1 @@
+tests/check/matchbindmulti_fail.gx:4:5: error: a binding needs an arm of its own: A(a) { ... } [E1287]

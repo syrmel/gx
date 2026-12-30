@@ -1,0 +1,22 @@
+// the handler keeps the value, which lies in the line being parsed
+// (ini_bugs.c, BUG=2)
+struct Config {
+	values list[string]
+}
+
+fn handle(mut cfg &Config, keep value string) {
+	cfg.values.push(value)
+}
+
+fn main() {
+	mut cfg := &Config{values: list[string]{}}
+	for i in 0..3 {
+		pool {
+			line := "k=value${i}"
+			handle(cfg, line[2..]) // BUG
+		}
+	}
+	for v in cfg.values {
+		println(v)
+	}
+}

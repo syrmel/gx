@@ -1,0 +1,2 @@
+tests/check/older_loop_fail.gx:22:10: error: deep stores data it makes through w (into), and 'ws' is from outside the pool: that data, made in the pool, would outlive it (sentence 2; keep such state in a cell or map, or call it outside the pool, which keeps what the pool would have freed) [E2011]
+tests/check/older_loop_fail.gx:22:10: note: the value is in this pool (level 1), the place it is stored in is in memory that may be older than any pool here: a place must live at least as long as what is stored in it

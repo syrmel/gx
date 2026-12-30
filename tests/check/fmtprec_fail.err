@@ -1,0 +1,1 @@
+tests/check/fmtprec_fail.gx:3:13: error: a precision (.2) needs a float or a decimal, got int [E1231]

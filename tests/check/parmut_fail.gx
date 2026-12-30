@@ -1,0 +1,9 @@
+fn w(mut xs []int, i int, n int) int {
+	xs[0] = i
+	return 0
+}
+
+fn main() {
+	mut a := [1, 2]
+	r := parallel(2, bind(w, a))
+}

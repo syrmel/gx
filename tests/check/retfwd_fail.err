@@ -1,0 +1,1 @@
+tests/check/retfwd_fail.gx:3:9: error: cannot return !int from a function returning ?int; handle it with ? or or { } [E1297]

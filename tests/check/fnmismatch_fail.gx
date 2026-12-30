@@ -1,0 +1,5 @@
+fn neg(x i32) i32 { return -x }
+fn twice(f fn(int) int, x int) int { return f(f(x)) }
+fn main() {
+	n := twice(neg, 1)
+}

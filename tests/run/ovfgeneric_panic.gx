@@ -1,0 +1,12 @@
+fn sum[T: number](xs []T) T {
+	mut t := xs[0]
+	for x in xs[1..] {
+		t += x
+	}
+	return t
+}
+
+fn main() {
+	println("${sum([u8(200), 55])}")
+	println("${sum([u8(200), 56])}")
+}

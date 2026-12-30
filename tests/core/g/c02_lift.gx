@@ -1,0 +1,14 @@
+// c02: lift copies it out: accepted (G lifts strings and slices, not pointers: the core lifts objects)
+// expect: ok
+struct S {
+	s string
+}
+
+fn main() {
+	mut outer := &S{s: "old"}
+	pool {
+		mut t := "made ${1 + 1} in the pool"
+		outer.s = lift(t)
+	}
+	println(outer.s)
+}

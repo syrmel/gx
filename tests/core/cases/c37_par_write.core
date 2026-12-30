@@ -1,0 +1,10 @@
+# rule 10: the workers of a parallel share what it is given, and one that may write through it is refused
+# expect: refused
+# fault-under: par
+fn bump(mut p &N) {
+    p.x = 1
+}
+fn main() {
+    let a = new N{}
+    parallel bump(a)
+}

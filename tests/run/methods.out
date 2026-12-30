@@ -1,0 +1,15 @@
+sum 3 7
+moved 11,22
+chain 198
+via ptr 35 12
+reset 0,0
+pts 2 14
+1 2: 2 entries
+arg c (n=2)
+3: 3 entries
+error: invalid number 'x'
+n=43
+before defer n=43
+after defer n=44
+last deferred
+mangle 1 2

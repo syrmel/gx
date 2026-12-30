@@ -1,0 +1,38 @@
+import "lib/io.gx"
+import "lib/os.gx"
+
+fn main() {
+	line := "  backup  0 2 * * *  "
+	t := line.trim()
+	println("[${t}]")
+	f := t.fields()
+	println("fields=${f.len} first=${f[0]} last=${f[f.len - 1]}")
+	parts := "a,b,,c".split(",")
+	println("parts=${parts.len} third=[${parts[2]}]")
+	println("contains=${t.contains("0 2")} starts=${t.starts_with("back")} ends=${t.ends_with("*")}")
+	i := t.index("0") or { 999 }
+	j := t.index("zz") or { 999 }
+	println("index=${i} missing=${j}")
+	n := "-42".parse_int() or { 0 }
+	m := "12x".parse_int() or {
+		println("error: " + err.msg)
+		-1
+	}
+	big := "9223372036854775808".parse_int() or {
+		println("error: " + err.msg)
+		0
+	}
+	println("n=${n} m=${m} big=${big}")
+	text := io.read_file("tests/run/strlib.txt") or {
+		println("read failed: " + err.msg)
+		""
+	}
+	lines := text.trim().split("\n")
+	println("lines=${lines.len} second=${lines[1]}")
+	missing := io.read_file("tests/run/no-such-file") or { "missing" }
+	println(missing)
+	a := os.args()
+	println("args=${a.len} first=${a[1]} last=${a[a.len - 1]}")
+	exit(0)
+	println("not reached")
+}

@@ -1,0 +1,16 @@
+tests/check/marks_fail.gx:4:17: error: cannot write through read-only &Cfg [E1270]
+tests/check/marks_fail.gx:4:7: note: 'c' isn't mut, so it is read-only: declare it `mut c &Cfg` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_fail.gx:5:19: error: cannot write through read-only []int; copy it with .clone() to change it [E1271]
+tests/check/marks_fail.gx:5:7: note: 'xs' isn't mut, so it is read-only: declare it `mut xs []int` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_fail.gx:6:16: error: cannot write through read-only []int; copy it with .clone() to change it [E1271]
+tests/check/marks_fail.gx:6:7: note: 'c' isn't mut, so it is read-only: declare it `mut c Cfg` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_fail.gx:7:27: error: cannot write through read-only map[string]int [E1270]
+tests/check/marks_fail.gx:7:7: note: 'm' isn't mut, so it is read-only: declare it `mut m map[string]int` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_fail.gx:8:20: error: cannot write through read-only &Cfg [E1270]
+tests/check/marks_fail.gx:8:5: note: 'r' isn't mut, so it is read-only: declare it `mut r &Cfg` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_fail.gx:9:22: error: cannot use read-only &Cfg as &Cfg in argument to poke: what is read-only can't be given where it may be written [E1086]
+tests/check/marks_fail.gx:9:7: note: 'c' isn't mut, so it is read-only: declare it `mut c &Cfg` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_fail.gx:11:23: error: push() would change []int, which is reached through read-only list[int] [E1092]
+tests/check/marks_fail.gx:11:7: note: 'xs' isn't mut, so it is read-only: declare it `mut xs list[int]` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_fail.gx:13:33: error: cannot use read-only &Cfg as &Cfg in argument to bind: what is read-only can't be given where it may be written [E1086]
+tests/check/marks_fail.gx:13:7: note: 'c' isn't mut, so it is read-only: declare it `mut c &Cfg` to write through it or hand it to a writer (gx fix writes it)

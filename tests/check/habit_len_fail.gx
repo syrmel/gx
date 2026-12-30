@@ -1,0 +1,4 @@
+fn main() {
+	xs := []int{1, 2}
+	print(len(xs))
+}

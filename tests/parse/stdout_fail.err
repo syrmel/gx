@@ -1,0 +1,1 @@
+tests/parse/stdout_fail.gx:1:1: error: #stdout takes full, line or none, not 'loud' [E0047]

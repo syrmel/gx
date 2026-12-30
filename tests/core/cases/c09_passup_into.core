@@ -1,0 +1,10 @@
+# a value made here stored through a parameter that is only mut
+# expect: refused
+# fault-under: passup-into
+fn mk(mut p &N) {
+    p.g = new N{}
+}
+fn main() {
+    let outer = new N{}
+    pool { mk(outer) }
+}

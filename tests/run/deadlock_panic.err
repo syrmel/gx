@@ -1,0 +1,1 @@
+tests/run/deadlock_panic.gx:3: panic: every task is waiting: deadlock

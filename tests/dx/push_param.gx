@@ -1,0 +1,9 @@
+// dx: a push the caller can't see doesn't compile ([]T is a view)
+fn add(mut xs []int, v int) {
+	xs.push(v) // want error
+}
+fn main() {
+	mut a := [0]
+	add(a, 1)
+	println("${a.len}")
+}

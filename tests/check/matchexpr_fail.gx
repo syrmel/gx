@@ -1,0 +1,44 @@
+// match as an expression: one expression per arm, of one type (a none arm
+// makes it ?T); exhaustive as the statement is; arms can't leave yet
+
+enum K {
+	A
+	B
+}
+
+fn types(k K) int {
+	return match k {
+		A { 1 }
+		B { "two" }
+	}
+}
+
+fn cover(k K) int {
+	return match k {
+		A { 1 }
+	}
+}
+
+fn noelse(n int) int {
+	return match n {
+		1 { 10 }
+		2 { 20 }
+	}
+}
+
+fn novalue(k K) int {
+	return match k {
+		A { println("a") }
+		B { 2 }
+	}
+}
+
+fn onlynone(k K) ?int {
+	return match k {
+		A { none }
+		B { none }
+	}
+}
+
+fn main() {
+}

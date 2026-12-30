@@ -1,0 +1,10 @@
+port 0 picks one: true
+listen 70000: true
+listen_shared -1: true
+listen_udp 65536: true
+listen_udp_shared -1: true
+connect 70000: true
+connect_for -1: true
+dial_udp 70000: true
+send_to 70000: true
+send_to -1: true

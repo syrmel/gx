@@ -1,0 +1,17 @@
+// a function stores a pool pointer through an outer one
+struct B {
+	n int
+	next ?&B
+}
+
+fn link(mut b &B, keep mut n &B) {
+	b.next = n
+}
+
+fn main() {
+	mut outer := &B{n: 1, next: none}
+	pool {
+		link(outer, &B{n: 2, next: none})
+	}
+	println("${outer.n}")
+}

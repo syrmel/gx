@@ -1,0 +1,10 @@
+# a view used before the list grows is no break; an element of the list changed in place is not a change of its length
+# expect: ok
+fn main() {
+    let c = new L_N{e=new N{}}
+    let v = view(c)
+    v.e = new N{}
+    let z = v.e
+    c.add(new N{})
+    c.e = new N{}
+}

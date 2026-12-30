@@ -1,0 +1,80 @@
+// lib/proc: supervise restarts crashed workers, gives up on a crash storm,
+// and stops its workers on SIGTERM (SIGKILL for one that ignores it).
+import "lib/proc.gx"
+
+#include <stdio.h>
+#include <unistd.h>
+
+C {
+	/* a file the workers share (one open file description, so one offset): each
+	 * start writes a byte, and the offset after is the number of starts */
+	static int tfd = -1;
+	static int64_t t_reset(void)
+	{
+		FILE *f = tmpfile();
+
+		if (!f)
+			return -1;
+		tfd = dup(fileno(f));
+		fclose(f);
+		return 0;
+	}
+	static int64_t t_start(void)
+	{
+		(void)!write(tfd, "x", 1);
+		return lseek(tfd, 0, SEEK_CUR);
+	}
+	static int64_t t_starts(void) { return lseek(tfd, 0, SEEK_END); }
+}
+
+fn C.t_reset() i64
+fn C.t_start() i64
+fn C.t_starts() i64
+fn C.usleep(us u32) i32
+fn C.getppid() i32
+
+// panics on its first two starts
+fn flaky(i int) {
+	n := C.t_start()
+	if n <= 2 {
+		panic("start ${n} fails")
+	}
+}
+
+fn always(i int) {
+	C.t_start()
+	panic("always")
+}
+
+// asks to be stopped, then waits for it (worker 1 ignores SIGTERM)
+fn stopper(i int) {
+	C.t_start()
+	if i == 1 {
+		proc.ignore(proc.SIGTERM)
+	} else {
+		proc.kill(int(C.getppid()), proc.SIGTERM) or {}
+	}
+	for {
+		C.usleep(50000)
+	}
+}
+
+fn main() {
+	mut p := proc.defaults()
+	p.backoff = 10
+	p.max_backoff = 40
+
+	C.t_reset()
+	proc.supervise(1, p, flaky) or { println("flaky: ${err.msg}") }
+	println("flaky: started ${C.t_starts()} times")
+
+	C.t_reset()
+	p.restarts = 2
+	proc.supervise(1, p, always) or { println(err.msg) }
+	println("always: started ${C.t_starts()} times")
+
+	C.t_reset()
+	p.grace = 200
+	proc.supervise(2, p, stopper) or { println("stopper: ${err.msg}") }
+	println("stopper: stopped")
+}

@@ -1,0 +1,1 @@
+tests/check/list_assign_fail.gx:3:2: error: a list's elements are changed by its methods, not replaced by a view: clear() and extend(xs), or assign a new list to l [E1320]

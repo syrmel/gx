@@ -1,0 +1,19 @@
+import "lib/shapes.gx"
+import u "./lib/../lib/util.gx"   // the same module as shapes' util, named u here
+
+fn sq(s string) string { return s + s } // and a third sq
+
+fn main() {
+	all := [shapes.Shape.Circle{r: 1.0}, shapes.unit(), shapes.Shape.Dot]
+	for s in all {
+		println("${s.area():.3}")
+	}
+	p := u.Point{x: 3.0, y: 4.0}
+	q := shapes.Point{label: "here"}
+	println("${p.norm():.1} ${q.label} ${shapes.sq(7)} ${u.sq(1.5)} ${sq("ab")} ${u.PI:.2}")
+	d := shapes.Shape.Dot
+	println("${d == shapes.Shape.Dot} ${all[0] == all[1]}")
+	mut by := map[string]shapes.Shape{}
+	by["c"] = all[0]
+	println("${by["c"].area():.2}")
+}

@@ -1,0 +1,6 @@
+(root
+  (fn f ((o (? int))) int (block
+    (if v := o (block
+      (return v)) (if w := o (block
+      (return w)) nil))
+    (return 0))))

@@ -1,0 +1,1 @@
+tests/check/nonecmp_fail.gx:2:9: error: only options (?T) can be compared with none, not int [E1068]

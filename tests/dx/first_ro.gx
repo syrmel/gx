@@ -1,0 +1,11 @@
+// dx: ... and read-only when what you gave was read-only
+struct N { n int }
+fn first(xs []&N) &N {
+	return xs[0]
+}
+fn main() {
+	mut ns := [&N{n: 1}]
+	ro := ns.clone()
+	first(ro).n = 3 // want error
+	println("${ns[0].n}")
+}

@@ -1,0 +1,2 @@
+sign_fail.gx:9
+gxc: C.buf.len is int in G: the C field is unsigned

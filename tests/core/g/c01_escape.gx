@@ -1,0 +1,17 @@
+// c01: a pool value stored in an outer one (the model: refused, faults without J)
+// expect: refused E2004
+struct N {
+	g ?&N
+	x int
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		mut a := &N{g: none, x: 1}
+		outer.g = a
+	}
+	if p := outer.g {
+		println("${p.x}")
+	}
+}

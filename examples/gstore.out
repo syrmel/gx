@@ -1,0 +1,6 @@
+even-hours: count=2 first=2026-01-01T00:30 last=2026-01-01T02:30
+first-or-sunday: count=1 first=2026-01-01T00:45 last=2026-01-01T00:45
+first-or-thursday: count=1 first=2026-01-01T00:00 last=2026-01-01T00:00
+nightly backup: count=1 first=2026-01-01T01:00 last=2026-01-01T01:00
+thursday-or-2nd: count=1 first=2026-01-01T00:15 last=2026-01-01T00:15
+tick: count=11 first=2026-01-01T00:00 last=2026-01-01T02:30

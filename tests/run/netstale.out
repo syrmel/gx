@@ -1,0 +1,5 @@
+line: first
+old: open false, ready false, line none, rest ""
+line: second
+closed: open false
+writer: write: connection closed

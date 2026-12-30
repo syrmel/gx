@@ -1,0 +1,1 @@
+tests/check/cstructdup_fail.gx:2:1: error: C.tm declared twice [E1401]

@@ -1,0 +1,45 @@
+// an interface method may be named like a C keyword or like the table's own field
+interface Visitor {
+	fn (mut) inline(n int)
+	fn (mut) register(n int)
+	fn (mut) static(n int)
+	fn (mut) byval(n int)
+	fn int_(n int)
+}
+
+struct Sum {
+	total int
+}
+
+fn (mut s &Sum) inline(n int) {
+	s.total += n
+}
+
+fn (mut s &Sum) register(n int) {
+	s.total += n * 10
+}
+
+fn (mut s &Sum) static(n int) {
+	s.total += n * 100
+}
+
+fn (mut s &Sum) byval(n int) {
+	s.total += n * 1000
+}
+
+fn (s &Sum) int_(n int) {
+	println("int_ ${n} ${s.total}")
+}
+
+fn drive(v Visitor) {
+	v.inline(1)
+	v.register(1)
+	v.static(1)
+	v.byval(1)
+	v.int_(0)
+}
+
+fn main() {
+	mut s := &Sum{total: 0}
+	drive(s)
+}

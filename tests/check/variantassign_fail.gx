@@ -1,0 +1,4 @@
+enum E { A { x int }; B; C }
+fn f() {
+	E.B = E.C
+}

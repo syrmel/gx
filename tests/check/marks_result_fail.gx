@@ -1,0 +1,73 @@
+// a result is what you gave it, as you gave it.
+// Returning needs no mark; a result is read-only where an argument its type
+// says it may come from is (one error per function)
+struct N { n int }
+struct Row { n int; xs []int }
+const TAB = [1, 2]
+
+fn first(xs []&N) &N { return xs[0] }                    // fine
+fn row(rs []Row) Row { return rs[0] }                    // fine: given back as given
+fn table() []int { return TAB }                          // refused: a table is read-only by nature
+fn find(xs []&N) ?&N { return xs[0] }
+fn get(xs []&N) !&N { return xs[0] }
+
+fn writes(ns []&N) {
+	first(ns).n = 1                                      // refused: ns is read-only here
+}
+fn copies(rs []Row) {
+	mut r := row(rs)                                     // refused: a copy could write rs's slices
+	r.n = 1
+}
+fn unwraps(ns []&N) {
+	p := find(ns) or { return }
+	p.n = 2                                              // refused
+}
+fn props(ns []&N) ! {
+	mut p := get(ns)?
+	p.n = 3                                              // refused
+}
+fn reads(ns []&N, rs []Row) int {
+	return first(ns).n + row(rs).xs.len                  // fine: read in place
+}
+struct L { head &N; ns []&N; rows []Row }
+fn (l &L) top() &N { return l.head }                     // fine: the receiver's part
+fn (l &L) named() &N {
+	h := l.head
+	return h                                             // fine: a name for part of l
+}
+fn looped(l &L) &N {
+	for x in l.ns {
+		return x                                         // fine: a loop's element
+	}
+	return l.ns[0]
+}
+fn sliced(l &L) []&N { return l.ns[1..] }                // fine
+fn deref(p &&N) &N { return *p }                         // fine
+fn pick[T](xs []T) T { return xs[0] }
+fn via(f fn([]&N) &N, ns []&N) int {
+	f(ns).n = 4                                          // refused: through a function type too
+	return 0
+}
+fn generic(ns []&N) {
+	pick(ns).n = 5                                       // refused: a generic's result too
+}
+fn method(l &L) {
+	l.top().n = 6                                        // refused: l is read-only here
+}
+fn total(ns []&N) int { return ns.len }
+fn lit() int {
+	n := &N{n: 1}
+	return total([n])                                    // fine: a read-only element for a read-only slice
+}
+fn (mut r Row) poke() { r.xs[0] = 1 }
+fn pokes(rs []Row) {
+	row(rs).poke()                                       // refused: a copy of a read-only result shares rs's slice
+}
+fn main() {
+	mut ns := [&N{n: 0}]
+	writes(ns)
+	mut l := &L{head: ns[0], ns: ns, rows: []Row{}}
+	l.top().n = 7                                        // fine: l is writable
+	mut hp := l.head
+	println("${reads(ns, [Row{n: 1, xs: [1]}])} ${table().len} ${l.named().n} ${looped(l).n} ${sliced(l).len} ${deref(&hp).n} ${via(first, ns)}")
+}

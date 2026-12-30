@@ -1,0 +1,18 @@
+// c75: what a loop copies out of a name for an entry outlives the loop and the entry
+// expect: ok
+
+fn id(s string) string {
+	return s
+}
+
+fn main() {
+	mut o := map[int]string{0: "a"}
+	mut y := "z"
+	for i in 0..3 {
+		x := o[0]
+		y = id(x)
+	}
+	o[0] = "q"
+	o[1] = y
+	println(o[1])
+}

@@ -1,0 +1,6 @@
+fn gbad[T](x T, y Nope) T { return x }
+fn main() {
+	a := gbad[int](1, 2)
+	b := gbad[f64](1.5, 2)
+	c := gbad[int](3, 2)
+}

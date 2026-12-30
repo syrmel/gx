@@ -1,0 +1,1 @@
+tests/check/deferlet_fail.gx:2:2: error: defer takes a statement or a block, not a declaration [E1330]

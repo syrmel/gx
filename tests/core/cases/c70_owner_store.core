@@ -1,0 +1,11 @@
+# an owner copies what is stored in it, so a string made in a pool may go into an outer owner without lift (3.20; gxc: SPEC 9.4)
+# expect: ok
+# fault-under: owner-nocopy-store
+fn main() {
+    let o = new P_Str{}
+    pool {
+        let a = fresh()
+        o.add(a)
+    }
+    let r = o[1]
+}

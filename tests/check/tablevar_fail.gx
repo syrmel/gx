@@ -1,0 +1,5 @@
+fn n() int {
+	return 1
+}
+
+const T = [1, n()]

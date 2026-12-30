@@ -1,0 +1,1 @@
+tests/check/nullderef_fail.gx:5:9: error: ?read-only &P may be none; unwrap it with or { } first [E1143]

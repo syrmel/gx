@@ -1,0 +1,7 @@
+// cksum: compute and check CRC and other checksums (GNU coreutils' options; lib/hash).
+#stdout full
+import "digest.gx"
+
+fn main() int {
+	return digest.run("")
+}

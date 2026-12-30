@@ -1,0 +1,104 @@
+// Small values held inside interface values: a T (not only a &T) becomes
+// interface I when every method I asks for is declared on T itself (so a
+// copy is never observed) and T is at most two words of numbers and bools,
+// as handles are (io.File, net.Conn). The copy is the value's: stored in
+// fields and slices, made in a pool and kept after it, with no allocation.
+import "lib/io.gx"
+
+interface Sink {
+	fn write(s string) !
+}
+
+interface Shape {
+	fn (mut) area() int
+	fn name() string
+}
+
+struct Sq {
+	s int
+}
+
+fn (q Sq) area() int {
+	return q.s * q.s
+}
+
+fn (q Sq) name() string {
+	return "square"
+}
+
+struct Rect {
+	w i32
+	h i32
+	id u64
+}
+
+fn (r Rect) area() int {
+	return int(r.w) * int(r.h)
+}
+
+fn (r Rect) name() string {
+	return "rect ${r.id}"
+}
+
+// a pointer method type alongside, in the same slice
+struct Grower {
+	n int
+}
+
+fn (mut g &Grower) area() int {
+	g.n++
+	return g.n
+}
+
+fn (g &Grower) name() string {
+	return "grower"
+}
+
+struct Log {
+	out Sink
+	shapes list[Shape]
+}
+
+fn total(mut xs []Shape) int {
+	mut t := 0
+	for mut x in xs {
+		t += x.area()
+	}
+	return t
+}
+
+fn made_in_pool() Shape {
+	mut s := Shape(Sq{s: 0})
+	pool {
+		big := Sq{s: 9}
+		s = big // a copy: nothing of the pool's
+	}
+	return s
+}
+
+fn main() {
+	// a handle by value: stdout as a Sink, stored in a struct
+	mut lg := &Log{out: io.stdout(), shapes: list[Shape]{}}
+	lg.out.write("through a File held inside\n") or {}
+	// values and pointers in one slice
+	lg.shapes.push(Sq{s: 3})
+	lg.shapes.push(Rect{w: 2, h: 5, id: 7})
+	mut g := &Grower{n: 0}
+	lg.shapes.push(g)
+	for mut x in lg.shapes {
+		println("${x.name()}: ${x.area()}")
+	}
+	println("total ${total(lg.shapes)}")
+	// a copy: changing the original after doesn't change what was converted
+	mut q := Sq{s: 2}
+	held := Shape(q)
+	q.s = 100
+	println("held ${held.area()}, original ${q.area()}")
+	// made inside a pool, used after it
+	println("from a pool: ${made_in_pool().area()}")
+	// ?I from a value
+	maybe := ?Shape(Rect{w: 1, h: 1, id: 1})
+	if m := maybe {
+		println("maybe: ${m.name()}")
+	}
+}

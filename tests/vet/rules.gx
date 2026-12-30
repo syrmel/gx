@@ -1,0 +1,149 @@
+// gxc -v: each rule's shapes, and the near misses it leaves alone (rules.want)
+enum Shape {
+	Circle { r f64 }
+	Empty
+}
+
+fn assigns(k int) int {
+	mut x := 0
+	if k == 1 { // value-if: every branch assigns x
+		x = 5
+	} else {
+		x = 6
+	}
+	if k == 2 { // no final else
+		x = 7
+	}
+	if k == 3 { // different places
+		x = 1
+	} else {
+		k = 2
+	}
+	if k == 4 { // more than the assignment
+		println("four")
+		x = 1
+	} else {
+		x = 2
+	}
+	return x
+}
+
+fn returns(k int) int {
+	if k == 1 { // value-if: every branch returns
+		return 1
+	} else {
+		return 2
+	}
+}
+
+fn arms(k int, sh Shape) int {
+	match sh { // value-match: every arm returns, the variants all there
+		Circle(c) { return 1 }
+		Empty { return 2 }
+	}
+}
+
+fn arms2(k int) int {
+	mut x := 0
+	match k { // value-match: every arm assigns x
+		1 { x = 1 }
+		2 { x = 2 }
+		else { x = 3 }
+	}
+	match k { // one arm doing something else
+		1 { return 1 }
+		2 { x = 2 }
+		else { return 3 }
+	}
+	return x
+}
+
+fn ladder(k int, s string) int {
+	if k == 1 || k == 2 { // chain: three comparisons of k, and an else
+		println("a")
+	} else if k == 3 {
+		println("b")
+	} else if k == 4 {
+		println("c")
+	} else {
+		println("d")
+	}
+	if k == 1 { // three, no else: a match would need an empty one
+		println("a")
+	} else if k == 2 {
+		println("b")
+	} else if k == 3 {
+		println("c")
+	}
+	if k == 1 { // four
+		println("a")
+	} else if k == 2 {
+		println("b")
+	} else if k == 3 {
+		println("c")
+	} else if k == 4 {
+		println("d")
+	}
+	if k == 1 { // two only
+		println("a")
+	} else if k == 2 {
+		println("b")
+	}
+	if k == 1 { // not one value
+		println("a")
+	} else if s == "x" {
+		println("b")
+	} else if k == 3 {
+		println("c")
+	}
+	return 0
+}
+
+fn options(q ?int, r ?int, k int) int {
+	if q != none { // bind: the body unwraps q
+		return q or { 0 }
+	}
+	if r != none { // only a presence test
+		println("r")
+	}
+	if q != none && k == 1 { // not the plain test
+		return q or { 0 }
+	}
+	if v := r { // already bound
+		return v
+	}
+	return 0
+}
+
+fn guards(q ?int, r ?int) int {
+	if q == none { // guard: leaves, and q is unwrapped after
+		return 0
+	}
+	if r == none { // doesn't leave
+		println("none")
+	}
+	return (q or { 0 }) + (r or { 0 })
+}
+
+fn lookups(m map[string]int, k string) int {
+	if m.has(k) { // get: the body reads m[k]
+		return m[k]
+	}
+	if m.has(k) { // only a presence test
+		return 1
+	}
+	if m.has(k) { // written in place: a copy out of the map can't do that
+		m[k] = m[k] + 1
+	}
+	return 0
+}
+
+fn cells(c &?int, d &?int) int {
+	if c[] == none { // c[] has no index: vet once read it as null
+		return 0
+	}
+	if c[] == d[] {
+		return 1
+	}
+	return 2
+}

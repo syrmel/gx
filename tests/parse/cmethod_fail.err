@@ -1,0 +1,1 @@
+tests/parse/cmethod_fail.gx:1:10: error: a method can't be a C function [E0052]

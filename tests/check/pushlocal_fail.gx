@@ -1,0 +1,4 @@
+fn f(mut out list[&int]) {
+	mut x := 1
+	out.push(&x)
+}

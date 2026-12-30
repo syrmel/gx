@@ -1,0 +1,3 @@
+fn C.slow(ms i32) i32
+
+waits blocks fn C.slow(ms i32) i32

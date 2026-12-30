@@ -1,0 +1,11 @@
+// c71: a list keeps the reference, so the same store is refused
+// expect: refused E2005
+
+fn main() {
+	mut l := list[string]{"x"}
+	pool {
+		a := "f${1}"
+		l.push(a)
+	}
+	println(l[1])
+}

@@ -1,0 +1,10 @@
+# a list is not an owner: it keeps the reference, so the same store is refused (3.20 against 3.11)
+# expect: refused
+# fault-under: numeric
+fn main() {
+    let l = new L_Str{}
+    pool {
+        let a = fresh()
+        l.add(a)
+    }
+}

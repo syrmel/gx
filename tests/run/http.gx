@@ -1,0 +1,98 @@
+// lib/http in one program: a server, a client task on one kept-alive
+// connection, then the client stops the server.
+import "lib/http.gx"
+import "lib/net.gx"
+
+struct App {
+	hits map[string]int
+}
+
+fn handle(mut app &App, mut req &http.Request) {
+	app.hits[req.path] = (app.hits.get(req.path) or { 0 }) + 1
+	match req.path {
+		"/hello" {
+			req.reply(200, "text/plain", "hello ${req.query("name") or { "nobody" }}")
+		}
+		"/echo" {
+			req.reply_with(201, [http.Header{name: "Content-Type", value: "text/plain"}, http.Header{name: "X-Length", value: "${req.body.len}"}], req.body)
+		}
+		"/badname" {
+			req.reply_with(200, [http.Header{name: "X Bad", value: "1"}, http.Header{name: "X:Colon", value: "2"}, http.Header{name: "X-Cr\r\nX-Evil", value: "3"}, http.Header{name: "", value: "4"}, http.Header{name: "X-Ok", value: "a\r\nX-Evil: 5"}], "")
+		}
+		"/silent" {
+			// no reply: the server answers 500
+		}
+		else {
+			req.reply(404, "text/plain", "no ${req.path}")
+		}
+	}
+}
+
+fn show(what string, r http.Response) {
+	println("${what}: ${r.status} ${r.header("content-length") or { "?" }} ${r.header("x-length") or { "-" }} [${r.body}]")
+}
+
+// a request that must be refused before anything is sent
+fn refused(what string, c net.Conn, method string, host string, path string) {
+	r := http.request(c, method, host, path, "") or {
+		println("${what}: ${err.kind == ErrorKind.Invalid} ${err.msg}")
+		return
+	}
+	println("${what}: sent, ${r.status}")
+}
+
+// the same for a host name net.connect is given
+fn refused_host(host string, port int) {
+	c := net.connect(host, port) or {
+		println("connect: ${err.kind == ErrorKind.Invalid} ${err.msg}")
+		return
+	}
+	c.close()
+	println("connect: made")
+}
+
+fn client(mut srv http.Server) {
+	defer srv.stop()
+	c := net.connect("127.0.0.1", srv.port) or {
+		println(err.msg)
+		return
+	}
+	defer c.close()
+	refused("method", c, "GET\r\nX-Evil: 1", "test", "/hello")
+	refused("method space", c, "GET /x", "test", "/hello")
+	refused("method empty", c, "", "test", "/hello")
+	refused("path", c, "GET", "test", "/a\r\nX-Evil: 1")
+	refused("path space", c, "GET", "test", "/a b")
+	refused("path empty", c, "GET", "test", "")
+	refused("host", c, "GET", "test\r\nX-Evil: 1", "/hello")
+	refused_host("127.0.0.1\x00evil", srv.port)
+	show("hello", http.request(c, "GET", "test", "/hello?name=a%20b+c", "") or { return })
+	show("echo", http.request(c, "PUT", "test", "/echo", "some body") or { return })
+	show("missing", http.request(c, "GET", "test", "/nope", "") or { return })
+	show("silent", http.request(c, "GET", "test", "/silent", "") or { return })
+	show("head", http.request(c, "HEAD", "test", "/hello", "") or { return })
+	r := http.request(c, "GET", "test", "/badname", "") or { return }
+	mut names := list[string]{}
+	for h in r.headers {
+		names.push(h.name)
+	}
+	println("badname: ${names.join(",")} [${r.header("x-ok") or { "?" }}]")
+	show("get", http.get("127.0.0.1", srv.port, "/hello?name=again") or { return })
+}
+
+fn main() {
+	mut srv := http.listen(0) or {
+		println(err.msg)
+		return
+	}
+	mut app := App{hits: map[string]int{}}
+	taskgroup {
+		spawn client(srv)
+		http.serve(srv, bind(handle, &app))
+	}
+	mut paths := app.hits.keys()
+	paths.sort()
+	for p in paths {
+		println("${p}: ${app.hits[p]}")
+	}
+}

@@ -1,0 +1,5 @@
+// lib/mmap: files as strings without a copy; cview(p, n) underneath.
+true true
+4096 4096 120
+error: cannot open tests/run/no-such-file: No such file or directory
+[]

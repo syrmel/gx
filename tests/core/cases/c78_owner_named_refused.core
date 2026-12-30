@@ -1,0 +1,11 @@
+# but a use of a name is not the owner's copy: stored outside its pool, into memory that does not copy, it is refused (3.20)
+# expect: refused
+# fault-under: numeric
+fn main() {
+    let o = new P_Str{}
+    let t = new T{}
+    pool {
+        let x = o.e
+        t.s = x
+    }
+}

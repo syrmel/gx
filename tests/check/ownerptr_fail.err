@@ -1,0 +1,8 @@
+tests/check/ownerptr_fail.gx:13:9: error: addp stores data of 'p' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/ownerptr_fail.gx:12:29: note: 'p' isn't keep: declare it `keep mut p &N` if addp may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/ownerptr_fail.gx:17:2: error: putp stores data of 'p' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/ownerptr_fail.gx:16:30: note: 'p' isn't keep: declare it `keep mut p &N` if putp may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/ownerptr_fail.gx:21:2: error: ext stores data of 'xs' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/ownerptr_fail.gx:20:24: note: 'xs' isn't keep: declare it `keep xs []&N` if ext may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)
+tests/check/ownerptr_fail.gx:25:2: error: push stores data of 's' here: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/ownerptr_fail.gx:24:29: note: 's' isn't keep: declare it `keep s string` if push may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)

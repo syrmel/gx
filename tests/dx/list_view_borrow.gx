@@ -1,0 +1,9 @@
+// dx: a list doesn't grow while a view of it is in use
+fn main() {
+	mut l := list[int]{}
+	l.push(1)
+	mut v := l[0..1]
+	l.push(2) // want error
+	v[0] = 9
+	println("${l[0]}")
+}

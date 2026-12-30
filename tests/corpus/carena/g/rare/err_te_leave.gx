@@ -1,0 +1,46 @@
+// te1 through `return`: the tree kept, then the pool left
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Node {
+	v f64
+}
+
+fn compile(text string) !&Node {
+	if text.ends_with("+") {
+		return error("cannot compile '${text}'")
+	}
+	v := if text.contains("^") { 1.0e18 } else { f64(text.len) }
+	return &Node{v: v}
+}
+
+struct Host {
+	last &Node
+}
+
+fn run(mut h &Host, all []string) {
+	for line in all {
+		pool {
+			mut n := compile("${line}1") or { continue }
+			if line == "reset" {
+				h.last = n // BUG
+				return
+			}
+		}
+	}
+}
+
+fn lines() []string {
+	text := io.read_file(os.args()[1]) or { panic(err.msg) }
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		return all[..all.len - 1]
+	}
+	return all
+}
+
+fn main() {
+	mut h := &Host{last: &Node{v: 0.0}}
+	run(h, lines())
+	println(h.last.v)
+}

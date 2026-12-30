@@ -1,0 +1,8 @@
+// dx: writing is marked: a cell or map written needs mut, like anything else
+fn main() {
+	c := cell(0)
+	c[] = 1 // want error
+	m := map[string]int{}
+	m["a"] = 1 // want error
+	println("${c[]} ${m.len}")
+}

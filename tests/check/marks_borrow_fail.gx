@@ -1,0 +1,40 @@
+// stage D: borrows are second-class (sentence 3): a closure or interface
+// value made from a parameter that isn't keep, or from a local's address,
+// can't be stored or returned (one error per function)
+struct Node { n int }
+struct Hold { f ?fn() int; s ?Sink; p ?&Node }
+interface Sink { fn get() int }
+
+fn (n &Node) get() int { return n.n }
+fn val(n &Node) int { return n.n }
+fn look(n &Node) { println("${n.n}") }
+
+fn closure(mut h &Hold, n &Node) {
+	h.f = bind(val, n)          // refused: a closure holding a borrowed parameter, stored
+}
+fn iface(into h &Hold, n &Node) {
+	h.s = Sink(n)               // refused: an interface value holding it, stored
+}
+fn ret_closure(n &Node) fn() int {
+	return bind(val, n)         // fine: given back as given (as local as n, item 2)
+}
+fn local(mut h &Hold) {
+	mut x := Node{n: 1}
+	h.f = bind(val, &x)         // refused: a closure holding a local's address
+}
+fn spawned(n &Node) {
+	mut x := Node{n: 2}
+	taskgroup {
+		spawn look(&x)           // fine: the group ends before x does
+	}
+}
+
+fn main() {
+	mut h := &Hold{f: none, s: none, p: none}
+	n := &Node{n: 3}
+	closure(h, n)
+	iface(h, n)
+	println("${ret_closure(n)()}")
+	local(h)
+	spawned(n)
+}

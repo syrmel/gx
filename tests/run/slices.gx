@@ -1,0 +1,53 @@
+struct Job {
+	name string
+	tags list[string]
+}
+
+fn total(xs []int) int {
+	mut t := 0
+	for i in 0..xs.len {
+		t += xs[i]
+	}
+	return t
+}
+
+fn show(xs []int) string {
+	mut s := "["
+	for i in 0..xs.len {
+		if i > 0 {
+			s += " "
+		}
+		s += "${xs[i]}"
+	}
+	return s + "]"
+}
+
+fn main() {
+	mut xs := list[int]{1, 2, 3}
+	for i in 0..10 {
+		xs.push(i * 10)
+	}
+	println("len=${xs.len} total=${total(xs)}")
+	xs[0] = 100
+	println(show(xs[..4]))
+	mid := xs[2..5]
+	println(show(mid) + " len=${mid.len}")
+	alias := xs
+	xs[1] = -2
+	println("alias sees write: ${alias[1]}")
+	mut grow := list(mid)
+	grow.push(999)
+	println("parent after push to view: ${xs[5]}")
+	mut jobs := list[Job]{}
+	jobs.push(Job{name: "backup", tags: list[string]{"db"}})
+	jobs.push(Job{name: "rotate", tags: list[string]{}})
+	jobs[1].tags.push("logs")
+	jobs[1].tags.push("daily")
+	for i in 0..jobs.len {
+		println("${jobs[i].name}: ${jobs[i].tags.len} tags")
+	}
+	grid := [[1, 2], [3]]
+	println("grid=${grid[0][1] + grid[1][0]}")
+	empty := []u8{}
+	println("empty=${empty.len}")
+}

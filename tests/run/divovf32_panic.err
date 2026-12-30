@@ -1,0 +1,1 @@
+tests/run/divovf32_panic.gx:4: panic: integer division overflow

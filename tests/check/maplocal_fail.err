@@ -1,0 +1,1 @@
+tests/check/maplocal_fail.gx:4:11: error: cannot assign a pointer to a local variable ('x'): it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2033]

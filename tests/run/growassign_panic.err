@@ -1,0 +1,2 @@
+value first
+tests/run/growassign_panic.gx:11: panic: index 3 out of range (len 1)

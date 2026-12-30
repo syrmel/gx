@@ -1,0 +1,11 @@
+struct P { x int }
+fn (p P) get() int { return p.x }
+fn (mut p &P) set(v int) { p.x = v }
+fn (mut p &P) twice() { p.set(p.get() * 2) }
+fn main() {
+	mut p := P{x: 1}
+	p.set(p.get() + 1)
+	q := &p
+	q.twice()
+	println("${q.get():04}")
+}

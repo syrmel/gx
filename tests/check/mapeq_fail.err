@@ -1,0 +1,1 @@
+tests/check/mapeq_fail.gx:1:56: error: cannot compare values of type map[string]int [E1070]

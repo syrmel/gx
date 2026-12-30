@@ -1,0 +1,7 @@
+struct N { v int }
+fn main() {
+	mut n := ?&N(none)
+	pool {
+		n = lift(&N{v: 1})
+	}
+}

@@ -1,0 +1,19 @@
+fn C.printf(fmt &C.char, ...) i32
+fn C.getenv(name &C.char) &C.char
+
+fn greet(name string) string {
+	return "hello, " + name
+}
+
+fn main() {
+	s := greet("world")
+	n := s.len
+	c := s[0]
+	t := s[7..]
+	eq := t == "world"
+	mut acc := ""
+	acc += s[..5]
+	C.printf("%s %d\n", s.cstr(), eq)
+	println(acc)
+	h := string(C.getenv("HOME"))
+}

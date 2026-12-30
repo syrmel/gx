@@ -1,0 +1,3 @@
+fn f(xs []int, b bool) int {
+	return xs[b]
+}

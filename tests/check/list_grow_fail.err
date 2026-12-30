@@ -1,0 +1,6 @@
+tests/check/list_grow_fail.gx:4:2: error: push() onto []int: a slice is a view of its elements and can't grow; what grows is a list[int], which its copies share [E1134]
+tests/check/list_grow_fail.gx:3:15: note: 'xs' grows: declare it list[int]
+tests/check/list_grow_fail.gx:9:2: error: push() onto []int: a slice is a view of its elements and can't grow; what grows is a list[int], which its copies share [E1134]
+tests/check/list_grow_fail.gx:2:15: note: field 'xs' grows: declare it list[int]
+tests/check/list_grow_fail.gx:11:2: error: extend() onto []int: a slice is a view of its elements and can't grow; what grows is a list[int], which its copies share [E1134]
+tests/check/list_grow_fail.gx:10:2: note: 'zs' grows: make it a list[int] (mut zs := list[int]{...})

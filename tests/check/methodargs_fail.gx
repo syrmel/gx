@@ -1,0 +1,6 @@
+struct P { x int }
+fn (p P) add(n int) int { return p.x + n }
+fn main() {
+	p := P{x: 1}
+	n := p.add()
+}

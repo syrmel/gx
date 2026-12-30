@@ -1,0 +1,23 @@
+// &void and copies under the marks: a context comes back writable through
+// &T(p) or ?&T(p) or { }; string(p, n) and string(b) copy, so what they
+// copy from needs no keep
+struct Seen { names list[string] }
+
+fn C.strlen(s &C.char) usize
+
+fn visit(into ctx ?&void, name &C.char) {
+	mut s := ?&Seen(ctx) or { return }
+	s.names.push(string(name, C.strlen(name)))
+}
+
+fn add(into l list[string], b []u8) {
+	l.push(string(b))
+}
+
+fn main() {
+	mut s := &Seen{names: list[string]{}}
+	visit(s, "a".cstr())
+	visit(s, "bb".cstr())
+	add(s.names, "cc".bytes())
+	println(s.names.join(","))
+}

@@ -1,0 +1,102 @@
+// a call's result counts as made in the pool only where every return of the
+// function is memory it made itself and no parameter's type could be the
+// result's (tests/dx item 8): these give back older memory and stay refused
+#include <stdlib.h>
+fn C.malloc(n usize) &void
+
+struct Counter {
+	name string
+	n int
+}
+
+struct Reg {
+	last &Counter
+}
+
+fn pick(r &Reg) &Counter {
+	return r.last
+}
+
+fn same(c &Counter) &Counter {
+	return c
+}
+
+fn cached(r &Reg, fresh bool) &Counter {
+	if fresh {
+		return &Counter{name: "", n: 0}
+	}
+	return r.last
+}
+
+// no parameter could be the result, but the memory isn't this call's
+fn from_c(n int) &Counter {
+	return &Counter(C.malloc(usize(64 + n)))
+}
+
+fn through(n int) &Counter {
+	return from_c(n)
+}
+
+fn label(mut c &Counter, keep s string) {
+	c.name = s
+}
+
+fn by_pick(mut reg &Reg, i int) {
+	pool {
+		mut a := pick(reg)
+		label(a, "made ${i}, long enough to see it")
+	}
+}
+
+fn by_same(mut outer &Counter, i int) {
+	pool {
+		mut a := same(outer)
+		label(a, "made ${i}, long enough to see it")
+	}
+}
+
+fn by_cached(mut reg &Reg, i int) {
+	pool {
+		mut a := cached(reg, false)
+		label(a, "made ${i}, long enough to see it")
+	}
+}
+
+fn by_c(i int) {
+	pool {
+		mut a := from_c(i)
+		label(a, "made ${i}, long enough to see it")
+	}
+}
+
+fn by_through(i int) {
+	pool {
+		mut a := through(i)
+		label(a, "made ${i}, long enough to see it")
+	}
+}
+
+// reassigned: not known to be the first call's
+fn by_reassigned(mut outer &Counter, i int) {
+	pool {
+		mut a := &Counter{name: "", n: 0}
+		if i > 1 {
+			a = same(outer)
+		}
+		label(a, "made ${i}, long enough to see it")
+	}
+}
+
+fn main() {
+	mut outer := &Counter{name: "o", n: 0}
+	mut reg := &Reg{last: outer}
+	for i in 0..3 {
+		by_pick(reg, i)
+		by_same(outer, i)
+		by_cached(reg, i)
+		by_c(i)
+		by_through(i)
+		by_reassigned(outer, i)
+	}
+	println(outer.name)
+}

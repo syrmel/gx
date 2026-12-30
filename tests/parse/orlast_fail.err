@@ -1,0 +1,1 @@
+tests/parse/orlast_fail.gx:3:3: error: only the last statement of an or block can be a value [E0039]

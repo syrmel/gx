@@ -1,0 +1,11 @@
+// each float operation rounds on its own: a * b + c is never one fused
+// multiply-add (clang would fuse it under -march=native without the pragma)
+import "lib/os.gx"
+
+fn main() {
+	n := (os.getenv("GX_NOFMA_UNSET") or { "x" }).len // 1, unknown to the C compiler
+	a := f64(n) * 0.1
+	b := f64(n) * 10.0
+	c := f64(n) * -1.0
+	println("${a * b + c}")
+}

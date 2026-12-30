@@ -1,0 +1,5 @@
+pub import "x.gx"
+pub fn C.puts(s &C.char) int
+pub const C.EOF int
+pub struct C.tm { tm_year int }
+pub type C.cb fn(int) int

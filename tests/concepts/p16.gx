@@ -1,0 +1,10 @@
+fn shout(s string) string {
+	pool {
+		t := "${s}!"
+		u := "${t}${t}"
+		return u
+	}
+}
+fn main() {
+	println(shout("hi"))
+}

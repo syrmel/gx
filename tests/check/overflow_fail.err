@@ -1,0 +1,1 @@
+tests/check/overflow_fail.gx:2:10: error: constant 300 overflows u8 [E1032]

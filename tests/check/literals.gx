@@ -1,0 +1,29 @@
+fn C.printf(fmt &C.char, ...) i32
+
+fn add(a u8, b u8) u8 {
+	return a + b + 1
+}
+
+fn main() int {
+	mut x := add(2, 3)
+	x += 1
+	y := 1 + x
+	big := i64(3000000000)
+	f := 1.5 * 2.0
+	neg := -128
+	c := 'A'
+	ok := x > 3 && !(f < 0.0)
+	for i in 0..10 {
+		if i == 5 {
+			continue
+		}
+		C.printf("%d %d\n", i, y)
+	}
+	p := &x
+	*p = 7
+	if ok {
+		return 1
+	} else {
+		return int(big - 3000000000)
+	}
+}

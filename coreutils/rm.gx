@@ -1,0 +1,265 @@
+// rm: remove files and directories (GNU coreutils' options).
+//   rm [-dfirRv] [--preserve-root] FILE...
+// Directories are removed depth first, their entries in the order the
+// system lists them (as GNU's fts does for small directories), each
+// directory's names in a pool of its own.
+#stdout line
+import "lib/os.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/io.gx"
+
+struct Opts {
+	force bool
+	ask bool      // -i
+	ask_once bool // -I
+	recursive bool
+	dirs bool // -d: empty directories too
+	verbose bool
+	root bool // --preserve-root (the default)
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'd', long: "dir", arg: flag.NONE},
+		flag.Opt{short: 'f', long: "force", arg: flag.NONE},
+		flag.Opt{short: 'i', long: "", arg: flag.NONE},
+		flag.Opt{short: 'I', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "interactive", arg: flag.OPTIONAL},
+		flag.Opt{short: 'r', long: "recursive", arg: flag.NONE},
+		flag.Opt{short: 'R', long: "", arg: flag.NONE},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+		flag.Opt{short: 0, long: "preserve-root", arg: flag.OPTIONAL},
+		flag.Opt{short: 0, long: "no-preserve-root", arg: flag.NONE},
+		flag.Opt{short: 0, long: "one-file-system", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut o := Opts{force: false, ask: false, ask_once: false, recursive: false, dirs: false, verbose: false, root: true}
+	for f in p.opts {
+		match f.name {
+			"dir" {
+				o.dirs = true
+			}
+			"force" {
+				o.force = true
+				o.ask = false
+				o.ask_once = false
+			}
+			"i" {
+				o.ask = true
+				o.ask_once = false
+				o.force = false
+			}
+			"I" {
+				o.ask_once = true
+				o.ask = false
+				o.force = false
+			}
+			"interactive" {
+				w := f.value
+				match w {
+					"", "always", "yes" {
+						o.ask = true
+						o.ask_once = false
+						o.force = false
+					}
+					"once" {
+						o.ask_once = true
+						o.ask = false
+						o.force = false
+					}
+					"never", "no", "none" {
+						o.ask = false
+						o.ask_once = false
+					}
+					else {
+						common.warn("invalid argument ${common.q(w)} for '--interactive'")
+						eprintln("Valid arguments are:\n  - 'never', 'no', 'none'\n  - 'once'\n  - 'always', 'yes'")
+						return common.usage("")
+					}
+				}
+			}
+			"recursive", "R" {
+				o.recursive = true
+			}
+			"verbose" {
+				o.verbose = true
+			}
+			"preserve-root" {
+				o.root = true
+			}
+			"no-preserve-root" {
+				o.root = false
+			}
+			else {}
+		}
+	}
+	if p.args.len == 0 {
+		if o.force {
+			return 0
+		}
+		return common.usage("missing operand")
+	}
+	if o.ask_once && (o.recursive || p.args.len > 3) {
+		n := p.args.len
+		msg := if o.recursive {
+			if n == 1 { "remove 1 argument recursively" } else { "remove ${n} arguments recursively" }
+		} else {
+			"remove ${n} arguments"
+		}
+		eprint("${common.prog()}: ${msg}? ")
+		if !yes() {
+			return 0
+		}
+	}
+	mut status := 0
+	for name in p.args {
+		if !top(name, &o) {
+			status = 1
+		}
+	}
+	return status
+}
+
+// an answer from stdin: yes if it starts with y or Y
+fn yes() bool {
+	line := io.read_line() or { return false }
+	return line.len > 0 && (line[0] == 'y' || line[0] == 'Y')
+}
+
+// one operand
+fn top(name string, o &Opts) bool {
+	base := os.base_of(name)
+	if base == "." || base == ".." {
+		common.warn("refusing to remove '.' or '..' directory: skipping ${common.qa(name)}")
+		return false
+	}
+	st := os.lstat(name) or {
+		if o.force && missing(err.kind) {
+			return true
+		}
+		common.warn("cannot remove ${common.qa(name)}: ${err.msg}")
+		return false
+	}
+	if st.is_dir() && o.recursive && o.root && is_root(name) {
+		common.warn("it is dangerous to operate recursively on ${common.qa(name)}")
+		common.warn("use --no-preserve-root to override this failsafe")
+		return false
+	}
+	return remove(name, st, o)
+}
+
+// with -f, a name that doesn't exist (or runs through a file: a/) is no error
+fn missing(k ErrorKind) bool {
+	return k == ErrorKind.NotFound || k == ErrorKind.NotDir
+}
+
+fn is_root(name string) bool {
+	for c in name {
+		if c != '/' {
+			return false
+		}
+	}
+	return true
+}
+
+// the name GNU's prompts give a file's type
+fn type_name(st os.Stat) string {
+	if st.is_dir() {
+		return "directory"
+	}
+	if st.is_link() {
+		return "symbolic link"
+	}
+	if st.is_reg() {
+		return if st.size == 0 { "regular empty file" } else { "regular file" }
+	}
+	k := st.kind()
+	if k == os.S_IFIFO {
+		return "fifo"
+	}
+	if k == os.S_IFSOCK {
+		return "socket"
+	}
+	if k == os.S_IFCHR {
+		return "character special file"
+	}
+	return "block special file"
+}
+
+fn remove(name string, st os.Stat, o &Opts) bool {
+	if st.is_dir() {
+		if !o.recursive {
+			if !o.dirs {
+				common.warn("cannot remove ${common.qa(name)}: Is a directory")
+				return false
+			}
+			return remove_dir(name, st, o)
+		}
+		mut ok := true
+		pool {
+			names := os.read_dir(name) or {
+				common.warn("cannot remove ${common.qa(name)}: ${err.msg}")
+				return false
+			}
+			if o.ask && names.len > 0 { // an empty one: only "remove directory?"
+				eprint("${common.prog()}: descend into directory ${common.qa(name)}? ")
+				if !yes() {
+					return true
+				}
+			}
+			for n in names {
+				path := os.join(name, n)
+				s := os.lstat(path) or {
+					common.warn("cannot remove ${common.qa(path)}: ${err.msg}")
+					ok = false
+					continue
+				}
+				if !remove(path, s, o) {
+					ok = false
+				}
+			}
+		}
+		if !ok {
+			return false
+		}
+		return remove_dir(name, st, o)
+	}
+	if o.ask || (!o.force && !st.is_link() && !os.writable(name) && C.isatty(0) != 0) {
+		protected := if !st.is_link() && !os.writable(name) { "write-protected " } else { "" }
+		eprint("${common.prog()}: remove ${protected}${type_name(st)} ${common.qa(name)}? ")
+		if !yes() {
+			return true
+		}
+	}
+	os.unlink(name) or {
+		if o.force && missing(err.kind) {
+			return true
+		}
+		common.warn("cannot remove ${common.qa(name)}: ${err.msg}")
+		return false
+	}
+	if o.verbose {
+		println("removed ${common.qa(name)}")
+	}
+	return true
+}
+
+fn C.isatty(fd i32) i32
+
+fn remove_dir(name string, st os.Stat, o &Opts) bool {
+	if o.ask {
+		eprint("${common.prog()}: remove ${type_name(st)} ${common.qa(name)}? ")
+		if !yes() {
+			return true
+		}
+	}
+	os.rmdir(name) or {
+		common.warn("cannot remove ${common.qa(name)}: ${err.msg}")
+		return false
+	}
+	if o.verbose {
+		println("removed directory ${common.qa(name)}")
+	}
+	return true
+}

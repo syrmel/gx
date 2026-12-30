@@ -1,0 +1,61 @@
+// sorting a slice of pointers, directly and in a helper, in functions called
+// from a pool; the comparator may store into memory of the same arena (in
+// the pool's own block rule 23 refuses it: what holds pointers may hold older
+// ones)
+struct S {
+	n int
+}
+struct Log {
+	last ?&S
+}
+
+fn less(mut l &Log, keep mut a &S, b &S) bool {
+	l.last = a
+	return a.n < b.n
+}
+
+fn order(keep into xs []&S, into l &Log) {
+	xs.sort(bind(less, l))
+}
+
+fn bound() {
+	mut l := &Log{last: none}
+	mut xs := list[&S]{}
+	xs.push(&S{n: 2})
+	xs.push(&S{n: 1})
+	order(xs, l)
+	if p := l.last {
+		println("${p.n}")
+	}
+}
+
+fn main_bound() {
+	pool {
+		bound()
+	}
+}
+
+fn by_n(a &S, b &S) bool {
+	return a.n < b.n
+}
+
+fn order_plain(into xs []&S) {
+	xs.sort(by_n)
+}
+
+fn plain() {
+	mut xs := [&S{n: 2}, &S{n: 1}]
+	order_plain(xs)
+	println("${xs[0].n}")
+}
+
+fn main_plain() {
+	pool {
+		plain()
+	}
+}
+
+fn main() {
+	main_bound()
+	main_plain()
+}

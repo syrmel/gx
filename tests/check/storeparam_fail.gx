@@ -1,0 +1,15 @@
+// a function storing through one parameter: only that argument must be pool memory
+struct Box { s string }
+
+fn put(tag string, into b &Box, v string) {
+	b.s = tag + v
+}
+
+fn main() {
+	mut outer := &Box{s: ""}
+	pool {
+		mut inner := &Box{s: ""}
+		put("x", inner, "fine: inner is the pool's")
+		put("x", outer, "escapes")
+	}
+}

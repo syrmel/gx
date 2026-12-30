@@ -1,0 +1,1 @@
+tests/check/keepptrkey_fail.gx:5:13: error: lift can't copy pointers (map[&N]int holds a pointer to a struct); allocate it outside the pool [E1182]

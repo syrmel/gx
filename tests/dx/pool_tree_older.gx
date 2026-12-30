@@ -1,0 +1,31 @@
+// dx: the same builder given a node from outside the pool
+// what it makes in the pool would be attached to memory that outlives it
+struct Node {
+	name string
+	kids list[&Node]
+}
+
+fn add_child(into parent &Node, keep label string) &Node {
+	mut c := &Node{name: label, kids: list[&Node]{}}
+	parent.kids.push(c)
+	return c
+}
+
+fn pick(a &Node, b &Node) &Node {
+	if a.kids.len > b.kids.len {
+		return a
+	}
+	return b
+}
+
+fn main() {
+	mut outer := &Node{name: "outer", kids: list[&Node]{}}
+	for i in 0..3 {
+		pool {
+			mut inner := &Node{name: "inner ${i}", kids: list[&Node]{}}
+			mut p := pick(outer, inner)
+			add_child(p, "a ${i}") // want error
+		}
+	}
+	println("${outer.kids.len}")
+}

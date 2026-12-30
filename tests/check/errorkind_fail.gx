@@ -1,0 +1,30 @@
+// an error is a value with kind, code and msg: its message is err.msg
+fn f() !int {
+	return error(ErrorKind.Custom, 3, "custom")
+}
+
+fn shown() {
+	f() or { println("failed: ${err}") }
+}
+
+fn passed() {
+	f() or { println(err) }
+}
+
+fn forms() !int {
+	return error(ErrorKind.Invalid)
+}
+
+fn kinds() !int {
+	return error("NotFound", "x")
+}
+
+fn codes() !int {
+	return error(ErrorKind.System, "2", "x")
+}
+
+fn main() {
+	shown()
+	passed()
+	println("${forms() or { 0 }} ${kinds() or { 0 }} ${codes() or { 0 }}")
+}

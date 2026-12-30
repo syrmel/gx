@@ -1,0 +1,11 @@
+// dx: a push onto a list parameter is seen by the caller
+fn add(mut l list[int], v int) {
+	l.push(v)
+}
+fn main() {
+	mut a := list[int]{}
+	add(a, 1)
+	add(a, 2)
+	println("${a.len} ${a[1]}")
+}
+// out: 2 2

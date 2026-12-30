@@ -1,0 +1,18 @@
+// c50: the list given to a callee that may change it moves the storage under a view that is used after
+// expect: refused E2002
+struct N {
+	g ?&N
+	x int
+}
+
+fn grow(into l list[?&N]) {
+	l.push(&N{g: none, x: 1})
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	v := c[..]
+	grow(c)
+	c[0] = &N{g: none, x: 3}
+	z := v[0]
+}

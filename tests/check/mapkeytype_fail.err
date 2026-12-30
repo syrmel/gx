@@ -1,0 +1,1 @@
+tests/check/mapkeytype_fail.gx:3:9: error: map key must be string, got int [E1244]

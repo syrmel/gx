@@ -1,0 +1,8 @@
+// A type whose method is private to its module fits an interface only
+// there
+import "../run/lib/sinks.gx"
+
+fn main() {
+	mut s := sinks.Secret{n: 0}
+	sinks.twice(&s, "x") or {}
+}

@@ -1,0 +1,19 @@
+// int is 64-bit and the length type: lengths subtract below zero
+fn main() {
+	empty := []string{}
+	println("${empty.len - 1}")
+	for i in 0..empty.len - 1 {
+		println("never ${i}")
+	}
+	s := "glang"
+	at := s.index("a") or { -1 }
+	println("${at} ${s[at..]} ${s.len * 1000000000000}")
+	mut big := 2147483647
+	big++
+	println("${big}")
+	for i, c in s {
+		if i == s.len - 1 {
+			println("${i} ${string(c)}")
+		}
+	}
+}

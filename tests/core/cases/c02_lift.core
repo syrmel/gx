@@ -1,0 +1,11 @@
+# lift copies it out: accepted
+# expect: ok
+# fault-under: lift-nocopy
+fn main() {
+    let outer = new N{}
+    pool {
+        let a = new N{}
+        outer.g = lift(a)
+    }
+    let t = outer.g.x
+}

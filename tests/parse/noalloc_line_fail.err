@@ -1,0 +1,1 @@
+tests/parse/noalloc_line_fail.gx:2:9: error: noalloc twice [E0062]

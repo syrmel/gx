@@ -1,0 +1,12 @@
+// a &T method on an element of shared data writes through it (missed before milestone 35)
+struct Cell { n int }
+struct Data { cs []Cell }
+fn (mut c &Cell) bump() { c.n++ }
+fn work(mut d &Data, i int, n int) int {
+	d.cs[0].bump()
+	return 0
+}
+fn main() {
+	mut d := &Data{cs: [Cell{n: 0}]}
+	r := parallel(2, bind(work, d))
+}

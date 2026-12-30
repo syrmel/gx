@@ -1,0 +1,10 @@
+// c74: x := o[0] names the entry: the map replaces it, and x still reads the old one
+// expect: ok
+
+fn main() {
+	mut o := map[int]string{0: "a"}
+	x := o[0]
+	o[0] = "q"
+	o[1] = x
+	println(o[1])
+}

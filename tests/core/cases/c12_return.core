@@ -1,0 +1,11 @@
+# a function returns the address of its own slot
+# expect: refused
+# fault-under: return
+fn bad() &Leaf {
+    let y = Leaf{}
+    return &y
+}
+fn main() {
+    let z = bad()
+    let t = z.x
+}

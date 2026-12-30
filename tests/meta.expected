@@ -1,0 +1,413 @@
+# Rewrites of refused lines that gxc is known not to refuse (tests/meta.py).
+# Each block says why; a new line here needs its own reason. --update rewrites
+# the list and keeps the reasons it knows.
+
+# Known (REVIEW-ASK, hole 8): the exclusivity, loop and list-view rules
+# follow a part by the path that names it (path_of, view_of); a list or
+# variable reached through a conditional, a call or a literal has none. A
+# wrong result, no memory error (tests/run/hiddenname.gx).
+tests/check/list_borrow_alias_fail.gx E2002 generic `m` in `m.clear()`
+tests/check/list_borrow_alias_fail.gx E2002 literal `m` in `m.clear()`
+tests/check/list_borrow_alias_fail.gx E2002 name-if `m` in `m.clear()`
+tests/check/list_borrow_alias_fail.gx E2002 name-match `m` in `m.clear()`
+tests/check/list_borrow_alias_fail.gx E2002 name-or `m` in `m.clear()`
+tests/check/list_borrow_alias_fail.gx E2002 name-result `m` in `m.clear()`
+tests/check/list_borrow_alias_fail.gx E2002 or `m` in `m.clear()`
+tests/check/list_borrow_alias_fail.gx E2002 result `m` in `m.clear()`
+tests/check/list_borrow_call_fail.gx E2002 generic `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 if `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 literal `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 match `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 name-if `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 name-match `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 name-or `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 name-result `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 or `l` in `grow(l)`
+tests/check/list_borrow_call_fail.gx E2002 result `l` in `grow(l)`
+tests/check/list_borrow_fail.gx E2002 generic `l` in `l.push(2)`
+tests/check/list_borrow_fail.gx E2002 literal `l` in `l.push(2)`
+tests/check/list_borrow_fail.gx E2002 name-if `l` in `l.push(2)`
+tests/check/list_borrow_fail.gx E2002 name-match `l` in `l.push(2)`
+tests/check/list_borrow_fail.gx E2002 name-or `l` in `l.push(2)`
+tests/check/list_borrow_fail.gx E2002 name-result `l` in `l.push(2)`
+tests/check/list_borrow_fail.gx E2002 or `l` in `l.push(2)`
+tests/check/list_borrow_fail.gx E2002 result `l` in `l.push(2)`
+tests/check/list_borrow_for_fail.gx E2009 generic `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 if `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 literal `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 match `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 name-if `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 name-match `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 name-or `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 name-result `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 or `l` in `_ := l.pop()`
+tests/check/list_borrow_for_fail.gx E2009 result `l` in `_ := l.pop()`
+tests/check/list_borrow_keep_fail.gx E2001 generic `l` in `put(b, l[0..1])`
+tests/check/list_borrow_keep_fail.gx E2001 if `l` in `put(b, l[0..1])`
+tests/check/list_borrow_keep_fail.gx E2001 literal `l` in `put(b, l[0..1])`
+tests/check/list_borrow_keep_fail.gx E2001 match `l` in `put(b, l[0..1])`
+tests/check/list_borrow_keep_fail.gx E2001 or `l` in `put(b, l[0..1])`
+tests/check/list_borrow_keep_fail.gx E2001 result `l` in `put(b, l[0..1])`
+tests/check/list_borrow_loop_fail.gx E2002 generic `l` in `l.push(i)`
+tests/check/list_borrow_loop_fail.gx E2002 literal `l` in `l.push(i)`
+tests/check/list_borrow_loop_fail.gx E2002 name-if `l` in `l.push(i)`
+tests/check/list_borrow_loop_fail.gx E2002 name-match `l` in `l.push(i)`
+tests/check/list_borrow_loop_fail.gx E2002 name-or `l` in `l.push(i)`
+tests/check/list_borrow_loop_fail.gx E2002 name-result `l` in `l.push(i)`
+tests/check/list_borrow_loop_fail.gx E2002 or `l` in `l.push(i)`
+tests/check/list_borrow_loop_fail.gx E2002 result `l` in `l.push(i)`
+tests/check/list_borrow_push_fail.gx E2001 generic `l` in `vs.push(l[0..1])`
+tests/check/list_borrow_push_fail.gx E2001 if `l` in `vs.push(l[0..1])`
+tests/check/list_borrow_push_fail.gx E2001 literal `l` in `vs.push(l[0..1])`
+tests/check/list_borrow_push_fail.gx E2001 match `l` in `vs.push(l[0..1])`
+tests/check/list_borrow_push_fail.gx E2001 or `l` in `vs.push(l[0..1])`
+tests/check/list_borrow_push_fail.gx E2001 result `l` in `vs.push(l[0..1])`
+tests/check/list_borrow_result_fail.gx E2002 generic `l` in `l.push(3)`
+tests/check/list_borrow_result_fail.gx E2002 literal `l` in `l.push(3)`
+tests/check/list_borrow_result_fail.gx E2002 name-if `l` in `l.push(3)`
+tests/check/list_borrow_result_fail.gx E2002 name-match `l` in `l.push(3)`
+tests/check/list_borrow_result_fail.gx E2002 name-or `l` in `l.push(3)`
+tests/check/list_borrow_result_fail.gx E2002 name-result `l` in `l.push(3)`
+tests/check/list_borrow_result_fail.gx E2002 or `l` in `l.push(3)`
+tests/check/list_borrow_result_fail.gx E2002 result `l` in `l.push(3)`
+tests/check/list_borrow_return_fail.gx E2001 generic `l` in `return l[0..]`
+tests/check/list_borrow_return_fail.gx E2001 if `l` in `return l[0..]`
+tests/check/list_borrow_return_fail.gx E2001 literal `l` in `return l[0..]`
+tests/check/list_borrow_return_fail.gx E2001 match `l` in `return l[0..]`
+tests/check/list_borrow_return_fail.gx E2001 or `l` in `return l[0..]`
+tests/check/list_borrow_return_fail.gx E2001 result `l` in `return l[0..]`
+tests/check/list_borrow_store_fail.gx E2001 generic `l` in `s := S{v: l[0..1]}`
+tests/check/list_borrow_store_fail.gx E2001 if `l` in `s := S{v: l[0..1]}`
+tests/check/list_borrow_store_fail.gx E2001 literal `l` in `s := S{v: l[0..1]}`
+tests/check/list_borrow_store_fail.gx E2001 match `l` in `s := S{v: l[0..1]}`
+tests/check/list_borrow_store_fail.gx E2001 or `l` in `s := S{v: l[0..1]}`
+tests/check/list_borrow_store_fail.gx E2001 result `l` in `s := S{v: l[0..1]}`
+tests/check/marks_excl_fail.gx E2007 generic `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 generic `b` in `fn twice(mut b &Box) int { return both(b, b) }`
+tests/check/marks_excl_fail.gx E2007 generic `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 generic `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 generic `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 generic `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 generic `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 generic `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 generic `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 generic `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 generic `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 generic `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 generic `xs` in `fn elem(mut xs list[int]) { grow2(xs, &xs[0]) }`
+tests/check/marks_excl_fail.gx E2007 generic `ys[1..]` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 generic `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 if `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 if `b` in `fn twice(mut b &Box) int { return both(b, b) }`
+tests/check/marks_excl_fail.gx E2007 if `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 if `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 if `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 if `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 if `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 if `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 if `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 if `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 if `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 if `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 if `xs` in `fn elem(mut xs list[int]) { grow2(xs, &xs[0]) }`
+tests/check/marks_excl_fail.gx E2007 if `ys[1..]` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 if `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 literal `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 literal `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 literal `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 literal `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 literal `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 literal `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 match `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 match `b` in `fn twice(mut b &Box) int { return both(b, b) }`
+tests/check/marks_excl_fail.gx E2007 match `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 match `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 match `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 match `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 match `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 match `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 match `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 match `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 match `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 match `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 match `xs` in `fn elem(mut xs list[int]) { grow2(xs, &xs[0]) }`
+tests/check/marks_excl_fail.gx E2007 match `ys[1..]` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 match `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 name-if `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-if `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-if `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-if `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-if `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-if `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-if `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-if `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-if `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-if `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-if `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 name-if `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 name-match `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-match `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-match `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-match `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-match `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-match `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-match `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-match `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-match `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-match `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-match `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 name-match `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 name-or `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-or `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-or `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-or `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-or `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-or `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-or `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-or `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-or `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-or `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-or `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 name-or `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 name-result `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-result `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 name-result `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-result `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-result `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 name-result `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-result `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-result `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 name-result `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-result `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 name-result `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 name-result `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 or `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 or `b` in `fn twice(mut b &Box) int { return both(b, b) }`
+tests/check/marks_excl_fail.gx E2007 or `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 or `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 or `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 or `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 or `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 or `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 or `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 or `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 or `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 or `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 or `xs` in `fn elem(mut xs list[int]) { grow2(xs, &xs[0]) }`
+tests/check/marks_excl_fail.gx E2007 or `ys[1..]` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 or `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 result `b` in `both(b, b)`
+tests/check/marks_excl_fail.gx E2007 result `b` in `fn twice(mut b &Box) int { return both(b, b) }`
+tests/check/marks_excl_fail.gx E2007 result `b` in `return f(b, b)`
+tests/check/marks_excl_fail.gx E2007 result `blk` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 result `bs[0]` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 result `bs` in `return fire2(bs, bs[0])`
+tests/check/marks_excl_fail.gx E2007 result `h.on` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 result `h.on` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 result `h` in `compress(h, blk)`
+tests/check/marks_excl_fail.gx E2007 result `h` in `return fire(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 result `h` in `return g(h, h.on)`
+tests/check/marks_excl_fail.gx E2007 result `p` in `deref(p, p)`
+tests/check/marks_excl_fail.gx E2007 result `xs` in `fn elem(mut xs list[int]) { grow2(xs, &xs[0]) }`
+tests/check/marks_excl_fail.gx E2007 result `ys[1..]` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2007 result `ys` in `tail_into(ys[1..], ys)`
+tests/check/marks_excl_fail.gx E2008 generic `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2008 literal `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2008 name-if `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2008 name-match `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2008 name-or `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2008 name-result `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2008 or `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2008 result `xss` in `xss.push([x])`
+tests/check/marks_excl_fail.gx E2009 generic `m` in `m.remove(k)`
+tests/check/marks_excl_fail.gx E2009 generic `xs` in `xs.push(x)`
+tests/check/marks_excl_fail.gx E2009 literal `xs` in `xs.push(x)`
+tests/check/marks_excl_fail.gx E2009 literal `xs` in `xs.sort()`
+tests/check/marks_excl_fail.gx E2009 name-if `m` in `m.remove(k)`
+tests/check/marks_excl_fail.gx E2009 name-if `xs` in `xs.push(x)`
+tests/check/marks_excl_fail.gx E2009 name-if `xs` in `xs.sort()`
+tests/check/marks_excl_fail.gx E2009 name-match `m` in `m.remove(k)`
+tests/check/marks_excl_fail.gx E2009 name-match `xs` in `xs.push(x)`
+tests/check/marks_excl_fail.gx E2009 name-match `xs` in `xs.sort()`
+tests/check/marks_excl_fail.gx E2009 name-or `m` in `m.remove(k)`
+tests/check/marks_excl_fail.gx E2009 name-or `xs` in `xs.push(x)`
+tests/check/marks_excl_fail.gx E2009 name-or `xs` in `xs.sort()`
+tests/check/marks_excl_fail.gx E2009 name-result `m` in `m.remove(k)`
+tests/check/marks_excl_fail.gx E2009 name-result `xs` in `xs.push(x)`
+tests/check/marks_excl_fail.gx E2009 name-result `xs` in `xs.sort()`
+tests/check/marks_excl_fail.gx E2009 or `m` in `m.remove(k)`
+tests/check/marks_excl_fail.gx E2009 or `xs` in `xs.push(x)`
+tests/check/marks_excl_fail.gx E2009 result `m` in `m.remove(k)`
+tests/check/marks_excl_fail.gx E2009 result `xs` in `xs.push(x)`
+tests/check/marks_loop_esc_fail.gx E2009 generic `rows` in `rows.push(r)`
+tests/check/marks_loop_esc_fail.gx E2009 literal `rows` in `rows.push(r)`
+tests/check/marks_loop_esc_fail.gx E2009 name-if `rows` in `rows.push(r)`
+tests/check/marks_loop_esc_fail.gx E2009 name-match `rows` in `rows.push(r)`
+tests/check/marks_loop_esc_fail.gx E2009 name-or `rows` in `rows.push(r)`
+tests/check/marks_loop_esc_fail.gx E2009 name-result `rows` in `rows.push(r)`
+tests/check/marks_loop_esc_fail.gx E2009 or `rows` in `rows.push(r)`
+tests/check/marks_loop_esc_fail.gx E2009 result `rows` in `rows.push(r)`
+tests/core/g/c41_k_args.gx E2007 generic `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 if `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 literal `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 match `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 name-if `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 name-match `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 name-or `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 name-result `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 or `a` in `put(a, a)`
+tests/core/g/c41_k_args.gx E2007 result `a` in `put(a, a)`
+tests/core/g/c42_k_alias.gx E2007 generic `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 generic `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 if `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 if `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 literal `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 literal `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 match `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 match `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-if `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-if `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-match `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-match `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-or `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-or `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-result `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 name-result `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 or `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 or `t` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 result `a` in `put(a, t)`
+tests/core/g/c42_k_alias.gx E2007 result `t` in `put(a, t)`
+tests/core/g/c44_k_loop.gx E2009 generic `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c44_k_loop.gx E2009 literal `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c44_k_loop.gx E2009 name-if `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c44_k_loop.gx E2009 name-match `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c44_k_loop.gx E2009 name-or `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c44_k_loop.gx E2009 name-result `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c44_k_loop.gx E2009 or `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c44_k_loop.gx E2009 result `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c45_k_loop_call.gx E2009 generic `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 if `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 literal `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 match `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 name-if `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 name-match `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 name-or `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 name-result `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 or `c` in `grow(c)`
+tests/core/g/c45_k_loop_call.gx E2009 result `c` in `grow(c)`
+tests/core/g/c48_k_view.gx E2002 generic `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c48_k_view.gx E2002 literal `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c48_k_view.gx E2002 name-if `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c48_k_view.gx E2002 name-match `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c48_k_view.gx E2002 name-or `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c48_k_view.gx E2002 name-result `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c48_k_view.gx E2002 or `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c48_k_view.gx E2002 result `c` in `c.push(&N{g: none, x: 1})`
+tests/core/g/c50_k_view_call.gx E2002 generic `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 if `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 literal `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 match `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 name-if `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 name-match `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 name-or `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 name-result `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 or `c` in `grow(c)`
+tests/core/g/c50_k_view_call.gx E2002 result `c` in `grow(c)`
+tests/core/g/c51_k_view_stored.gx E2001 generic `c` in `h := &H{items: c[..]}`
+tests/core/g/c51_k_view_stored.gx E2001 if `c` in `h := &H{items: c[..]}`
+tests/core/g/c51_k_view_stored.gx E2001 literal `c` in `h := &H{items: c[..]}`
+tests/core/g/c51_k_view_stored.gx E2001 match `c` in `h := &H{items: c[..]}`
+tests/core/g/c51_k_view_stored.gx E2001 or `c` in `h := &H{items: c[..]}`
+tests/core/g/c51_k_view_stored.gx E2001 result `c` in `h := &H{items: c[..]}`
+# Known, the same rules (hole 10's own test, 2026-11-27): the refused line is a
+# call given the caller's t while a view of it is held; t named through a
+# conditional, a call or a literal has no path, as above.
+tests/check/storealias_excl_fail.gx E2002 generic `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 generic `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 generic `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 generic `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 generic `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 generic `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 if `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 if `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 if `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 if `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 if `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 if `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 literal `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 literal `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 literal `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 literal `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 literal `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 literal `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 match `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 match `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 match `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 match `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 match `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 match `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 name `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 name `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 name `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 name `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 name `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 name `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 name-if `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 name-if `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 name-if `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 name-if `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 name-if `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 name-if `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 name-match `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 name-match `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 name-match `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 name-match `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 name-match `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 name-match `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 name-or `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 name-or `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 name-or `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 name-or `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 name-or `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 name-or `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 name-result `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 name-result `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 name-result `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 name-result `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 name-result `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 name-result `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 or `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 or `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 or `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 or `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 or `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 or `t` in `w_push(t)`
+tests/check/storealias_excl_fail.gx E2002 result `t` in `w_alias_ptr_rev(t)`
+tests/check/storealias_excl_fail.gx E2002 result `t` in `w_byvalue(t)`
+tests/check/storealias_excl_fail.gx E2002 result `t` in `w_callee(t)`
+tests/check/storealias_excl_fail.gx E2002 result `t` in `w_field(t)`
+tests/check/storealias_excl_fail.gx E2002 result `t` in `w_mapkey_lit(t)`
+tests/check/storealias_excl_fail.gx E2002 result `t` in `w_push(t)`
+# The C boundary is trusted (SPEC 15, cview): a &C.char is followed through
+# local variables only, not through a call or memory.
+tests/check/cptrpool_fail.gx E2005 generic `b.cptr()` in `out = string(b.cptr())`
+tests/check/cptrpool_fail.gx E2005 generic `q` in `v = cview(q, 3)`
+tests/check/cptrpool_fail.gx E2005 literal `b.cptr()` in `out = string(b.cptr())`
+tests/check/cptrpool_fail.gx E2005 literal `q` in `v = cview(q, 3)`
+tests/check/cptrpool_fail.gx E2005 name-result `b.cptr()` in `out = string(b.cptr())`
+tests/check/cptrpool_fail.gx E2005 name-result `q` in `v = cview(q, 3)`
+tests/check/cptrpool_fail.gx E2005 result `b.cptr()` in `out = string(b.cptr())`
+tests/check/cptrpool_fail.gx E2005 result `q` in `v = cview(q, 3)`
+tests/check/matchsrc_fail.gx E2005 generic `q` in `v = cview(q, 3)`
+tests/check/matchsrc_fail.gx E2005 literal `q` in `v = cview(q, 3)`
+tests/check/matchsrc_fail.gx E2005 name-result `q` in `v = cview(q, 3)`
+tests/check/matchsrc_fail.gx E2005 result `q` in `v = cview(q, 3)`
+# Known, the same rules, found by the second pass (2026-11-27): the refused
+# line comes after a view taken from t; the view's t named through a
+# conditional, a call or a literal has no path, so no view is recorded.
+tests/check/storealias_excl_fail.gx E2002 other-generic `t.items` in `v := t.items[0..2]`
+tests/check/storealias_excl_fail.gx E2002 other-generic `t` in `v := t.items[0..2]`
+tests/check/storealias_excl_fail.gx E2002 other-if `t.items` in `v := t.items[0..2]`
+tests/check/storealias_excl_fail.gx E2002 other-if `t` in `v := t.items[0..2]`
+tests/check/storealias_excl_fail.gx E2002 other-literal `t.items` in `v := t.items[0..2]`
+tests/check/storealias_excl_fail.gx E2002 other-literal `t` in `v := t.items[0..2]`

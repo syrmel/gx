@@ -1,0 +1,7 @@
+// sha512sum: compute and check sha512 digests (GNU coreutils' options; lib/hash).
+#stdout full
+import "digest.gx"
+
+fn main() int {
+	return digest.run("sha512")
+}

@@ -1,0 +1,30 @@
+1: capabilities {"textDocumentSync":{"openClose":true,"change":1,"save":false},"documentFormattingProvider":true,"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"semanticTokensProvider":{"legend":{"tokenTypes":["variable","function"],"tokenModifiers":["mutable","pure"]},"full":true}}
+diagnostics examples/gkv.gx: 0
+2: hover ```gx | mut req &http.Request | ``` at 26:26
+9: hover ```gx | fn handle(mut kv &Kv, mut req &http.Request) | // allocates in its caller's arena: reply(), which allocates in a loop of its own, line 34 (and 20 more: gxc -a) | ``` at 90:22
+3: definition lib/http.gx:72
+4: symbol 2 lib/flag.gx lines 15-16 []
+4: symbol 2 lib/http.gx lines 16-17 []
+4: symbol 2 lib/os.gx lines 17-18 []
+4: symbol 23 Kv lines 19-24 [store requests bytes verbose]
+4: symbol 12 handle lines 26-77 []
+4: symbol 12 usage lines 81-84 []
+4: symbol 12 run lines 86-92 []
+4: symbol 12 main lines 94-117 []
+diagnostics examples/gkv.gx: 1
+  29:9-24 undefined: undefined_thing [E1105]
+5: hover ```gx | mut req &http.Request | ``` at 26:26
+diagnostics examples/gkv.gx: 0
+6: formatting: 1 edit, restores the file: true
+diagnostics examples/gkv.gx: 0
+10: completion method target path query_string version headers body conn replied close header query reply reply_with
+11: completion len trim fields split index last_index contains starts_with ends_with replace parse_int parse_float cstr
+12: completion MAX_BODY MAX_BODIES Header Request Server Response listen listen_shared server serve request get
+13: completion kv req store b k key flag http os Kv handle usage run main
+15: writable 61: kv req store b srv port verbose
+15: pure 1: parse
+diagnostics examples/gkv.gx: 1
+  50:1-6 expected identifier, got 'match' ('match' is a keyword) [E0084]
+14: completion store requests bytes verbose
+7: error -32601
+8: shutdown

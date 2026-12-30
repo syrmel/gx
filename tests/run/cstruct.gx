@@ -1,0 +1,44 @@
+#include <stdlib.h>
+#include <time.h>
+C {
+	struct item { char name[8]; int n; struct tm when; struct item *next; };
+	static struct item items[2] = { { "first", 1, { 0 }, &items[1] }, { "second", 2, { 0 }, NULL } };
+	static struct item *first_item(void) { items[0].when.tm_year = 99; return &items[0]; }
+	static time_t days(int n) { return (time_t)n * 86400; }
+}
+
+struct C.tm {
+	tm_year i32
+	tm_mon i32
+	tm_mday i32
+	tm_hour i32
+}
+type C.div_t struct {
+	quot i32
+	rem i32
+}
+struct C.item {
+	name &C.char     // char[8]: reads decay to a pointer
+	n i32
+	when C.tm        // a C struct by value
+	next ?&C.item
+}
+
+fn C.gmtime(t &C.time_t) &C.tm
+fn C.div(a i32, b i32) C.div_t
+fn C.first_item() &C.item
+fn C.days(n i32) C.time_t
+
+fn main() {
+	mut t := C.days(365 + 31 + 2)
+	tm := C.gmtime(&t)
+	println("${tm.tm_year + 1900}-${tm.tm_mon + 1:02}-${tm.tm_mday:02} ${tm.tm_hour:02}h")
+	q := C.div(17, 5)
+	println("17/5 = ${q.quot} rem ${q.rem}")
+	mut it := ?&C.item(C.first_item())
+	for it != none {
+		x := it or { break }
+		println("${string(x.name)} n=${x.n} year=${x.when.tm_year}")
+		it = x.next
+	}
+}

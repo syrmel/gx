@@ -1,0 +1,685 @@
+// picohttpparser: a tiny HTTP request, response and header parser and a
+// chunked-body decoder. A port to G of picohttpparser.c (h2o/picohttpparser
+// dd573d8), Copyright (c) 2009-2014 Kazuho Oku, Tokuhiro Matsuno, Daisuke
+// Murase, Shigeo Mitsunari, MIT licence (the notice is in THIRD-PARTY).
+//
+// The C's buffer pointer is an index into buf (-1 where the C returns NULL);
+// a (const char *, length) pair is a slice of buf. The SSE4.2 path is not
+// ported: the C compiles it only with -msse4.2.
+#include <string.h>
+
+fn C.memmove(dst &C.char, src &C.char, n usize)
+
+// name and value of a header (name == none: a continuing line of a multiline
+// header)
+pub struct Header {
+	name ?string
+	value string
+}
+
+const TOKEN_CHAR_MAP = [
+	u8(0), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+// IS_PRINTABLE_ASCII
+fn printable(c u8) bool {
+	return c -% 32 < 95
+}
+
+fn blank(c u8) bool {
+	return c == ' ' || c == '\t'
+}
+
+// CHECK_EOF: at the end, the request is partial
+fn eof(buf string, pos int, mut ret &int) bool {
+	if pos == buf.len {
+		*ret = -2
+		return true
+	}
+	return false
+}
+
+// EXPECT_CHAR_NO_CHECK
+fn expect_no_check(buf string, mut pos &int, ch u8, mut ret &int) bool {
+	c := buf[*pos]
+	*pos += 1
+	if c != ch {
+		*ret = -1
+		return false
+	}
+	return true
+}
+
+// EXPECT_CHAR
+fn expect(buf string, mut pos &int, ch u8, mut ret &int) bool {
+	if eof(buf, *pos, ret) {
+		return false
+	}
+	return expect_no_check(buf, pos, ch, ret)
+}
+
+// ADVANCE_TOKEN: up to the next space; the position after it, or -1
+fn advance_token(keep buf string, start int, mut tok &?string, mut ret &int) int {
+	mut pos := start
+	if eof(buf, pos, ret) {
+		return -1
+	}
+	for {
+		if buf[pos] == ' ' {
+			break
+		} else if !printable(buf[pos]) {
+			if buf[pos] < 32 || buf[pos] == 127 {
+				*ret = -1
+				return -1
+			}
+		}
+		pos++
+		if eof(buf, pos, ret) {
+			return -1
+		}
+	}
+	*tok = buf[start..pos]
+	return pos
+}
+
+fn ends_token(c u8) bool {
+	return (c < 32 && c != '\t') || c == 127
+}
+
+fn get_token_to_eol(keep buf string, start int, mut token &string, mut ret &int) int {
+	mut pos := start
+	mut found := false
+	// find non-printable char within the next 8 bytes, this is the hottest code
+	for !found && buf.len - pos >= 8 {
+		if printable(buf[pos]) && printable(buf[pos + 1]) && printable(buf[pos + 2]) && printable(buf[pos + 3]) && printable(buf[pos + 4]) && printable(buf[pos + 5]) && printable(buf[pos + 6]) && printable(buf[pos + 7]) {
+			pos += 8
+			continue
+		}
+		for printable(buf[pos]) {
+			pos++
+		}
+		if ends_token(buf[pos]) {
+			found = true
+		} else {
+			pos++
+		}
+	}
+	if !found {
+		for {
+			if eof(buf, pos, ret) {
+				return -1
+			}
+			if !printable(buf[pos]) && ends_token(buf[pos]) {
+				break
+			}
+			pos++
+		}
+	}
+	mut end := 0
+	if buf[pos] == '\r' {
+		pos++
+		if !expect(buf, &pos, '\n', ret) {
+			return -1
+		}
+		end = pos - 2
+	} else if buf[pos] == '\n' {
+		end = pos
+		pos++
+	} else {
+		*ret = -1
+		return -1
+	}
+	*token = buf[start..end]
+	return pos
+}
+
+fn is_complete(buf string, last_len int, mut ret &int) bool {
+	mut ret_cnt := 0
+	mut pos := if last_len < 3 { 0 } else { last_len - 3 }
+	for {
+		if eof(buf, pos, ret) {
+			return false
+		}
+		if buf[pos] == '\r' {
+			pos++
+			if eof(buf, pos, ret) {
+				return false
+			}
+			if !expect(buf, &pos, '\n', ret) {
+				return false
+			}
+			ret_cnt++
+		} else if buf[pos] == '\n' {
+			pos++
+			ret_cnt++
+		} else {
+			pos++
+			ret_cnt = 0
+		}
+		if ret_cnt == 2 {
+			return true
+		}
+	}
+	return false
+}
+
+// PARSE_INT: one digit in lo..hi, times mul
+fn parse_int(buf string, mut pos &int, mul int, lo u8, hi u8, mut val &int, mut ret &int) bool {
+	c := buf[*pos]
+	*pos += 1
+	if c < lo || hi < c {
+		*ret = -1
+		return false
+	}
+	*val = mul * (int(c) - '0')
+	return true
+}
+
+fn parse_int_3(buf string, mut pos &int, mut val &int, mut ret &int) bool {
+	mut res := 0
+	if !parse_int(buf, pos, 100, '1', '5', &res, ret) {
+		return false
+	}
+	*val = res
+	if !parse_int(buf, pos, 10, '0', '9', &res, ret) {
+		return false
+	}
+	*val += res
+	if !parse_int(buf, pos, 1, '0', '9', &res, ret) {
+		return false
+	}
+	*val += res
+	return true
+}
+
+// the position after the token, which ends at next_char; or -1
+fn parse_token(keep buf string, start int, mut token &?string, next_char u8, mut ret &int) int {
+	mut pos := start
+	if eof(buf, pos, ret) {
+		return -1
+	}
+	for {
+		if buf[pos] == next_char {
+			break
+		} else if TOKEN_CHAR_MAP[int(buf[pos])] == 0 {
+			*ret = -1
+			return -1
+		}
+		pos++
+		if eof(buf, pos, ret) {
+			return -1
+		}
+	}
+	*token = buf[start..pos]
+	return pos
+}
+
+fn parse_http_version(buf string, start int, mut minor_version &int, mut ret &int) int {
+	mut pos := start
+	// we want at least [HTTP/1.<two chars>] to try to parse
+	if buf.len - pos < 9 {
+		*ret = -2
+		return -1
+	}
+	for ch in "HTTP/1.".bytes() {
+		if !expect_no_check(buf, &pos, ch, ret) {
+			return -1
+		}
+	}
+	if !parse_int(buf, &pos, 1, '0', '9', minor_version, ret) {
+		return -1
+	}
+	return pos
+}
+
+fn parse_headers(keep buf string, start int, mut headers []Header, mut num_headers &int, max_headers int, mut ret &int) int {
+	mut pos := start
+	for {
+		if eof(buf, pos, ret) {
+			return -1
+		}
+		if buf[pos] == '\r' {
+			pos++
+			if !expect(buf, &pos, '\n', ret) {
+				return -1
+			}
+			break
+		} else if buf[pos] == '\n' {
+			pos++
+			break
+		}
+		if *num_headers == max_headers {
+			*ret = -1
+			return -1
+		}
+		if !(*num_headers != 0 && blank(buf[pos])) {
+			// parsing name, but do not discard SP before colon, see
+			// http://www.mozilla.org/security/announce/2006/mfsa2006-33.html
+			pos = parse_token(buf, pos, &headers[*num_headers].name, ':', ret)
+			if pos < 0 {
+				return -1
+			}
+			name := headers[*num_headers].name or { "" }
+			if name.len == 0 {
+				*ret = -1
+				return -1
+			}
+			pos++
+			for {
+				if eof(buf, pos, ret) {
+					return -1
+				}
+				if !blank(buf[pos]) {
+					break
+				}
+				pos++
+			}
+		} else {
+			headers[*num_headers].name = none
+		}
+		mut value := ""
+		pos = get_token_to_eol(buf, pos, &value, ret)
+		if pos < 0 {
+			return -1
+		}
+		// remove trailing SPs and HTABs
+		mut n := value.len
+		for n != 0 && blank(value[n - 1]) {
+			n--
+		}
+		headers[*num_headers].value = value[0..n]
+		*num_headers += 1
+	}
+	return pos
+}
+
+fn parse_request(keep buf string, mut method &?string, mut path &?string, mut minor_version &int, mut headers []Header, mut num_headers &int, max_headers int, mut ret &int) int {
+	mut pos := 0
+	// skip first empty line (some clients add CRLF after POST content)
+	if eof(buf, pos, ret) {
+		return -1
+	}
+	if buf[pos] == '\r' {
+		pos++
+		if !expect(buf, &pos, '\n', ret) {
+			return -1
+		}
+	} else if buf[pos] == '\n' {
+		pos++
+	}
+	// parse request line
+	pos = parse_token(buf, pos, method, ' ', ret)
+	if pos < 0 {
+		return -1
+	}
+	for {
+		pos++
+		if eof(buf, pos, ret) {
+			return -1
+		}
+		if buf[pos] != ' ' {
+			break
+		}
+	}
+	pos = advance_token(buf, pos, path, ret)
+	if pos < 0 {
+		return -1
+	}
+	for {
+		pos++
+		if eof(buf, pos, ret) {
+			return -1
+		}
+		if buf[pos] != ' ' {
+			break
+		}
+	}
+	m := (*method) or { "" }
+	p := (*path) or { "" }
+	if m.len == 0 || p.len == 0 {
+		*ret = -1
+		return -1
+	}
+	pos = parse_http_version(buf, pos, minor_version, ret)
+	if pos < 0 {
+		return -1
+	}
+	if buf[pos] == '\r' {
+		pos++
+		if !expect(buf, &pos, '\n', ret) {
+			return -1
+		}
+	} else if buf[pos] == '\n' {
+		pos++
+	} else {
+		*ret = -1
+		return -1
+	}
+	return parse_headers(buf, pos, headers, num_headers, max_headers, ret)
+}
+
+// returns the number of bytes consumed if successful, -2 if the request is
+// partial, -1 if it failed
+pub fn parse_a_request(keep buf string, mut method &?string, mut path &?string, mut minor_version &int, mut headers []Header, mut num_headers &int, last_len int) int {
+	max_headers := *num_headers
+	mut r := 0
+	*method = none
+	*path = none
+	*minor_version = -1
+	*num_headers = 0
+	// if last_len != 0, check if the request is complete (a fast countermeasure
+	// against slowloris)
+	if last_len != 0 && !is_complete(buf, last_len, &r) {
+		return r
+	}
+	pos := parse_request(buf, method, path, minor_version, headers, num_headers, max_headers, &r)
+	if pos < 0 {
+		return r
+	}
+	return pos
+}
+
+fn parse_response(keep buf string, mut minor_version &int, mut status &int, mut msg &?string, mut headers []Header, mut num_headers &int, max_headers int, mut ret &int) int {
+	// parse "HTTP/1.x"
+	mut pos := parse_http_version(buf, 0, minor_version, ret)
+	if pos < 0 {
+		return -1
+	}
+	// skip space
+	if buf[pos] != ' ' {
+		*ret = -1
+		return -1
+	}
+	for {
+		pos++
+		if eof(buf, pos, ret) {
+			return -1
+		}
+		if buf[pos] != ' ' {
+			break
+		}
+	}
+	// parse status code, we want at least [:digit:][:digit:][:digit:]<other char> to try to parse
+	if buf.len - pos < 4 {
+		*ret = -2
+		return -1
+	}
+	if !parse_int_3(buf, &pos, status, ret) {
+		return -1
+	}
+	// get message including preceding space
+	mut m := ""
+	pos = get_token_to_eol(buf, pos, &m, ret)
+	if pos < 0 {
+		return -1
+	}
+	*msg = m
+	if m.len == 0 {
+		// ok
+	} else if m[0] == ' ' {
+		// remove preceding space
+		for m.len > 0 && m[0] == ' ' {
+			m = m[1..m.len]
+		}
+		*msg = m
+	} else {
+		// garbage found after status code
+		*ret = -1
+		return -1
+	}
+	return parse_headers(buf, pos, headers, num_headers, max_headers, ret)
+}
+
+pub fn parse_a_response(keep buf string, mut minor_version &int, mut status &int, mut msg &?string, mut headers []Header, mut num_headers &int, last_len int) int {
+	max_headers := *num_headers
+	mut r := 0
+	*minor_version = -1
+	*status = 0
+	*msg = none
+	*num_headers = 0
+	if last_len != 0 && !is_complete(buf, last_len, &r) {
+		return r
+	}
+	pos := parse_response(buf, minor_version, status, msg, headers, num_headers, max_headers, &r)
+	if pos < 0 {
+		return r
+	}
+	return pos
+}
+
+pub fn parse_only_headers(keep buf string, mut headers []Header, mut num_headers &int, last_len int) int {
+	max_headers := *num_headers
+	mut r := 0
+	*num_headers = 0
+	if last_len != 0 && !is_complete(buf, last_len, &r) {
+		return r
+	}
+	pos := parse_headers(buf, 0, headers, num_headers, max_headers, &r)
+	if pos < 0 {
+		return r
+	}
+	return pos
+}
+
+const IN_CHUNK_SIZE = 0
+const IN_CHUNK_EXT = 1
+const IN_CHUNK_HEADER_EXPECT_LF = 2
+const IN_CHUNK_DATA = 3
+const IN_CHUNK_DATA_EXPECT_CR = 4
+const IN_CHUNK_DATA_EXPECT_LF = 5
+const IN_TRAILERS_LINE_HEAD = 6
+const IN_TRAILERS_LINE_MIDDLE = 7
+
+// should be zero before the start
+pub struct Decoder {
+	bytes_left_in_chunk u64
+	consume_trailer bool
+	hex_count int
+	state int
+	total_read u64
+	total_overhead u64
+}
+
+pub fn decoder(consume_trailer bool) &Decoder {
+	return &Decoder{bytes_left_in_chunk: 0, consume_trailer: consume_trailer, hex_count: 0, state: IN_CHUNK_SIZE, total_read: 0, total_overhead: 0}
+}
+
+fn decode_hex(ch u8) int {
+	if '0' <= ch && ch <= '9' {
+		return int(ch) - '0'
+	} else if 'A' <= ch && ch <= 'F' {
+		return int(ch) - 'A' + 0xa
+	} else if 'a' <= ch && ch <= 'f' {
+		return int(ch) - 'a' + 0xa
+	}
+	return -1
+}
+
+const COMPLETE = 0
+const INCOMPLETE = -2
+const FAILED = -1
+
+fn move(mut buf []u8, dst int, src int, n int) {
+	if n > 0 {
+		C.memmove(buf[dst..dst + n].cptr(), buf[src..src + n].cptr(), usize(n))
+	}
+}
+
+// the state machine, until it needs more input, ends or fails
+fn run(mut d &Decoder, mut buf []u8, mut dst &int, mut src &int, bufsz int) int {
+	for {
+		if d.state == IN_CHUNK_SIZE {
+			for {
+				if *src == bufsz {
+					return INCOMPLETE
+				}
+				v := decode_hex(buf[*src])
+				if v == -1 {
+					if d.hex_count == 0 {
+						return FAILED
+					}
+					// the only characters that may appear after the chunk size are BWS, semicolon, or CRLF
+					c := buf[*src]
+					if c != ' ' && c != '\t' && c != ';' && c != '\n' && c != '\r' {
+						return FAILED
+					}
+					break
+				}
+				if d.hex_count == 16 {
+					return FAILED
+				}
+				d.bytes_left_in_chunk = d.bytes_left_in_chunk * 16 + u64(v)
+				d.hex_count++
+				*src += 1
+			}
+			d.hex_count = 0
+			d.state = IN_CHUNK_EXT
+		}
+		if d.state == IN_CHUNK_EXT {
+			// RFC 7230 A.2 "Line folding in chunk extensions is disallowed"
+			for {
+				if *src == bufsz {
+					return INCOMPLETE
+				}
+				if buf[*src] == '\r' {
+					break
+				} else if buf[*src] == '\n' {
+					return FAILED
+				}
+				*src += 1
+			}
+			*src += 1
+			d.state = IN_CHUNK_HEADER_EXPECT_LF
+		}
+		if d.state == IN_CHUNK_HEADER_EXPECT_LF {
+			if *src == bufsz {
+				return INCOMPLETE
+			}
+			if buf[*src] != '\n' {
+				return FAILED
+			}
+			*src += 1
+			if d.bytes_left_in_chunk == 0 {
+				if d.consume_trailer {
+					d.state = IN_TRAILERS_LINE_HEAD
+					continue
+				} else {
+					return COMPLETE
+				}
+			}
+			d.state = IN_CHUNK_DATA
+		}
+		if d.state == IN_CHUNK_DATA {
+			avail := bufsz - *src
+			if u64(avail) < d.bytes_left_in_chunk {
+				if *dst != *src {
+					move(buf, *dst, *src, avail)
+				}
+				*src += avail
+				*dst += avail
+				d.bytes_left_in_chunk -= u64(avail)
+				return INCOMPLETE
+			}
+			n := int(d.bytes_left_in_chunk)
+			if *dst != *src {
+				move(buf, *dst, *src, n)
+			}
+			*src += n
+			*dst += n
+			d.bytes_left_in_chunk = 0
+			d.state = IN_CHUNK_DATA_EXPECT_CR
+		}
+		if d.state == IN_CHUNK_DATA_EXPECT_CR {
+			if *src == bufsz {
+				return INCOMPLETE
+			}
+			if buf[*src] != '\r' {
+				return FAILED
+			}
+			*src += 1
+			d.state = IN_CHUNK_DATA_EXPECT_LF
+		}
+		if d.state == IN_CHUNK_DATA_EXPECT_LF {
+			if *src == bufsz {
+				return INCOMPLETE
+			}
+			if buf[*src] != '\n' {
+				return FAILED
+			}
+			*src += 1
+			d.state = IN_CHUNK_SIZE
+			continue
+		}
+		if d.state == IN_TRAILERS_LINE_HEAD {
+			for {
+				if *src == bufsz {
+					return INCOMPLETE
+				}
+				if buf[*src] != '\r' {
+					break
+				}
+				*src += 1
+			}
+			c := buf[*src]
+			*src += 1
+			if c == '\n' {
+				return COMPLETE
+			}
+			d.state = IN_TRAILERS_LINE_MIDDLE
+		}
+		if d.state == IN_TRAILERS_LINE_MIDDLE {
+			for {
+				if *src == bufsz {
+					return INCOMPLETE
+				}
+				if buf[*src] == '\n' {
+					break
+				}
+				*src += 1
+			}
+			*src += 1
+			d.state = IN_TRAILERS_LINE_HEAD
+			continue
+		}
+		panic("decoder is corrupt")
+	}
+	return FAILED
+}
+
+// Rewrites buf[0..*size] removing the chunked-encoding headers; *size becomes
+// the length of the decoded data. -2 while incomplete (call again with newly
+// arrived data), the number of octets left undecoded (from *size) once the end
+// is found, -1 on error.
+pub fn decode_chunked(mut d &Decoder, mut buf []u8, mut size &int) int {
+	mut dst := 0
+	mut src := 0
+	bufsz := *size
+	d.total_read += u64(bufsz)
+	mut ret := run(d, buf, &dst, &src, bufsz)
+	if ret == COMPLETE {
+		ret = bufsz - src
+	}
+	if dst != src {
+		move(buf, dst, src, bufsz - src)
+	}
+	*size = dst
+	// if incomplete but the overhead of the chunked encoding is >=100KB and >80%, signal an error
+	if ret == INCOMPLETE {
+		d.total_overhead += u64(bufsz - dst)
+		if d.total_overhead >= 102400 && d.total_read - d.total_overhead < d.total_read / 4 {
+			ret = -1
+		}
+	}
+	return ret
+}
+
+pub fn decode_chunked_is_in_data(d &Decoder) bool {
+	return d.state == IN_CHUNK_DATA
+}

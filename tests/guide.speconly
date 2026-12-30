@@ -1,0 +1,15 @@
+# tests/docs.sh: the built-ins and the methods of SPEC section 10 that the GUIDE
+# does not show in a code block, and why. Everything else is shown. One name a line,
+# then the reason. A name here that the guide does show, or that SPEC 10 does not
+# have, fails: the list is what the guide leaves to the reference, no more.
+cstr            C interop (Level 3) says it in prose; it is s.cstr() for a C call
+ends_with       the twin of starts_with, shown
+last_index      the twin of index, shown
+parse_decimal   Decimals shows s.parse_decimal() in prose
+parse_float     the twin of parse_int, which Errors shows
+round_even      a rounding mode of Decimals' round
+scale           a decimal's places: a query, nothing to learn
+send_for        the twin of recv_for, shown in Channels
+trunc           a rounding mode of Decimals' round
+wait_write      the twin of wait_read, shown
+wait_read_for   the twin of wait_write_for, shown

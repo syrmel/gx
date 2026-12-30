@@ -1,0 +1,1 @@
+tests/check/structfield_fail.gx:5:9: error: P has no field 'z' [E1219]

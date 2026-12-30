@@ -1,0 +1,49 @@
+// a bool in an enum's payload shares bytes with the other variants: read
+// only under its tag. gcc 14 at -O1 and -O2 (ssa-phiopt) loaded it before
+// the tag check and took the byte as 0 or 1, so truthy(V.I{n: 10}) was a
+// bool holding 11, true yet != true; gxc emits such bools as bytes (0.22.0)
+enum V {
+	B { b bool }
+	I { n int }
+	O { o ?bool }
+}
+
+fn truthy(v V) bool {
+	return match v {
+		B(x) { x.b }
+		else { true }
+	}
+}
+
+fn show(v V) string {
+	return match v {
+		B(x) { if x.b { "#t" } else { "#f" } }
+		I(x) { "${x.n}" }
+		O(x) { if x.o == none { "none" } else { "o" } }
+	}
+}
+
+// the first of xs whose truth isn't want, else -1
+fn first(xs []V, want bool) V {
+	for v in xs {
+		s := show(v)
+		if truthy(v) != want {
+			println("stop at ${s}")
+			return v
+		}
+	}
+	return V.I{n: -1}
+}
+
+fn has(v V) bool {
+	return match v {
+		O(x) { x.o != none }
+		else { false }
+	}
+}
+
+fn main() {
+	println(show(first([V.I{n: 10}, V.I{n: 20}, V.I{n: 30}], true)))
+	println(show(first([V.I{n: 10}, V.B{b: false}, V.I{n: 30}], true)))
+	println("${has(V.I{n: 10})} ${has(V.I{n: 0})} ${has(V.O{o: none})} ${has(V.O{o: true})}")
+}

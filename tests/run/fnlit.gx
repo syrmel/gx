@@ -1,0 +1,41 @@
+// function literals: fn(params) R { body } where a value is expected; they
+// capture nothing (bind gives one what it needs)
+import "lib/collections.gx"
+
+struct Opts {
+	desc bool
+}
+
+struct Op {
+	name string
+	run fn(int) int
+}
+
+fn main() {
+	mut xs := [3, 1, 2]
+	xs.sort(fn(a int, b int) bool { return a > b })
+	println("${xs[0]}${xs[1]}${xs[2]}")
+	o := &Opts{desc: false}
+	xs.sort(bind(fn(o &Opts, a int, b int) bool {
+		return if o.desc { a > b } else { a < b }
+	}, o))
+	println("${xs[0]}${xs[1]}${xs[2]}")
+	ops := [Op{name: "inc", run: fn(x int) int { return x + 1 }}, Op{name: "sq", run: fn(x int) int { return x * x }}]
+	for op in ops {
+		println("${op.name} ${op.run(7)}")
+	}
+	mut words := ["a", "bbb", "cc"]
+	println(collections.filter(words, bind(fn(n int, s string) bool { return s.len > n }, 1)).join(","))
+	twice := fn(f fn(int) int, x int) int { return f(f(x)) }
+	println("${twice(ops[0].run, 5)}")
+	nested := fn(x int) int {
+		g := fn(y int) int { return y * 10 }
+		return g(x) + 1
+	}
+	println("${nested(4)}")
+	println("${fn(x int) int { return x * 2 }(21)}") // called where it is written
+	pool {
+		h := bind(fn(n int, s string) bool { return s.len > n }, 2) // copied into the pool, used there
+		println("${h("abc")}")
+	}
+}

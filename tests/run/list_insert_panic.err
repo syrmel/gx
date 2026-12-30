@@ -1,0 +1,1 @@
+tests/run/list_insert_panic.gx:3: panic: index 2 out of range (len 1)

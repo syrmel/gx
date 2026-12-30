@@ -1,0 +1,8 @@
+// dx: a writable copy of a read-only struct would share its slice: refused (CONCEPTS 2)
+struct S { xs []int }
+fn main() {
+	a := S{xs: [1]}
+	mut b := a // want error
+	b.xs[0] = 5
+	println("${a.xs[0]}")
+}

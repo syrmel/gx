@@ -1,0 +1,9 @@
+(root
+  (fn f () void (block
+    (let x (+ 1 (* 2 3)))
+    (let y (== (& x 1) 0))
+    (let z (- (call (index (. a b) c) d e)))
+    (let mut w (& x))
+    (= (* w) 5)
+    (let v (* (+ 1 2) 3))
+    (let ok (|| (< a b) (&& (! c) (!= d e)))))))

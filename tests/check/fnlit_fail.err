@@ -1,0 +1,4 @@
+tests/check/fnlit_fail.gx:16:12: error: a function literal can't use the type parameters of the function around it ('T'); write a generic function instead [E1100]
+tests/check/fnlit_fail.gx:9:40: error: a function literal captures nothing, and 'k' belongs to the function around it: take it as the literal's first parameter and bind it, bind(fn(k T, ...) { ... }, k) [E1102]
+tests/check/fnlit_fail.gx:10:40: error: a function literal captures nothing, and 'base' belongs to the function around it: take it as the literal's first parameter and bind it, bind(fn(base T, ...) { ... }, base) [E1102]
+tests/check/fnlit_fail.gx:11:40: error: undefined: undefined_thing [E1105]

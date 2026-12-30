@@ -1,0 +1,6 @@
+C {
+	static int slow(int ms) { return ms; }
+}
+
+#blocking
+fn C.slow(ms i32) i32

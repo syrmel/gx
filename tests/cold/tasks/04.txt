@@ -1,0 +1,4 @@
+Write fn longer(a string, b string) string returning the longer string (a on tie). main prints longer("go","gx") and longer("abc","de"), one per line.
+Expected output:
+go
+abc

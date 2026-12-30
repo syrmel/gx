@@ -1,0 +1,4 @@
+tests/check/elemaddresc_fail.gx:11:10: error: id may return p, so a slice element's address can't be passed for it (it could outlive the call) (sentence 3: borrows don't outlive the call or scope that made them) [E2020]
+tests/check/elemaddresc_fail.gx:17:13: error: keepit keeps p, so a slice element's address can't be passed for it (it could outlive the call) (sentence 3: borrows don't outlive the call or scope that made them) [E2020]
+tests/check/elemaddresc_fail.gx:23:6: error: &zs[i]: 'zs' has its address taken elsewhere, so the call could reach it and grow it, leaving the pointer at the old elements (sentence 4: while you change something, nothing else touches it) [E2030]
+tests/check/elemaddresc_fail.gx:29:9: error: this function value may return its arguments, so a slice element's address can't be passed for it (it could outlive the call) (sentence 3: borrows don't outlive the call or scope that made them) [E2020]

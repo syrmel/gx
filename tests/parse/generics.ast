@@ -1,0 +1,7 @@
+(root
+  (struct Pair [K:key V]  (k K) (v V))
+  (fn (p (& Pair[K V])) swap_ok () bool (block
+    (return true)))
+  (fn max [T:ordered U] ((a T) (b T) (extra ([] Pair[T U]))) T (block
+    (let x (lit Pair [string m.Thing[int]] (k "a") (v (lit m.Thing [int]))))
+    (return a))))

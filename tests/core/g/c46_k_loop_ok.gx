@@ -1,0 +1,24 @@
+// c46: the body changes an element in place, adds to another list, and gives an element to a writer
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+fn touch(mut n &N) {
+	n.g = none
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	mut d := list[?&N]{none}
+	c.push(&N{g: none, x: 1})
+	for mut x in c {
+		if p := x {
+			p.g = none
+			d.push(p)
+			touch(p)
+		}
+	}
+	println("ok")
+}

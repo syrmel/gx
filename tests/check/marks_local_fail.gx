@@ -1,0 +1,31 @@
+// stage C: under #marks a new value bound without mut is read-only; a name
+// for part of something has the view of what it names
+struct Node { n int; next ?&Node }
+
+fn reads(n &Node) int { return n.n }
+fn writes(mut n &Node) { n.n = 1 }
+fn rd(n &Node) int {
+	x := n                          // a name for a read-only parameter's node
+	x.n = 9                         // refused: n isn't mut
+	return x.n
+}
+
+fn main() {
+	p := &Node{n: 1, next: none}
+	p.n = 2                         // refused: p isn't mut
+	writes(p)                       // refused: handed to a writer
+	m := map[string]int{}
+	m["a"] = 1                      // refused: a map is written through too
+	xs := [1, 2]
+	println("${reads(p)} ${xs[0]}") // fine: readers
+	mut q := &Node{n: 3, next: none}
+	q.n = 4                         // fine
+	r := q                          // a name for q's node: q's view
+	r.n = 5                         // fine: q is mut
+	s := p                          // a name for p's node: p's view
+	s.n = 7                         // refused: p isn't mut
+	mut fresh := map[string]&Node{"a": q}
+	e := fresh["a"]                 // a name for the map's entry: the map's view
+	e.n = 6                         // fine: fresh is mut
+	println("${rd(&Node{n: 0, next: none})}")
+}

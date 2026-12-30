@@ -1,0 +1,16 @@
+# an enum value is a struct that is built and read, never written (E5): a pointer read out of one that was
+# made in the pool is as old as what it holds, and an older node held by it, given to an into parameter,
+# is refused as for any struct (the hole of tests/check/reach_intoenum_fail.gx)
+# expect: refused
+# fault-under: call-into
+fn put(into p &N) {
+    p.l = new Leaf{}
+}
+fn main() {
+    let n = new N{}
+    pool {
+        let m = new M{n=n}
+        let q = m.n
+        put(q)
+    }
+}

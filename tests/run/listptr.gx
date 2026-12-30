@@ -1,0 +1,15 @@
+// list([p, q]): a list made from a slice of pointers (the C helper's element
+// pointer is "pointer to const element", spelled so a pointer element converts)
+struct Box { s string }
+
+fn main() {
+	a := &Box{s: "a"}
+	b := &Box{s: "b"}
+	mut l := list([a, b])
+	l.push(&Box{s: "c"})
+	l.extend([a])
+	for p in l {
+		println(p.s)
+	}
+	println("${l.len}")
+}

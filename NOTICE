@@ -1,0 +1,9 @@
+G (gx, gxc)
+Copyright 2026 Preston Meyer AG
+
+Licensed under the Apache License, Version 2.0 with the LLVM exception
+(see LICENSE). Code from other projects, and its notices, are listed in
+THIRD-PARTY.
+
+The C that gxc writes, and what is compiled from it, has an additional
+permission: see RUNTIME-EXCEPTION.

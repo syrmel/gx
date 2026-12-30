@@ -1,0 +1,10 @@
+default buffer is positive: true
+asked 4096, got 4096, reads back 4096
+smaller than the default: true
+an absurd request is clamped to net.core.rmem_max: true
+1 byte gets the kernel's least, more than asked: true
+0: true
+tiny buffer kept fewer than 10 of 40: true, at least one: true
+default buffer kept all 40: true
+closed: true
+closed reads 0: true

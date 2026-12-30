@@ -1,0 +1,1 @@
+tests/parse/fmtwide_fail.gx:2:19: error: format width or precision too large (at most 9999) [E0022]

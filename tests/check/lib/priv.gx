@@ -1,0 +1,41 @@
+// half of it pub: what importers may use
+pub struct Open {
+	n int
+}
+
+struct Hidden {
+	n int
+}
+
+pub enum Color {
+	Red
+	Green
+}
+
+enum Mode {
+	On
+	Off
+}
+
+pub const LIMIT = 10
+const SECRET = 42
+
+pub fn make() Open {
+	return Open{n: helper()}
+}
+
+fn helper() int {
+	return SECRET
+}
+
+pub fn (o Open) twice() int {
+	return o.n * 2
+}
+
+fn (o Open) inner() int {
+	return o.n
+}
+
+pub fn hidden() Hidden { // a private type in a pub signature: usable, not nameable
+	return Hidden{n: 1}
+}

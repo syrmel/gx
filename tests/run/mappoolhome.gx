@@ -1,0 +1,44 @@
+// A map made in an outer pool and written from inner pools: an entry's
+// strings are copied into blocks that belong to the map's pool, not to the
+// pool that did the write, so they are still there when the inner pools
+// have ended and been reused. Keys and values of several sizes (the store
+// classes, 16 bytes to 4 KB), replaced as the rounds go.
+import "lib/strings.gx"
+
+struct Rec {
+	name string
+	tags []string
+}
+
+fn main() {
+	pool {
+		mut m := map[string]string{}
+		mut r := map[string]Rec{}
+		for round in 0..50 {
+			pool {
+				for j in 0..30 {
+					key := "key ${j} round ${round % 3}"
+					m[key] = "value ${round} " + strings.repeat("x", round * 7 % 300)
+					r[key] = Rec{name: "name ${j}", tags: ["a${round}", "b" + strings.repeat("y", j * 11 % 200)]}
+				}
+			}
+			pool { // reuses what the last one freed
+				junk := strings.repeat("z", 5000)
+				assert_eq(junk.len, 5000)
+			}
+		}
+		mut n := 0
+		mut bytes := 0
+		for k, v in m {
+			n++
+			bytes += k.len + v.len
+		}
+		for k, v in r {
+			bytes += k.len + v.name.len
+			for t in v.tags {
+				bytes += t.len
+			}
+		}
+		println("${n} ${r.len} ${bytes}")
+	}
+}

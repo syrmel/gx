@@ -1,0 +1,17 @@
+// &y of a variable declared in a pool inside the taskgroup: the task could outlive y
+struct Leaf {
+	x int
+}
+
+fn work(mut p &Leaf) {
+	p.x = p.x + 1
+}
+
+fn main() {
+	taskgroup {
+		pool {
+			mut y := Leaf{x: 4}
+			spawn work(&y)
+		}
+	}
+}

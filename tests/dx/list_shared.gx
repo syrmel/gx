@@ -1,0 +1,11 @@
+// dx: a list is a reference: a struct copy shares its growth and its elements
+struct S { xs list[int] }
+fn main() {
+	mut a := S{xs: list[int]{}}
+	a.xs.push(1)
+	mut b := a
+	b.xs.push(2)
+	b.xs[0] = 5
+	println("${a.xs.len} ${a.xs[0]}")
+}
+// out: 2 5

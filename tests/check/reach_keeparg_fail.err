@@ -1,0 +1,2 @@
+tests/check/reach_keeparg_fail.gx:50:15: error: set may store s through n (keep), and what 'xs' holds may outlive this pool, but this value was made inside it: pass lift(...) instead, a copy in the arena under the pool, kept until that is freed (sentence 2: nothing points at a home that dies sooner) [E2013]
+tests/check/reach_keeparg_fail.gx:50:15: note: the value is in this pool (level 1), the place it is stored in is in memory that may be older than any pool here: a place must live at least as long as what is stored in it

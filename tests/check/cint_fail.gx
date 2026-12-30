@@ -1,0 +1,16 @@
+// G's int is 64-bit: C's int is i32. Warnings for int in C
+// declarations and for an int variable in a variadic call; then an error.
+fn C.printf(fmt &C.char, ...) i32
+fn C.abs(x int) int
+fn C.pipe(fds &int) i32
+type C.cmp fn(&void, &void) int
+const C.EOF int
+struct C.tm { tm_year int }
+
+fn main() {
+	n := 5
+	C.printf("%d %d\n", 7, n)
+	C.printf("%d\n", i32(n))
+	xs := [1, 2]
+	x := xs[-1]
+}

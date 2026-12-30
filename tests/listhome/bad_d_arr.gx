@@ -1,0 +1,57 @@
+struct State {
+	names list[string]
+	words []string
+	last string
+}
+
+struct Rec {
+	name string
+	tags list[string]
+}
+
+struct Box {
+	rec &Rec
+	all list[&Rec]
+}
+
+fn st_new() &State {
+	return &State{names: list[string]{}, words: []string{}, last: ""}
+}
+
+fn show(st &State) {
+	for x in st.names {
+		println(x)
+	}
+	for x in st.words {
+		println(x)
+	}
+	println(st.last)
+}
+
+struct Sub {
+	tags list[string]
+}
+
+struct Deep {
+	sub &Sub
+	val Sub
+	lists list[list[string]]
+	arr []list[string]
+	opt ?&Sub
+}
+
+fn main() {
+	mut outer := list[string]{}
+	for r in 0..3 {
+		pool {
+			req := "req-${r}"
+			t := "${req}-2"
+			mut d := &Deep{sub: &Sub{tags: list[string]{}}, val: Sub{tags: list[string]{}}, lists: list[list[string]]{}, arr: [list[string]{}], opt: none}
+			d.arr[0] = outer
+			d.arr[0].push(t) // BUG E2005
+		}
+	}
+	for x in outer {
+		println(x)
+	}
+}

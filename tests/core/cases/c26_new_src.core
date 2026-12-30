@@ -1,0 +1,15 @@
+# an object built from a parameter has that parameter among its sources: what is loaded from it
+# is in the parameter's world, and storing what f makes there needs into
+# expect: refused
+# fault-under: new-src
+fn f(keep mut p &N) {
+    let x = new M{n=p}
+    let z = x.n
+    z.l = new Leaf{}
+}
+fn main() {
+    let outer = new N{}
+    pool {
+        f(outer)
+    }
+}

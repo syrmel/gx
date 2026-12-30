@@ -1,0 +1,85 @@
+// lib/http's timeouts and limits, set small: a body past max_body is a
+// 413; headers slower than header_timeout (in total, however they trickle)
+// close the connection; an idle connection closes after idle_timeout; past
+// max_conns the oldest idle connection makes room, and with none idle a
+// new one gets a 503.
+import "lib/http.gx"
+import "lib/net.gx"
+
+fn handle(mut n &int, mut req &http.Request) {
+	*n += 1
+	if req.path == "/slow" {
+		sleep(200) or {}
+	}
+	req.reply(200, "text/plain", "ok ${req.body.len}")
+}
+
+// the status line of the reply to raw, or what happened instead
+fn raw(port int, s string) string {
+	c := net.connect("127.0.0.1", port) or { return err.msg }
+	defer c.close()
+	c.write(s) or { return err.msg }
+	return c.line() or { "closed without a reply" }
+}
+
+fn trickle(port int) string {
+	c := net.connect("127.0.0.1", port) or { return err.msg }
+	defer c.close()
+	c.write("GET / HTTP/1.1\r\n") or { return err.msg }
+	for i in 0..20 { // a header byte every 10 ms: each read is quick, all of them aren't
+		sleep(10) or {}
+		c.write("X") or { return "closed by the server" }
+	}
+	return c.line() or { "closed by the server" }
+}
+
+fn idle(port int) string {
+	c := net.connect("127.0.0.1", port) or { return err.msg }
+	defer c.close()
+	return c.line() or { "closed" } // the server closes it: nothing comes
+}
+
+fn busy(port int) {
+	r := raw(port, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n")
+	println("busy: ${r}")
+}
+
+fn client(mut srv http.Server) {
+	defer srv.stop()
+	p := srv.port
+	println("small body: ${raw(p, "PUT / HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello")}")
+	println("large body: ${raw(p, "PUT / HTTP/1.1\r\nContent-Length: 2000\r\n\r\n")}")
+	println("chunked past it: ${raw(p, "PUT / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n800\r\n")}")
+	println("trickled headers: ${trickle(p)}")
+	println("idle: ${idle(p)}")
+	// two connections at most: an idle one makes room for a third
+	a := net.connect("127.0.0.1", p) or { return }
+	defer a.close()
+	sleep(20) or {}
+	println("past the limit, one idle: ${raw(p, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")}")
+	println("the idle one: ${a.line() or { "closed" }}")
+	// both busy: a third gets a 503
+	taskgroup {
+		spawn busy(p)
+		spawn busy(p)
+		sleep(50) or {}
+		println("past the limit, none idle: ${raw(p, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")}")
+	}
+}
+
+fn main() {
+	mut srv := http.listen(0) or {
+		println(err.msg)
+		return
+	}
+	srv.max_body = 1000
+	srv.header_timeout = 100
+	srv.idle_timeout = 100
+	srv.max_conns = 2
+	mut n := 0
+	taskgroup {
+		spawn client(srv)
+		http.serve(srv, bind(handle, &n))
+	}
+	println("handled ${n}")
+}

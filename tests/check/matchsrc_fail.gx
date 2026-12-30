@@ -1,0 +1,116 @@
+// hole 8: a match expression holds what its arms hold. Up to 0.35.0 the checker lost where such a value comes
+// from, and accepted every function below: pool memory kept past its pool, a local's address returned or
+// stored, a C pointer into a pool, workers writing what they share, a view of a list returned or kept
+struct Leaf {
+	x int
+}
+
+struct N {
+	l ?&Leaf
+	n int
+}
+
+struct Box {
+	v []int
+}
+
+enum M {
+	V {
+		n &N
+	}
+}
+
+fn pool_param(keep mut p &N) {
+	mut z := match 1 {
+		1 { p }
+		else { p }
+	}
+	z.l = &Leaf{x: 7}
+}
+
+fn from_enum(keep mut p &N) {
+	mut x := &M.V{n: p}
+	mut z := match *x {
+		V(h) { h.n }
+	}
+	z.l = &Leaf{x: 7}
+}
+
+fn stack_into(into o &N) {
+	mut y := Leaf{x: 7}
+	mut l := match 1 {
+		1 { &y }
+		else { &y }
+	}
+	o.l = l
+}
+
+fn stack_keep(mut o &N, keep mut l &Leaf) {
+	o.l = l
+}
+
+fn stack_given(mut o &N) {
+	mut y := Leaf{x: 7}
+	stack_keep(o, match 1 {
+		1 { &y }
+		else { &y }
+	})
+}
+
+fn stack_returned() &Leaf {
+	mut y := Leaf{x: 7}
+	mut l := match 1 {
+		1 { &y }
+		else { &y }
+	}
+	return l
+}
+
+fn c_pointer() {
+	mut v := ""
+	pool {
+		s := "made ${v.len} here"
+		mut q := match 1 {
+			1 { s.cstr() }
+			else { s.cstr() }
+		}
+		v = cview(q, 3)
+	}
+	println(v)
+}
+
+fn work(mut p &N, i int, n int) int {
+	mut q := match i {
+		0 { p }
+		else { p }
+	}
+	q.n = i
+	return i
+}
+
+fn workers(mut p &N) int {
+	return parallel(2, bind(work, p)).len
+}
+
+fn view_returned() []int {
+	mut l := list[int]{1, 2}
+	return match 1 {
+		1 { l[0..1] }
+		else { l[0..1] }
+	}
+}
+
+fn put(mut b &Box, keep mut v []int) {
+	b.v = v
+}
+
+fn view_kept(mut b &Box) {
+	mut l := list[int]{1, 2}
+	put(b, match 1 {
+		1 { l[0..1] }
+		else { l[0..1] }
+	})
+}
+
+
+fn main() {}

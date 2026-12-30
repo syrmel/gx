@@ -1,0 +1,2 @@
+tests/check/slicepush_fail.gx:3:2: error: push() would change []int, which is reached through read-only list[int] [E1092]
+tests/check/slicepush_fail.gx:2:2: note: 'xs' isn't mut, so it is read-only: declare it `mut xs := ...` to write through it or hand it to a writer (gx fix writes it)

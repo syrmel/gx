@@ -1,0 +1,1 @@
+tests/check/matchret_fail.gx:2:1: error: function f must end in a return statement [E1399]

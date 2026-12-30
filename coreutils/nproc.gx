@@ -1,0 +1,132 @@
+// nproc: the number of processing units available to the process (GNU coreutils' nproc).
+//   nproc [--all] [--ignore=N]
+// The CPUs this process may run on (os.cpus: its affinity), or with --all
+// every installed one; OMP_NUM_THREADS, when it holds a positive number,
+// replaces the first and OMP_THREAD_LIMIT caps it, as GNU's do; --ignore=N
+// takes N off the result, which stays at least 1.
+import "lib/flag.gx"
+import "lib/os.gx"
+import "common.gx"
+
+#include <unistd.h>
+
+fn C.sysconf(name i32) i64
+const C._SC_NPROCESSORS_CONF i32
+
+// the CPUs the machine has installed, whatever this process may use
+fn installed() u64 {
+	n := C.sysconf(C._SC_NPROCESSORS_CONF)
+	return if n > 0 { u64(n) } else { 1 }
+}
+
+const MAX u64 = 0xFFFFFFFFFFFFFFFF
+
+struct Num {
+	v u64
+	end int   // where the digits stop
+	over bool // there were more than u64 holds: v is MAX
+}
+
+// the decimal digits of s from `from`, saturating at MAX
+fn digits(s string, from int) Num {
+	mut v := u64(0)
+	mut over := false
+	mut i := from
+	for i < s.len && s[i] >= '0' && s[i] <= '9' {
+		d := u64(s[i] - '0')
+		if !over {
+			if v > MAX / 10 || (v == MAX / 10 && d > MAX % 10) {
+				v = MAX
+				over = true
+			} else {
+				v = v * 10 + d
+			}
+		}
+		i++
+	}
+	return Num{v: v, end: i, over: over}
+}
+
+fn space(c u8) bool {
+	return c == ' ' || (c >= 9 && c <= 13)
+}
+
+// OpenMP's list value: its first number, if it is a positive decimal (leading
+// spaces and a trailing space before a comma allowed); 0 if there is none
+fn omp(name string) u64 {
+	s := os.getenv(name) or { return 0 }
+	mut i := 0
+	for i < s.len && space(s[i]) {
+		i++
+	}
+	n := digits(s, i)
+	if n.end == i {
+		return 0
+	}
+	i = n.end
+	for i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') {
+		i++
+	}
+	if i < s.len && s[i] != ',' {
+		return 0
+	}
+	return n.v
+}
+
+// --ignore's value as strtoul reads it (blanks, a +), no sign of minus and
+// nothing after the digits: the number, or why not, as GNU words it
+fn number(s string) !u64 {
+	mut i := 0
+	for i < s.len && space(s[i]) {
+		i++
+	}
+	if i < s.len && s[i] == '+' {
+		i++
+	}
+	n := digits(s, i)
+	if n.end == i || n.end < s.len {
+		return error("invalid number: ${common.q(s)}")
+	}
+	if n.over {
+		return error("invalid number: ${common.q(s)}: Value too large for defined data type")
+	}
+	return n.v
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 0, long: "all", arg: flag.NONE},
+		flag.Opt{short: 0, long: "ignore", arg: flag.REQUIRED},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut all := false
+	mut ignore := u64(0)
+	for o in p.opts {
+		match o.name {
+			"all" { all = true }
+			"ignore" {
+				ignore = number(o.value) or {
+					common.warn(err.msg)
+					return 1
+				}
+			}
+			else {}
+		}
+	}
+	if p.args.len > 0 {
+		return common.usage("extra operand ${common.q(p.args[0])}")
+	}
+	mut n := installed()
+	if !all {
+		n = omp("OMP_NUM_THREADS")
+		if n == 0 {
+			n = u64(os.cpus())
+		}
+		limit := omp("OMP_THREAD_LIMIT")
+		if limit > 0 && n > limit {
+			n = limit
+		}
+	}
+	println(if ignore < n { n - ignore } else { 1 })
+	return 0
+}

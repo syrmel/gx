@@ -1,0 +1,19 @@
+// map[&T]V: keyed by address (the pointed-to value isn't compared)
+struct Node {
+	name string
+}
+
+fn main() {
+	mut a := &Node{name: "a"}
+	mut b := &Node{name: "b"}
+	mut seen := map[&Node]int{a: 1}
+	seen[b] = 2
+	seen[a] += 10
+	mut twin := &Node{name: "a"} // equal contents, another address
+	println("${seen[a]} ${seen[b]} ${seen.has(twin)} ${seen.len}")
+	for k, v in seen {
+		println("${k.name}=${v}")
+	}
+	seen.remove(a)
+	println("${seen.keys()[0].name} ${seen.get(a) or { -1 }}")
+}

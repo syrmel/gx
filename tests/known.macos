@@ -1,0 +1,10 @@
+# Programs of tests/run that are expected to fail on macOS: name, then why
+# (the causes are in the roadmap). tests/e2e.sh still runs them; it fails if one
+# passes, so take its line out then.
+errorkind	rmdir / is EISDIR there
+netconnectfor	a backlog of 0 means the largest there
+netemfile	accept() out of descriptors drops the queued connection
+tasks	stack overflow: deeper frames than on x86-64
+udpbuf	no least receive buffer
+unixgram	a full queue is ENOBUFS; paths of 103 bytes, not 107
+unixstream	a full queue refuses the connection; paths of 103 bytes, not 107

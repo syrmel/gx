@@ -1,0 +1,14 @@
+(root
+  (struct P (x int))
+  (fn (p P) get () int (block
+    (return (. p:P x):int)))
+  (fn (mut (p (& P))) set ((v int)) void (block
+    (= (. p:&P x):int v:int)))
+  (fn (mut (p (& P))) twice () void (block
+    (call (. p:&P set) (* (call (. (* p:&P):P get)):int 2:int):int):void))
+  (fn main () void (block
+    (let mut p (lit P (x 1:int)):P)
+    (call (. (& p:P):&P set) (+ (call (. p:P get)):int 1:int):int):void
+    (let q (& p:P):&P)
+    (call (. q:&P twice)):void
+    (call println (interp (fmt (call (. (* q:&P):P get)):int 04):string):string):void)))

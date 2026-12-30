@@ -1,0 +1,1 @@
+tests/check/ifacepriv_fail.gx:7:14: error: &sinks.Secret doesn't fit sinks.Sink: its method write is private to its module [E1110]

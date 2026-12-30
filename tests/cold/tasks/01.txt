@@ -1,0 +1,4 @@
+Write fn add_all(...) that appends the numbers 1..=n to a list of ints given by the caller. main creates an empty list, calls add_all(list, 3), then add_all(list, 2), prints the list length and its elements space-separated.
+Expected output:
+5
+1 2 3 1 2

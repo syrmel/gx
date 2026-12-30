@@ -1,0 +1,20 @@
+// gx test -san: a test whose C function writes past its buffer passes plainly
+// (the neighbour's byte is corrupted unseen) and fails under -san
+#include <string.h>
+
+C {
+	static void fill(char *p, int c, int n) { memset(p, c, n); }
+}
+fn C.fill(p &C.char, c i32, n i32)
+
+test "overruns" {
+	mut a := []u8.zero(16)
+	b := []u8.zero(16)
+	C.fill(a.cptr(), 1, 20)
+	assert(b.len == 16)
+}
+
+test "clean" {
+	a := []u8.zero(16)
+	assert(a.len == 16)
+}

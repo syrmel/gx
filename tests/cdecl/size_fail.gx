@@ -1,0 +1,9 @@
+// tm_year is an int in C: declared i64 here, the C compiler refuses it
+#include <time.h>
+
+struct C.tm {
+	tm_year i64
+}
+
+fn main() {
+}

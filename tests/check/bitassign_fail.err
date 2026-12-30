@@ -1,0 +1,1 @@
+tests/check/bitassign_fail.gx:3:2: error: operator |= needs integers, got f64 [E1073]

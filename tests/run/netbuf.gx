@@ -1,0 +1,68 @@
+// lib/net's one read buffer per thread: input one connection leaves
+// unconsumed (pipelined lines, a partial line, a block larger than the
+// buffer) survives other connections reading in between.
+import "lib/net.gx"
+
+fn serve(c net.Conn, mut out map[string]string) {
+	defer c.close()
+	mut got := ""
+	// two whole lines and the start of a third arrive in one write
+	first := c.line() or { "?" }
+	got += first + "|"
+	sleep(10) or { return } // the other connections read now
+	got += (c.line() or { "?" }) + "|"
+	sleep(10) or { return }
+	got += (c.line() or { "?" }) + "|" // finished by a later write
+	// a block bigger than the shared buffer, in pieces
+	b := c.bytes(40000) or { "short" }
+	got += "${b.len}:${b[0]}${b[39999]}|"
+	got += (c.line() or { "?" }) + "|"
+	rest := c.rest()
+	got += "rest ${rest.len}"
+	out[first] = got
+}
+
+fn accept_n(ln net.Listener, n int, mut out map[string]string) {
+	taskgroup {
+		for _ in 0..n {
+			c := ln.accept() or { return }
+			spawn serve(c, out)
+		}
+	}
+}
+
+fn client(port int, id int) {
+	c := net.connect("127.0.0.1", port) or { return }
+	c.write("a${id}\nb${id}\nc") or { return }
+	sleep(30) or { return }
+	c.write("${id}\n") or { return }
+	mut blk := list[u8]{}
+	for i in 0..40000 {
+		blk.push(u8(if i == 0 { 'x' } else if i == 39999 { 'z' } else { 'y' }))
+	}
+	s := string(blk)
+	c.write(s[0..10000]) or { return }
+	sleep(5) or { return }
+	c.write(s[10000..30000]) or { return }
+	sleep(5) or { return }
+	c.write(s[30000..] + "tail${id}\n") or { return }
+	c.write("end of ${id}") or { return }
+	c.close()
+}
+
+fn main() {
+	ln := net.listen(0) or { return }
+	mut out := map[string]string{}
+	taskgroup {
+		spawn accept_n(ln, 4, out)
+		for id in 0..4 {
+			spawn client(ln.port, id)
+		}
+	}
+	ln.close()
+	mut keys := out.keys()
+	keys.sort()
+	for k in keys {
+		println("${k}: ${out[k]}")
+	}
+}

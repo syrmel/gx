@@ -1,0 +1,5 @@
+fn main() {
+	m := map[string]int{"a": 1}
+	println("${m["a"]}")
+	println("${m["b"]}")
+}

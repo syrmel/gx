@@ -1,0 +1,18 @@
+// c29: into on a list parameter: what the callee adds is made in the caller's current arena, so a list
+// from outside the pool is refused, as for any non-flat place
+// expect: refused E2011
+struct N {
+	g ?&N
+	x int
+}
+
+fn push2(into c list[?&N]) {
+	c.push(&N{g: none, x: 2})
+}
+
+fn main() {
+	mut outer := list[?&N]{none}
+	pool {
+		push2(outer)
+	}
+}

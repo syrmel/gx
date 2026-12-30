@@ -1,0 +1,17 @@
+// a pointer to an enum value made in a pool is memory of the pool, as a
+// pointer to a struct is: it can't be stored where it outlives the pool
+enum Shape {
+	Dot { n int }
+	Blank
+}
+
+fn dot(n int) &Shape {
+	return &Shape.Dot{n: n}
+}
+
+fn f() {
+	mut outer := dot(0)
+	pool {
+		outer = dot(1)
+	}
+}

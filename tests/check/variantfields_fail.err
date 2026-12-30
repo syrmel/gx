@@ -1,0 +1,1 @@
+tests/check/variantfields_fail.gx:2:19: error: E.A has fields: write E.A{...} [E1257]

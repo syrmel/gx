@@ -1,0 +1,280 @@
+// Outyet is a web server that announces whether or not a particular Go version
+// has been tagged. A port to G of outyet/main.go (golang/example 7f05d21),
+// Copyright 2023 The Go Authors, BSD-style licence (the notice is in
+// THIRD-PARTY).
+//
+// Differences from the original, all library gaps: plain http only (no TLS);
+// -url names the base the version is appended to (the original's is a
+// constant, an https one); the listener takes every address, whatever host
+// -http names.
+import "lib/http.gx"
+import "lib/net.gx"
+import "lib/json.gx"
+import "lib/strings.gx"
+import "lib/os.gx"
+
+const BASE_CHANGE_URL = "http://go.googlesource.com/go/+/"
+
+// Exported variables for monitoring the server.
+// These are exported via HTTP as a JSON object at /debug/vars.
+struct Vars {
+	hit_count int
+	poll_count int
+	poll_error cell[string]
+	poll_error_count int
+}
+
+// Server implements the outyet server. It serves the user interface and polls
+// the remote repository for changes.
+struct Server {
+	version string
+	url string
+	period i64 // ms
+
+	yes bool
+}
+
+// what the handler is bound to
+struct App {
+	server &Server
+	vars &Vars
+}
+
+// poll polls the change URL for the specified period until the tag exists.
+// Then it sets the Server's yes field true and exits.
+fn poll(mut s &Server, mut vars &Vars) {
+	for {
+		pool {
+			if is_tagged(s.url, vars) {
+				break
+			}
+		}
+		sleep(s.period) or { return }
+	}
+	s.yes = true
+}
+
+struct Url {
+	host string
+	port int
+	path string
+}
+
+fn parse_url(url string) !Url {
+	if !url.starts_with("http://") {
+		return error("unsupported protocol scheme in ${url}")
+	}
+	rest := url[7..]
+	slash := rest.index("/")
+	at := if slash != none { slash or { 0 } } else { rest.len }
+	authority := rest[..at]
+	path := if at < rest.len { rest[at..] } else { "/" }
+	colon := authority.last_index(":") or { return Url{host: authority, port: 80, path: path} }
+	port := authority[colon + 1..].parse_int()?
+	return Url{host: authority[..colon], port: port, path: path}
+}
+
+// the status of a HEAD request to url, redirects followed
+fn head(url string) !int {
+	mut at := url
+	for _ in 0..10 {
+		u := parse_url(at)?
+		c := net.connect(u.host, u.port)?
+		defer c.close()
+		host := if u.port == 80 { u.host } else { "${u.host}:${u.port}" }
+		r := http.request(c, "HEAD", host, u.path, "")?
+		s := r.status
+		if s != 301 && s != 302 && s != 303 && s != 307 && s != 308 {
+			return s
+		}
+		to := r.header("location") or { return s }
+		at = if to.starts_with("/") { "http://${host}${to}" } else { to }
+	}
+	return error("stopped after 10 redirects")
+}
+
+// isTagged makes an HTTP HEAD request to the given URL and reports whether it
+// returned a 200 OK response.
+fn is_tagged(url string, mut vars &Vars) bool {
+	vars.poll_count += 1
+	status := head(url) or e {
+		eprintln(e.msg)
+		vars.poll_error[] = e.msg
+		vars.poll_error_count += 1
+		return false
+	}
+	return status == 200
+}
+
+// html/template's escaping of text and of a quoted attribute
+fn escape_html(mut b list[u8], s string) {
+	for c in s {
+		match c {
+			0 { b.extend("�") }
+			'"' { b.extend("&#34;") }
+			'&' { b.extend("&amp;") }
+			'\'' { b.extend("&#39;") }
+			'+' { b.extend("&#43;") }
+			'<' { b.extend("&lt;") }
+			'>' { b.extend("&gt;") }
+			else { b.push(c) }
+		}
+	}
+}
+
+fn alnum(c u8) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// html/template's normalizing of a URL: what may not stand in one is
+// percent-encoded
+fn normalize_url(s string) string {
+	mut b := list[u8]{}
+	for i in 0..s.len {
+		c := s[i]
+		keep_it := alnum(c) || "!#$&*+,/:;=?@[]-._~".contains(s[i..i + 1]) || (c == '%' && i + 2 < s.len && strings.hex_value(s[i + 1]) >= 0 && strings.hex_value(s[i + 2]) >= 0)
+		if keep_it {
+			b.push(c)
+		} else {
+			b.push('%')
+			b.push(strings.hex_digit(int(c >> 4), false))
+			b.push(strings.hex_digit(int(c & 15), false))
+		}
+	}
+	return string(b)
+}
+
+// the page that drives the user interface (the original's template)
+fn page(version string, url string, yes bool) string {
+	mut b := list[u8]{}
+	b.extend("\n<!DOCTYPE html><html><body><center>\n\t<h2>Is Go ")
+	escape_html(b, version)
+	b.extend(" out yet?</h2>\n\t<h1>\n\t")
+	if yes {
+		b.extend("\n\t\t<a href=\"")
+		escape_html(b, normalize_url(url))
+		b.extend("\">YES!</a>\n\t")
+	} else {
+		b.extend("\n\t\tNo. :-(\n\t")
+	}
+	b.extend("\n\t</h1>\n</center></body></html>\n")
+	return string(b)
+}
+
+fn expvars(v &Vars) string {
+	return "{\n\"hitCount\": ${v.hit_count},\n\"pollCount\": ${v.poll_count},\n\"pollError\": ${json.quote(v.poll_error[])},\n\"pollErrorCount\": ${v.poll_error_count}\n}\n"
+}
+
+// the HTTP user interface
+fn handle(mut app &App, mut r &http.Request) {
+	if r.path == "/debug/vars" {
+		r.reply(200, "application/json; charset=utf-8", expvars(app.vars))
+		return
+	}
+	app.vars.hit_count += 1
+	s := app.server
+	r.reply(200, "text/html; charset=utf-8", page(s.version, s.url, s.yes))
+}
+
+// Go's duration syntax ("5s", "1m30s", "1.5h"), in milliseconds
+fn parse_duration(text string) !i64 {
+	if text == "0" {
+		return 0
+	}
+	mut ns := 0.0
+	mut i := 0
+	for i < text.len {
+		start := i
+		for i < text.len && ((text[i] >= '0' && text[i] <= '9') || text[i] == '.') {
+			i++
+		}
+		n := text[start..i].parse_float()?
+		unit_start := i
+		for i < text.len && !((text[i] >= '0' && text[i] <= '9') || text[i] == '.') {
+			i++
+		}
+		scale := match text[unit_start..i] {
+			"ns" { 1.0 }
+			"us" { 1000.0 }
+			"µs" { 1000.0 }
+			"ms" { 1000000.0 }
+			"s" { 1000000000.0 }
+			"m" { 60000000000.0 }
+			"h" { 3600000000000.0 }
+			else { return error("invalid duration ${text}") }
+		}
+		ns += n * scale
+	}
+	if text.len == 0 {
+		return error("invalid duration")
+	}
+	return i64(ns / 1000000.0)
+}
+
+struct Flags {
+	addr string
+	poll i64
+	version string
+	base string
+}
+
+// -name value and -name=value, with one dash or two
+fn parse_flags(argv []string) !Flags {
+	mut f := Flags{addr: "localhost:8080", poll: 5000, version: "1.4", base: BASE_CHANGE_URL}
+	mut i := 1
+	for i < argv.len {
+		a := argv[i]
+		if !a.starts_with("-") {
+			return error("unexpected argument ${a}")
+		}
+		mut name := a[1..]
+		if name.starts_with("-") {
+			name = name[1..]
+		}
+		mut value := ""
+		if eq := name.index("=") {
+			value = name[eq + 1..]
+			name = name[..eq]
+		} else {
+			i++
+			if i >= argv.len {
+				return error("flag needs an argument: ${a}")
+			}
+			value = argv[i]
+		}
+		match name {
+			"http" { f.addr = value }
+			"poll" { f.poll = parse_duration(value)? }
+			"version" { f.version = value }
+			"url" { f.base = value }
+			else { return error("flag provided but not defined: ${a}") }
+		}
+		i++
+	}
+	return f
+}
+
+fn run(f Flags) ! {
+	colon := f.addr.last_index(":") or { return error("missing port in address ${f.addr}") }
+	mut srv := http.listen(f.addr[colon + 1..].parse_int()?)?
+	mut vars := &Vars{hit_count: 0, poll_count: 0, poll_error: cell(""), poll_error_count: 0}
+	mut server := &Server{version: f.version, url: "${f.base}go${f.version}", period: f.poll, yes: false}
+	mut app := App{server: server, vars: vars}
+	taskgroup {
+		spawn poll(server, vars)
+		eprintln("serving http://${f.addr}")
+		http.serve(srv, bind(handle, &app))
+	}
+}
+
+fn main() int {
+	f := parse_flags(os.args()) or {
+		eprintln("outyet: ${err.msg}")
+		return 2
+	}
+	run(f) or {
+		eprintln("outyet: ${err.msg}")
+		return 1
+	}
+	return 0
+}

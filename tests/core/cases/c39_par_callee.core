@@ -1,0 +1,13 @@
+# a worker that writes through a callee: the callee's mut passes up, so the worker needs mut on its parameter
+# expect: refused
+# fault-under: passmut
+fn bump(mut p &N) {
+    p.x = 1
+}
+fn work(p &N) {
+    bump(p)
+}
+fn main() {
+    let a = new N{}
+    parallel work(a)
+}

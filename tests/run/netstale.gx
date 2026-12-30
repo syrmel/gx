@@ -1,0 +1,64 @@
+// e2e: a network namespace of its own
+// Stale copies of a closed connection, and a close under a waiting write.
+// A copy of a closed Conn finds no input and leaves alone what a new
+// connection on the same descriptor has buffered. A write waiting for the
+// peer to take what is queued fails with "connection closed" once another
+// task closes the connection (it once returned as if the bytes had gone).
+import "lib/net.gx"
+
+fn stale(ln net.Listener) ! {
+	old := net.connect("127.0.0.1", ln.port)?
+	a := ln.accept()?
+	old.close()
+	a.close()
+	c := net.connect("127.0.0.1", ln.port)? // old's number again
+	defer c.close()
+	s := ln.accept()?
+	defer s.close()
+	s.write("first\nsec")?
+	println("line: ${c.line() or { "?" }}") // "sec" stays buffered
+	println("old: open ${old.open()}, ready ${old.ready()}, line ${old.line() or { "none" }}, rest \"${old.rest()}\"")
+	s.write("ond\n")?
+	println("line: ${c.line() or { "?" }}")
+}
+
+fn writer(c net.Conn, big string) {
+	c.write(big) or {
+		println("writer: ${err.msg}")
+		return
+	}
+	println("writer: ok")
+}
+
+fn closed(ln net.Listener) ! {
+	c := net.connect("127.0.0.1", ln.port)?
+	s := ln.accept()? // never reads
+	defer s.close()
+	mut b := list[u8]{}
+	for _ in 0..(32 << 20) {
+		b.push('x')
+	}
+	big := string(b)
+	taskgroup {
+		spawn writer(c, big)
+		sleep(30)?
+		c.timeouts(0, 30) // for close: it gives up on what is queued
+		c.close()
+		println("closed: open ${c.open()}")
+	}
+}
+
+fn run() ! {
+	ln := net.listen(0)?
+	defer ln.close()
+	stale(ln)?
+	closed(ln)?
+}
+
+fn main() int {
+	run() or {
+		eprintln("netstale: ${err.msg}")
+		return 1
+	}
+	return 0
+}

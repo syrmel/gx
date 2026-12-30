@@ -1,0 +1,153 @@
+// hole 10 (0.39.0): a parameter stored in a local, then a list shrunk (the caller holds a view) through it
+// (part 1); gxc 0.38.0 accepted every function here
+struct U {
+	name string
+	items list[int]
+}
+
+struct S {
+	t &U
+}
+
+struct O {
+	s &S
+}
+
+fn set(mut s &S, keep mut p &U) {
+	s.t = p
+}
+
+interface Setter {
+	fn (mut) put(keep mut p &U)
+}
+
+fn (mut s &S) put(keep mut p &U) {
+	s.t = p
+}
+
+struct W {
+	s &S
+}
+
+enum Box {
+	No
+	Has { s &S }
+}
+
+fn setw(mut w W, keep mut p &U) {
+	w.s.t = p
+}
+
+fn put0(mut a []&U, keep mut p &U) {
+	a[0] = p
+}
+
+fn put1(mut m map[int]&U, keep mut p &U) {
+	m[1] = p
+}
+
+fn same(keep mut s &S) &S {
+	return s
+}
+
+fn inner(keep mut o &O) &S {
+	return o.s
+}
+
+
+fn w_field(keep mut p &U) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	s.t = p
+	s.t.items.clear()
+	s.t.items.push(7)
+}
+
+fn call_field() {
+	mut t := &U{name: "a", items: list[int]{1, 2, 3}}
+	v := t.items[0..2]
+	w_field(t)
+	println("view ${v[0]}")
+}
+
+fn w_mapkey_lit(keep mut p &U) {
+	mut m := map[&U]int{p: 1}
+	for k, n in m {
+	k.items.clear()
+	k.items.push(7)
+		println("${n}")
+	}
+}
+
+fn call_mapkey_lit() {
+	mut t := &U{name: "a", items: list[int]{1, 2, 3}}
+	v := t.items[0..2]
+	w_mapkey_lit(t)
+	println("view ${v[0]}")
+}
+
+fn w_push(keep mut p &U) {
+	mut l := list[&U]{}
+	l.push(p)
+	l[0].items.clear()
+	l[0].items.push(7)
+}
+
+fn call_push() {
+	mut t := &U{name: "a", items: list[int]{1, 2, 3}}
+	v := t.items[0..2]
+	w_push(t)
+	println("view ${v[0]}")
+}
+
+fn w_callee(keep mut p &U) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	set(s, p)
+	s.t.items.clear()
+	s.t.items.push(7)
+}
+
+fn call_callee() {
+	mut t := &U{name: "a", items: list[int]{1, 2, 3}}
+	v := t.items[0..2]
+	w_callee(t)
+	println("view ${v[0]}")
+}
+
+fn w_alias_ptr_rev(keep mut p &U) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut y := s
+	s.t = p
+	y.t.items.clear()
+	y.t.items.push(7)
+}
+
+fn call_alias_ptr_rev() {
+	mut t := &U{name: "a", items: list[int]{1, 2, 3}}
+	v := t.items[0..2]
+	w_alias_ptr_rev(t)
+	println("view ${v[0]}")
+}
+
+fn w_byvalue(keep mut p &U) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut w := W{s: s}
+	setw(w, p)
+	s.t.items.clear()
+	s.t.items.push(7)
+}
+
+fn call_byvalue() {
+	mut t := &U{name: "a", items: list[int]{1, 2, 3}}
+	v := t.items[0..2]
+	w_byvalue(t)
+	println("view ${v[0]}")
+}
+
+fn main() {
+	call_field()
+	call_mapkey_lit()
+	call_push()
+	call_callee()
+	call_alias_ptr_rev()
+	call_byvalue()
+}

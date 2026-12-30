@@ -1,0 +1,1 @@
+tests/check/retlocal_fail.gx:3:9: error: cannot return a pointer to a local variable ('x'): it dies with the function (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2035]

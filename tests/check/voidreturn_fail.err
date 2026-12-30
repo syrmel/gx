@@ -1,0 +1,1 @@
+tests/check/voidreturn_fail.gx:2:9: error: function f has no return type but returns a value (int) [E1301]

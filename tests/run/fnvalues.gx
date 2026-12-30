@@ -1,0 +1,125 @@
+import "lib/util.gx"
+
+struct Person {
+	name string
+	age int
+}
+
+fn by_age(a Person, b Person) bool { return a.age < b.age }
+fn by_name(a Person, b Person) bool { return a.name < b.name }
+fn desc(a int, b int) bool { return a > b }
+
+fn twice(f fn(int) int, x int) int { return f(f(x)) }
+fn inc(x int) int { return x + 1 }
+fn square(x int) int { return x * x }
+
+fn parse(s string) !int { return int(s.parse_int()?) }
+
+struct Op {
+	name string
+	run fn(int) int
+}
+
+fn pick(name string) fn(int) int {
+	return if name == "inc" { inc } else { square }
+}
+
+fn trace(s string) int {
+	println("  arg ${s}")
+	return 0
+}
+fn get_f() fn(int) int {
+	println("  callee")
+	return inc
+}
+
+fn apply_all(fs []fn(string) !int, s string) []int {
+	mut out := list[int]{}
+	for f in fs {
+		out.push(f(s) or { -1 })
+	}
+	return out.take()
+}
+
+struct Box {
+	items list[string]
+	n int
+}
+
+fn put(mut b &Box, keep s string) { // keeps what it is given
+	b.items.push(s)
+}
+
+fn count(mut b &Box, s string) { // keeps nothing
+	b.n += s.len
+}
+
+// a call through a local made from a function's name is checked against
+// that function alone: count keeps nothing of s, so pool data may go in,
+// though put (of the same type, also a value) keeps it
+fn narrowed() int {
+	f := count
+	g := put
+	mut b := Box{items: list[string]{}, n: 0}
+	g(&b, "kept")
+	for i in 0..3 {
+		pool {
+			f(&b, "x${i}")
+		}
+	}
+	return b.items.len + b.n
+}
+
+fn main() {
+	println("narrowed ${narrowed()}")
+	println("${twice(inc, 5)} ${twice(square, 3)} ${twice(pick("inc"), 0)}")
+	ops := [Op{name: "inc", run: inc}, Op{name: "sq", run: square}]
+	for op in ops {
+		println("${op.name}: ${op.run(7)}")
+	}
+	println("${ops[1].run == square} ${ops[0].run == square}")
+	// the callee is evaluated before the arguments
+	n := get_f()(trace("x"))
+	println("n=${n}")
+	println("${apply_all([parse], "12")[0]} ${apply_all([parse], "zz")[0]}")
+	f := util.sq                    // a function of another module
+	println("${f(1.5)}")
+
+	mut nums := [5, 3, 9, 1, 3, 7]
+	nums.sort()
+	println("${nums[0]} ${nums[1]} ${nums[2]} ${nums[3]} ${nums[4]} ${nums[5]}")
+	nums.sort(desc)
+	println("${nums[0]} ${nums[5]}")
+	mut words := ["pear", "apple", "fig", "apple pie", ""]
+	words.sort()
+	println(words.join(","))
+	mut people := [
+		Person{name: "cy", age: 30},
+		Person{name: "al", age: 25},
+		Person{name: "bo", age: 30},
+		Person{name: "di", age: 25},
+	]
+	people.sort(by_name)
+	people.sort(by_age)             // stable: equal ages keep name order
+	for p in people {
+		print("${p.name}${p.age} ")
+	}
+	println("")
+	mut empty := []int{}
+	empty.sort()
+	mut fl := [2.5, -1.0, 0.5]
+	fl.sort()
+	println("${fl[0]} ${fl[2]} ${empty.len}")
+	mut big := list[int]{}
+	for i in 0..1000 {
+		big.push((i * 7919) % 1000)
+	}
+	big.sort()
+	mut ok := true
+	for i, v in big {
+		if v != int(i) {
+			ok = false
+		}
+	}
+	println("big sorted: ${ok}")
+}

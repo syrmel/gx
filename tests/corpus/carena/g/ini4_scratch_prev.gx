@@ -1,0 +1,15 @@
+// the previous section, remembered in memory that ends with the call
+// (ini_bugs.c, BUG=4)
+fn main() {
+	mut prev := ""
+	for s in ["aa", "aa", "bb"] {
+		pool {
+			section := "[${s}]"
+			if section != prev {
+				println(section)
+			}
+			prev = section // BUG
+		}
+	}
+	println(prev)
+}

@@ -1,0 +1,2 @@
+tests/check/tablepayload_fail.gx:6:17: error: a constant table can't hold an enum variant with fields yet (E.V{...}): only E.V, a variant without them [E1388]
+tests/check/tablepayload_fail.gx:8:13: error: the table T isn't known yet here (a table can't name another) [E1235]

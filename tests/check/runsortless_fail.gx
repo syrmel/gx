@@ -1,0 +1,18 @@
+// sort's less function stores pool data through what it is bound to
+struct Log {
+	last string
+}
+
+fn less(mut l &Log, keep a string, b string) bool {
+	l.last = a
+	return a < b
+}
+
+fn main() {
+	mut lg := &Log{last: ""}
+	pool {
+		mut xs := ["b ${lg.last.len}", "a ${lg.last.len}"]
+		xs.sort(bind(less, lg))
+	}
+	println(lg.last)
+}

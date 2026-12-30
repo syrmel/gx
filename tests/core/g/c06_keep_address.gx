@@ -1,0 +1,23 @@
+// c06: keep with the address of a slot
+// expect: refused E2010
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+fn put(keep mut q &Leaf, mut p &F) {
+	p.l = q
+}
+
+fn main() {
+	mut outer := &F{l: none, x: 0}
+	mut y := Leaf{x: 1}
+	put(&y, outer)
+	if p := outer.l {
+		println("${p.x}")
+	}
+}

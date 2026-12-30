@@ -1,0 +1,1 @@
+tests/check/orvalue_fail.gx:5:16: error: or block must end with a value of type int or return/break/continue/panic, got void [E1203]

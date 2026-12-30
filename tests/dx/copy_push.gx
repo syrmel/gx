@@ -1,0 +1,8 @@
+// dx: a copy of a slice can't grow apart from the original
+fn main() {
+	mut xs := [1, 2, 3]
+	mut zs := xs
+	zs.push(4) // want error
+	zs[0] = 7
+	println("${xs[0]}")
+}

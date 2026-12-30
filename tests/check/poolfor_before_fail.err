@@ -1,0 +1,1 @@
+tests/check/poolfor_before_fail.gx:2:7: error: pool goes at the end of a loop's head: for x in xs pool { } [E0084]

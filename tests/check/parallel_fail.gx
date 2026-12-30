@@ -1,0 +1,75 @@
+// parallel: the workers share arg, so work may only read it
+struct Data {
+	nums []int
+	seen map[string]int
+	total int
+}
+
+fn (mut d &Data) bump() {
+	d.total++
+}
+
+fn note(mut m map[string]int, k string) {
+	m[k] = 1
+}
+
+fn deeper(mut m map[string]int) {
+	note(m, "x")
+}
+
+fn direct(mut d &Data, i int, n int) int {
+	d.total = i
+	return i
+}
+
+fn pushes(mut d &Data, i int, n int) int {
+	mut xs := list(d.nums)
+	xs.push(i) // a copy of the header, the same array behind it
+	return i
+}
+
+fn maps(mut d &Data, i int, n int) int {
+	deeper(d.seen)
+	return i
+}
+
+fn method(mut d &Data, i int, n int) int {
+	d.bump()
+	return i
+}
+
+fn reads(d &Data, i int, n int) int {
+	mut copy := d.total // its own variable: fine
+	copy++
+	return copy + int(d.nums.len) + (d.seen.get("a") or { 0 })
+}
+
+fn run_direct(mut d &Data) int {
+	return parallel(2, bind(direct, d)).len
+}
+
+fn run_pushes(mut d &Data) int {
+	return parallel(2, bind(pushes, d)).len
+}
+
+fn run_maps(mut d &Data) int {
+	return parallel(2, bind(maps, d)).len
+}
+
+fn run_method(mut d &Data) int {
+	return parallel(2, bind(method, d)).len
+}
+
+fn run_reads(d &Data) int {
+	return parallel(2, bind(reads, d)).len // fine
+}
+
+fn run_value(mut d &Data) int {
+	mut work := bind(direct, d) // through a function value
+	return parallel(2, work).len
+}
+
+fn main() {
+	mut d := Data{nums: [1, 2, 3], seen: map[string]int{}, total: 0}
+	println("${run_direct(&d)} ${run_pushes(&d)} ${run_maps(&d)} ${run_method(&d)} ${run_reads(&d)} ${run_value(&d)}")
+}

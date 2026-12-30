@@ -1,0 +1,64 @@
+// From the Benchmarks Game. Copyright © 2004-2008 Brent Fulgham,
+// 2005-2024 Isaac Gouy. Revised BSD licence: see THIRD-PARTY.
+// fannkuch N: the fannkuch-redux benchmark, one thread.
+import "lib/os.gx"
+
+fn main() {
+	a := os.args()
+	n := if a.len > 1 { a[1].parse_int() or { 7 } } else { 7 }
+	mut perm := []int.zero(n)
+	mut perm1 := []int.zero(n)
+	mut count := []int.zero(n)
+	for i in 0..n {
+		perm1[i] = i
+	}
+	mut r := n
+	mut max_flips := 0
+	mut checksum := 0
+	mut perm_count := 0
+	for {
+		for r != 1 {
+			count[r - 1] = r
+			r--
+		}
+		for i in 0..n {
+			perm[i] = perm1[i]
+		}
+		mut flips := 0
+		mut k := perm[0]
+		for k != 0 {
+			mut i := 0
+			mut j := k
+			for i < j {
+				t := perm[i]
+				perm[i] = perm[j]
+				perm[j] = t
+				i++
+				j--
+			}
+			flips++
+			k = perm[0]
+		}
+		if flips > max_flips {
+			max_flips = flips
+		}
+		checksum += if perm_count % 2 == 0 { flips } else { -flips }
+		for {
+			if r == n {
+				println("${checksum}\nPfannkuchen(${n}) = ${max_flips}")
+				return
+			}
+			perm0 := perm1[0]
+			for i in 0..r {
+				perm1[i] = perm1[i + 1]
+			}
+			perm1[r] = perm0
+			count[r]--
+			if count[r] > 0 {
+				break
+			}
+			r++
+		}
+		perm_count++
+	}
+}

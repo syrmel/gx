@@ -1,0 +1,21 @@
+// c37: rule 10: the workers of a parallel share what its work is bound to, and one that writes through it is
+// refused
+// expect: refused E2018
+struct N {
+	g ?&N
+	x int
+}
+
+fn bump(mut p &N) {
+	p.x = 1
+}
+
+fn work(mut p &N, i int, n int) int {
+	bump(p)
+	return 0
+}
+
+fn main() {
+	mut a := &N{g: none, x: 0}
+	r := parallel(2, bind(work, a))
+}

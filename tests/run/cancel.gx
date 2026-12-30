@@ -1,0 +1,117 @@
+// Cancellation: leaving a taskgroup early (return, break, ?) cancels its
+// tasks, and the tasks of every taskgroup they opened; in a cancelled task
+// every wait fails at once with ErrorKind.Cancelled (sleep, wait_read,
+// wait_write, send, recv), the one it is in and every later one; its defers
+// run as it leaves; yield doesn't fail; the end of a taskgroup in a
+// cancelled task cancels that group's tasks and waits for them (a join).
+// Waits outside every task (main's) can't be cancelled.
+#include <unistd.h>
+fn C.pipe(fds &i32) i32
+
+struct Pipe {
+	r i32
+	w i32
+}
+
+fn why(e Error) string {
+	return if e.kind == ErrorKind.Cancelled { "cancelled" } else { "other: ${e.msg}" }
+}
+
+fn sleeper(name string) {
+	defer println("${name}: defer ran")
+	sleep(60000) or e {
+		println("${name}: sleep ${why(e)}")
+		sleep(1) or { println("${name}: the next wait fails too (${why(err)})") }
+		yield() // never fails
+		return
+	}
+	println("${name}: slept (wrong)")
+}
+
+fn receiver(c chan[string]) {
+	v := c.recv() or {
+		println("receiver: recv ${why(err)}")
+		return
+	} or { "closed" }
+	println("receiver: got ${v} (wrong)")
+}
+
+fn sender(c chan[int]) {
+	c.send(1) or { return } // fills the buffer
+	c.send(2) or {
+		println("sender: send ${why(err)}")
+		return
+	}
+	println("sender: sent (wrong)")
+}
+
+fn reader(fd i32) {
+	wait_read(fd) or {
+		println("reader: wait_read ${why(err)}")
+		return
+	}
+	println("reader: readable (wrong)")
+}
+
+// opens a taskgroup of its own: cancelling the outer one reaches it
+fn parent() {
+	taskgroup {
+		spawn sleeper("child")
+	} // a join: the child is cancelled, then waited for
+	println("parent: its taskgroup ended")
+	sleep(1) or { println("parent: then sleep ${why(err)}") }
+}
+
+fn pipe() Pipe {
+	mut fds := [i32(0), i32(0)]
+	assert(C.pipe(&fds[0]) == 0)
+	return Pipe{r: fds[0], w: fds[1]}
+}
+
+// leaving early by return
+fn run_return(p Pipe) {
+	c := chan[string](0)
+	full := chan[int](1)
+	taskgroup {
+		spawn sleeper("sleeper")
+		spawn receiver(c)
+		spawn sender(full)
+		spawn reader(p.r)
+		spawn parent()
+		sleep(20) or { panic("main's sleep failed") }
+		return
+	}
+}
+
+// leaving early by break, then by ?
+fn run_break() {
+	for {
+		taskgroup {
+			spawn sleeper("in a loop")
+			sleep(5) or {}
+			break
+		}
+	}
+}
+
+fn first(xs []string) !string {
+	taskgroup {
+		spawn sleeper("by ?")
+		sleep(5) or {}
+		if xs.len == 0 {
+			return error("empty") // returns early: cancels
+		}
+		return xs[0]
+	}
+}
+
+fn main() {
+	p := pipe()
+	run_return(p)
+	println("--")
+	run_break()
+	println("--")
+	println(first([]string{}) or { "first failed: ${err.msg}" })
+	sleep(1) or { panic("main can't be cancelled") }
+	println("done")
+}

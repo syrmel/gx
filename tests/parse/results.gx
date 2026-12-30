@@ -1,0 +1,8 @@
+fn f() ! {
+	x := g()?
+	y := h() or { 0 }
+	k() or {
+		return
+	}
+	return none
+}

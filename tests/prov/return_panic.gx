@@ -1,0 +1,27 @@
+// gxc -P: C writes a pool pointer through &held (a pointer it is given), past the checker: returning it from inside the pool
+// panics (it must be the caller's: the function's entry arena)
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Box {
+	s string
+}
+
+fn get(mut o &Box) &Box {
+	mut held := o
+	pool {
+		inner := &Box{s: "inner"}
+		mut raw := []u8.zero(64)
+		C.put(&held, raw.cptr())
+		return held
+	}
+	return o
+}
+
+fn main() {
+	mut outer := &Box{s: "outer"}
+	println("${get(outer).s.len}")
+	println("not caught: return from pool")
+}

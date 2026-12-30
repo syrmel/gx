@@ -1,0 +1,2 @@
+remove x? no
+tests/run/eprint_panic.gx:6: panic: stop

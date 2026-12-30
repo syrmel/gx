@@ -1,0 +1,35 @@
+// lib/proc: work in forked worker processes, results back in order.
+import "lib/proc.gx"
+
+fn sum_part(arg string, i int, n int) string {
+	limit := arg.parse_int() or { i64(0) }
+	mut s := i64(0)
+	mut k := i64(i)
+	for k < limit {
+		s += k
+		k += i64(n)
+	}
+	return "${s}"
+}
+
+fn flaky(arg string, i int, n int) string {
+	if i == 2 {
+		panic("worker 2 gives up")
+	}
+	return arg
+}
+
+fn main() {
+	print("before fork, unflushed: ")
+	parts := proc.run(4, bind(sum_part, "1000000")) or { panic(err.msg) }
+	mut total := i64(0)
+	for p in parts {
+		total += p.parse_int() or { i64(0) }
+	}
+	println("${parts.len} parts, total ${total}")
+	r := proc.run(3, bind(flaky, "x")) or {
+		println(err.msg)
+		return
+	}
+	println("unexpected: ${r.len}")
+}

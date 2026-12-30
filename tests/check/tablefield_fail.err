@@ -1,0 +1,2 @@
+tests/check/tablefield_fail.gx:8:26: error: a constant table holds constants: literals, named constants, T(literal), E.V, S{...} and [...] of them [E1389]
+tests/check/tablefield_fail.gx:10:13: error: the table T isn't known yet here (a table can't name another) [E1235]

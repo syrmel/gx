@@ -1,0 +1,16 @@
+// print, println and eprintln take a []u8 too: its bytes are written, not copied into a string
+fn bytes() []u8 {
+	mut b := list[u8]{}
+	b.extend("from a call\n")
+	return b.take()
+}
+fn main() {
+	mut out := list[u8]{}
+	out.extend("line one\n")
+	out.push('x')
+	print(out)
+	println([]u8{})
+	println(out[..4])
+	print(bytes())
+	println([u8('o'), 'k'])
+}

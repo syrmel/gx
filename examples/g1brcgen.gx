@@ -1,0 +1,71 @@
+// g1brcgen N: N lines of "Station;-12.3" (the 1BRC format) on stdout, for
+// examples/g1brc.gx. 413 made-up stations, temperatures around each one's mean.
+// The seed is fixed, but the numbers come from C's rand(): the same file on
+// the same libc only.
+#include <stdlib.h>
+#stdout full
+import "lib/math.gx"
+import "lib/os.gx"
+fn C.srand(seed u32)
+fn C.rand() i32
+
+fn syllables() []string {
+	return ["ba", "ko", "ri", "san", "tel", "mo", "a", "vik", "dor", "lu", "ham", "zé", "ün", "ça", "pol", "ny", "ost", "er", "ville", "burg"]
+}
+
+fn unit() f64 {
+	return (f64(C.rand()) + 1.0) / 2147483649.0
+}
+
+fn gauss() f64 {
+	return math.sqrt(-2.0 * math.log(unit())) * math.cos(6.283185307179586 * unit())
+}
+
+struct Station {
+	name string
+	mean f64
+}
+
+fn main() int {
+	a := os.args()
+	if a.len != 2 {
+		eprintln("usage: g1brcgen N")
+		return 2
+	}
+	n := a[1].parse_int() or { return 2 }
+	C.srand(42)
+	syl := syllables()
+	mut st := list[Station]{}
+	mut seen := map[string]bool{}
+	for st.len < 413 pool {
+		mut name := ""
+		k := 1 + C.rand() % 3
+		for _ in 0..k {
+			name += syl[C.rand() % 20]
+		}
+		mut cap := list[u8]{}
+		cap.push(if name[0] >= 'a' && name[0] <= 'z' { name[0] - 32 } else { name[0] })
+		cap.extend(name[1..])
+		name = string(cap)
+		if !seen.has(name) {
+			seen[name] = true
+			st.push(Station{name: lift(name), mean: f64(C.rand() % 600) / 10.0 - 20.0})
+		}
+	}
+	mut i := 0
+	for i < n pool {
+		mut b := list[u8]{}
+		for _ in 0..100000 {
+			if i == n {
+				break
+			}
+			s := st[C.rand() % 413]
+			mut t := s.mean + 10.0 * gauss()
+			t = if t > 99.9 { 99.9 } else if t < -99.9 { -99.9 } else { t }
+			b.extend("${s.name};${t:.1}\n")
+			i++
+		}
+		print(b)
+	}
+	return 0
+}

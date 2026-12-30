@@ -1,0 +1,3 @@
+tests/cbound/cmod.gx:2:1: include: #include <unistd.h>
+tests/cbound/cmod.gx:3:1: declaration: fn C.getpid: a C function's signature
+tests/cbound/cmod.gx:6:13: C call: C.getpid

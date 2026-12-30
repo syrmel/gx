@@ -1,0 +1,29 @@
+// gxc -P: C writes a pool pointer through &held, past the checker: a task may outlive the pool its argument was made in, so
+// spawning with it panics
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Box {
+	s string
+}
+
+fn show(b &Box) {
+	println(b.s)
+}
+
+fn main() {
+	mut outer := &Box{s: "outer"}
+	mut held := outer
+	taskgroup {
+		pool {
+			inner := &Box{s: "inner"}
+			mut raw := []u8.zero(64)
+			C.put(&held, raw.cptr())
+			spawn show(held)
+			println(inner.s)
+		}
+	}
+	println("not caught: task argument")
+}

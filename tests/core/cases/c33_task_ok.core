@@ -1,0 +1,15 @@
+# a task given what outlives its group: older memory, and a local of the pool the group is in
+# expect: ok
+fn work(mut p &N) {
+    p.x = 1
+}
+fn main() {
+    let a = new N{}
+    pool {
+        let b = new N{}
+        taskgroup {
+            spawn work(a)
+            spawn work(b)
+        }
+    }
+}

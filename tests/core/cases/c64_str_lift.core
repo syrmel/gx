@@ -1,0 +1,10 @@
+# lift copies a string into the arena under the pool, so it may be stored there
+# expect: ok
+# fault-under: str-nocopy-lift
+fn main() {
+    let o = new T{}
+    pool {
+        let a = fresh()
+        o.s = lift(a)
+    }
+}

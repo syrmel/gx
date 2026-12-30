@@ -1,0 +1,6 @@
+#link sqlite3
+const C.SQLITE_OK int
+fn f() {
+	x |= 1
+	y <<= 2
+}

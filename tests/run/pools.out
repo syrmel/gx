@@ -1,0 +1,6 @@
+chunks stable: true
+kept-7
+joined:ab
+err: failure 42
+relayed: failure 42
+total>0: true

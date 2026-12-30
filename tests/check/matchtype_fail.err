@@ -1,0 +1,1 @@
+tests/check/matchtype_fail.gx:2:8: error: cannot match on f64 (only enums, integers, strings and bools) [E1282]

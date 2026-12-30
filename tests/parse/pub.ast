@@ -1,0 +1,9 @@
+(root
+  (pub struct P (x int))
+  (pub enum E (A) (B))
+  (pub const N 1)
+  (pub fn f () int (block
+    (return N)))
+  (pub fn (p P) m () int (block
+    (return (. p x))))
+  (fn g () void (block)))

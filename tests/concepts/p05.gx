@@ -1,0 +1,13 @@
+fn make(i int) string { return "x${i}" }
+fn main() {
+	mut longest := ""
+	for i in 0..12 {
+		pool {
+			s := make(i)
+			if s.len > longest.len {
+				longest = lift(s)
+			}
+		}
+	}
+	println(longest)
+}

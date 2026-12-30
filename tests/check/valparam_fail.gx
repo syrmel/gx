@@ -1,0 +1,39 @@
+// mut on a parameter or receiver that is copied whole (a number, string, enum,
+// or a struct holding no slice, list, map or pointer) is an error: what the
+// function writes is its own, no caller sees it. Without mut it may be changed.
+struct P {
+	x int
+}
+
+struct Q {
+	xs []int
+}
+
+fn scratch(n int) int {
+	n += 1
+	return n
+}
+
+fn (c P) inc() int {
+	c.x += 1
+	return c.x
+}
+
+fn bad(mut n int) {
+	n += 1
+}
+
+fn (mut c P) bad_recv() {
+	c.x += 1
+}
+
+fn ok(mut q Q) {
+	q.xs[0] = 1
+}
+
+fn ok_ptr(mut n &int) {
+	*n += 1
+}
+
+fn main() {
+}

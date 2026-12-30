@@ -1,0 +1,12 @@
+// dx: returning what you made needs no mut, though nothing here wrote it
+struct N { n int }
+fn mk() &N {
+	n := &N{n: 1}
+	return n
+}
+fn main() {
+	mut p := mk()
+	p.n = 2
+	println("${p.n}")
+}
+// out: 2

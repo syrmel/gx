@@ -1,0 +1,7 @@
+// a loop over a list reads it: it may not change length in the body
+fn main() {
+	mut l := list[int]{1}
+	for x in l {
+		_ := l.pop()
+	}
+}

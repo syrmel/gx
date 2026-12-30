@@ -1,0 +1,8 @@
+(5 "hello, world" "el" "llo")
+(#t #t #f)
+("42" "-7" 123 #f)
+("abc" xyz #t)
+(#t #f #t #t #t #t #t)
+tab:	here
+"esc: \\ \" \n"
+4

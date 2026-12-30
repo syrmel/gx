@@ -1,0 +1,17 @@
+// make libfuzz: time.parse (date's -d strings) on any bytes, and format of
+// what it returns with every conversion. Errors are fine; crashes, panics
+// and hangs are not.
+import "../../lib/os.gx"
+import "../../lib/time.gx"
+
+fn target(data string) {
+	pool {
+		now := os.Time{sec: 1700000000, nsec: 123456789}
+		t := time.parse(data, now) or { return }
+		time.format("%Y-%m-%d %H:%M:%S.%N %z %:z %a %b %j %U %W %G %V %s %q", t)
+	}
+}
+
+fn main() {
+	target("2024-02-29 12:00 +01:00")
+}

@@ -1,0 +1,9 @@
+HEY!|
+a, b, c||x
+1.5
+-2000
+err invalid number ' 1'
+err invalid number '1x'
+err invalid number ''
+err number out of range '1e999'
+0

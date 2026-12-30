@@ -1,0 +1,11 @@
+// a for mut loop reads its slice in place, as any
+// loop over it: the body doesn't grow it (sentence 4)
+struct Row { n int }
+fn grows() int {
+	mut rows := list[Row]{Row{n: 1}}
+	for mut r in rows {
+		rows.push(r)                                     // refused
+	}
+	return rows.len
+}
+fn main() { println("${grows()}") }

@@ -1,0 +1,1 @@
+tests/check/poisonconst_fail.gx:1:18: error: SMALL is not a constant [E1385]

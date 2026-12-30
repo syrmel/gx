@@ -1,0 +1,10 @@
+# a var is not assigned a value that dies before its block ends
+# expect: refused
+# fault-under: var-rank
+fn main() {
+    let a = new N{}
+    var x = a
+    pool {
+        x = new N{}
+    }
+}

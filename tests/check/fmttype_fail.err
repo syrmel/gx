@@ -1,0 +1,1 @@
+tests/check/fmttype_fail.gx:4:13: error: cannot interpolate P (only numbers, bools, strings and ids) [E1228]

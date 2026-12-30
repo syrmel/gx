@@ -1,0 +1,65 @@
+// rule 22's neighbours for &x: a local's or element's address as the kept source
+// is refused (keep, rules 5 and 12), and as the target (a local value that shares
+// what it was given) later stores of pool data into it are, by what the call
+// marked it with (rule 7's marks). None of these is rule 22 itself.
+struct Box {
+	s string
+	xs list[string]
+}
+
+fn bcopy(mut a &Box, keep mut b &Box) {
+	a.xs = b.xs
+}
+
+fn add(mut b &Box, keep s string) {
+	b.xs.push(s)
+}
+
+fn source_local() {
+	mut ov := Box{s: "o", xs: list[string]{}}
+	pool {
+		mut inner := &Box{s: "p", xs: list[string]{}}
+		bcopy(inner, &ov)
+	}
+}
+
+fn source_element() {
+	mut obs := list([Box{s: "o", xs: list[string]{}}])
+	pool {
+		mut inner := &Box{s: "p", xs: list[string]{}}
+		bcopy(inner, &obs[0])
+	}
+}
+
+fn target_local_push(mut outer &Box) {
+	pool {
+		mut inner := Box{s: "p", xs: list[string]{}}
+		bcopy(&inner, outer)
+		inner.xs.push("x${outer.s}")
+	}
+}
+
+fn target_local_call(mut outer &Box) {
+	pool {
+		mut inner := Box{s: "p", xs: list[string]{}}
+		bcopy(&inner, outer)
+		add(&inner, "y${outer.s}")
+	}
+}
+
+fn target_element(mut outer &Box) {
+	pool {
+		mut bs := list([Box{s: "l", xs: list[string]{}}])
+		bcopy(&bs[0], outer)
+		bs[0].xs.push("z${outer.s}")
+	}
+}
+
+fn main() {
+	mut outer := &Box{s: "o", xs: list[string]{}}
+	source_local()
+	source_element()
+	target_local_push(outer)
+	target_local_call(outer)
+	target_element(outer)
+}

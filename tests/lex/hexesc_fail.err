@@ -1,0 +1,1 @@
+tests/lex/hexesc_fail.gx:1:7: error: \x needs two hex digits [E0002]

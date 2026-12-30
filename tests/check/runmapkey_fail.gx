@@ -1,0 +1,12 @@
+// a pointer into a pool as the key of a map outside it
+struct N {
+	name string
+}
+
+fn main() {
+	mut seen := map[&N]bool{}
+	pool {
+		seen[&N{name: "pool"}] = true
+	}
+	println("${seen.len}")
+}

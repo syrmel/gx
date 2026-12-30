@@ -1,0 +1,2 @@
+size_fail.gx:5
+gxc: C.tm.tm_year is int in G (8 bytes): the C field is another size

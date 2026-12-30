@@ -1,0 +1,11 @@
+// c76: deleting an entry frees its copy, unless a name still reads it
+// expect: ok
+
+fn main() {
+	mut o := map[int]string{0: ""}
+	o[1] = "b"
+	x := o[1]
+	o.remove(1)
+	o[2] = x
+	println(o[2])
+}

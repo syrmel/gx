@@ -1,0 +1,608 @@
+// cp: copy files and directories (GNU coreutils' options).
+//   cp [-adfHilLnpPrRsTuvx] [--preserve[=ATTRS]] [--parents] [-t DIR] SOURCE... DEST
+// Without -r symlinks are followed; with -r (and -a, -d, -P) they are
+// copied as symlinks. A directory's entries are copied in inode order, as
+// GNU's savedir sorts them; each directory's names in a pool of its own.
+#stdout line
+import "lib/os.gx"
+import "lib/io.gx"
+import "lib/flag.gx"
+import "lib/collections.gx"
+import "common.gx"
+
+struct Opts {
+	recursive bool
+	deref int // 0 never, 1 command line only (-H), 2 always
+	force bool
+	ask bool        // -i
+	no_clobber bool // -n
+	update bool     // -u
+	verbose bool
+	hard bool // -l
+	soft bool // -s
+	parents bool
+	remove_first bool // --remove-destination
+	one_fs bool       // -x
+	keep_mode bool
+	keep_owner bool
+	keep_times bool
+	keep_links bool
+	strip bool // --strip-trailing-slashes
+	umask u32
+}
+
+struct State {
+	status int
+	links map[string]string // a source's "dev:ino" -> its copy (preserving hard links)
+	made map[string]bool    // directories this run made: "dev:ino", not copied into themselves
+	into_self bool          // a directory met its own copy: stop, as GNU does
+	top_src cell[string]    // the operand being copied, for that message
+	top_dst cell[string]
+	buf []u8 // for file data, made once
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'a', long: "archive", arg: flag.NONE},
+		flag.Opt{short: 0, long: "attributes-only", arg: flag.NONE},
+		flag.Opt{short: 'b', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "backup", arg: flag.OPTIONAL},
+		flag.Opt{short: 0, long: "copy-contents", arg: flag.NONE},
+		flag.Opt{short: 'd', long: "", arg: flag.NONE},
+		flag.Opt{short: 'f', long: "force", arg: flag.NONE},
+		flag.Opt{short: 'i', long: "interactive", arg: flag.NONE},
+		flag.Opt{short: 'H', long: "", arg: flag.NONE},
+		flag.Opt{short: 'l', long: "link", arg: flag.NONE},
+		flag.Opt{short: 'L', long: "dereference", arg: flag.NONE},
+		flag.Opt{short: 'n', long: "no-clobber", arg: flag.NONE},
+		flag.Opt{short: 'P', long: "no-dereference", arg: flag.NONE},
+		flag.Opt{short: 'p', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "preserve", arg: flag.OPTIONAL},
+		flag.Opt{short: 0, long: "no-preserve", arg: flag.REQUIRED},
+		flag.Opt{short: 0, long: "parents", arg: flag.NONE},
+		flag.Opt{short: 'r', long: "recursive", arg: flag.NONE},
+		flag.Opt{short: 'R', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "remove-destination", arg: flag.NONE},
+		flag.Opt{short: 's', long: "symbolic-link", arg: flag.NONE},
+		flag.Opt{short: 0, long: "strip-trailing-slashes", arg: flag.NONE},
+		flag.Opt{short: 't', long: "target-directory", arg: flag.REQUIRED},
+		flag.Opt{short: 'T', long: "no-target-directory", arg: flag.NONE},
+		flag.Opt{short: 'u', long: "update", arg: flag.OPTIONAL},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+		flag.Opt{short: 'x', long: "one-file-system", arg: flag.NONE},
+	]
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut o := Opts{recursive: false, deref: -1, force: false, ask: false, no_clobber: false, update: false,
+		verbose: false, hard: false, soft: false, parents: false, remove_first: false, one_fs: false,
+		keep_mode: false, keep_owner: false, keep_times: false, keep_links: false, strip: false, umask: os.umask()}
+	mut target := ""
+	mut no_target := false
+	for f in p.opts {
+		match f.name {
+			"archive" {
+				o.recursive = true
+				o.deref = 0
+				o.keep_mode = true
+				o.keep_owner = true
+				o.keep_times = true
+				o.keep_links = true
+			}
+			"d" {
+				o.deref = 0
+				o.keep_links = true
+			}
+			"force" {
+				o.force = true
+			}
+			"interactive" {
+				o.ask = true
+				o.no_clobber = false
+			}
+			"H" {
+				o.deref = 1
+			}
+			"link" {
+				o.hard = true
+			}
+			"dereference" {
+				o.deref = 2
+			}
+			"no-clobber" {
+				o.no_clobber = true
+				o.ask = false
+			}
+			"no-dereference" {
+				o.deref = 0
+			}
+			"p" {
+				o.keep_mode = true
+				o.keep_owner = true
+				o.keep_times = true
+			}
+			"preserve", "no-preserve" {
+				on := f.name == "preserve"
+				list := if f.value == "" { "mode,ownership,timestamps" } else { f.value }
+				for a in list.split(",") {
+					match a {
+						"mode" {
+							o.keep_mode = on
+						}
+						"ownership" {
+							o.keep_owner = on
+						}
+						"timestamps" {
+							o.keep_times = on
+						}
+						"links" {
+							o.keep_links = on
+						}
+						"all" {
+							o.keep_mode = on
+							o.keep_owner = on
+							o.keep_times = on
+							o.keep_links = on
+						}
+						"context", "xattr" {}
+						else {
+							common.warn("invalid argument ${common.q(a)} for '--${f.name}'")
+							eprintln("Valid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'")
+							return common.usage("")
+						}
+					}
+				}
+			}
+			"parents" {
+				o.parents = true
+			}
+			"recursive", "R" {
+				o.recursive = true
+			}
+			"remove-destination" {
+				o.remove_first = true
+			}
+			"symbolic-link" {
+				o.soft = true
+			}
+			"strip-trailing-slashes" {
+				o.strip = true
+			}
+			"target-directory" {
+				target = f.value
+			}
+			"no-target-directory" {
+				no_target = true
+			}
+			"update" {
+				o.update = true
+			}
+			"verbose" {
+				o.verbose = true
+			}
+			"one-file-system" {
+				o.one_fs = true
+			}
+			else {} // backups, sparse files, contexts: not here
+		}
+	}
+	if o.deref < 0 {
+		o.deref = if o.recursive && !o.hard { 0 } else { 2 }
+	}
+	mut names := p.args
+	if o.strip {
+		mut stripped := list[string]{}
+		for n in names {
+			stripped.push(strip_slashes(n))
+		}
+		names = stripped
+	}
+	if target != "" && no_target {
+		return common.usage("cannot combine --target-directory (-t) and --no-target-directory (-T)")
+	}
+	if names.len == 0 {
+		return common.usage("missing file operand")
+	}
+	if target == "" && names.len == 1 {
+		return common.usage("missing destination file operand after ${common.qa(names[0])}")
+	}
+	mut st := State{status: 0, links: map[string]string{}, made: map[string]bool{}, into_self: false,
+		top_src: cell(""), top_dst: cell(""), buf: []u8.zero(131072)}
+	if no_target {
+		if names.len > 2 {
+			return common.usage("extra operand ${common.qa(names[2])}")
+		}
+		copy_top(names[0], names[1], &o, &st)
+		return st.status
+	}
+	mut sources := names
+	if target == "" {
+		target = names[names.len - 1]
+		sources = names[..names.len - 1]
+		ts := os.stat(target) or {
+			if o.parents {
+				return common.usage("with --parents, the destination must be a directory")
+			}
+			if sources.len > 1 {
+				if err.kind == ErrorKind.NotFound {
+					common.warn("target ${common.qa(target)}: No such file or directory")
+				} else {
+					common.warn("target ${common.qa(target)}: ${err.msg}")
+				}
+				return 1
+			}
+			copy_top(sources[0], target, &o, &st)
+			return st.status
+		}
+		if !ts.is_dir() {
+			if o.parents {
+				return common.usage("with --parents, the destination must be a directory")
+			}
+			if sources.len > 1 {
+				common.warn("target ${common.qa(target)}: Not a directory")
+				return 1
+			}
+			copy_top(sources[0], target, &o, &st)
+			return st.status
+		}
+	} else {
+		ts := os.stat(target) or {
+			common.warn("target directory ${common.qa(target)}: ${err.msg}")
+			return 1
+		}
+		if !ts.is_dir() {
+			common.warn("target directory ${common.qa(target)}: Not a directory")
+			return 1
+		}
+	}
+	for src in sources pool {
+		if o.parents {
+			dst := os.join(target, src)
+			if make_parents(target, src, &o, &st) {
+				copy_top(src, dst, &o, &st)
+			}
+		} else {
+			copy_top(src, os.join(target, os.base_of(src)), &o, &st)
+		}
+	}
+	return st.status
+}
+
+fn strip_slashes(s string) string {
+	mut end := s.len
+	for end > 1 && s[end - 1] == '/' {
+		end--
+	}
+	return s[..end]
+}
+
+// --parents: the directories of src under target, made as needed
+fn make_parents(target string, src string, o &Opts, mut st &State) bool {
+	mut at := 0
+	for i, c in src {
+		if c != '/' || i == 0 || src[i - 1] == '/' {
+			continue
+		}
+		part := src[..i]
+		dst := os.join(target, part)
+		if !exists(dst) {
+			if !make_parent(part, dst, o, st) {
+				return false
+			}
+			at = i
+			continue
+		}
+		ds := os.stat(dst) or { return false }
+		if !ds.is_dir() {
+			common.warn("${common.qa(dst)} exists but is not a directory")
+			st.status = 1
+			return false
+		}
+	}
+	return at >= 0
+}
+
+fn exists(path string) bool {
+	os.stat(path) or { return false }
+	return true
+}
+
+fn make_parent(part string, dst string, o &Opts, mut st &State) bool {
+	ss := os.stat(part) or {
+		common.warn("cannot stat ${common.qa(part)}: ${err.msg}")
+		st.status = 1
+		return false
+	}
+	os.mkdir(dst, ss.perm() & ~o.umask) or {
+		common.warn("cannot make directory ${common.qa(dst)}: ${err.msg}")
+		st.status = 1
+		return false
+	}
+	if o.verbose {
+		println("${part} -> ${dst}")
+	}
+	return true
+}
+
+fn stat_of(path string, follow bool) !os.Stat {
+	return if follow { os.stat(path) } else { os.lstat(path) }
+}
+
+fn copy_top(src string, dst string, o &Opts, mut st &State) {
+	ss := stat_of(src, o.deref > 0) or {
+		common.warn("cannot stat ${common.qa(src)}: ${err.msg}")
+		st.status = 1
+		return
+	}
+	st.top_src[] = src
+	st.top_dst[] = dst
+	st.into_self = false
+	if !copy(src, ss, dst, true, o, st) {
+		st.status = 1
+	}
+}
+
+fn key(s os.Stat) string {
+	return "${s.dev}:${s.ino}"
+}
+
+fn same(a os.Stat, b os.Stat) bool {
+	return a.dev == b.dev && a.ino == b.ino
+}
+
+// an answer from stdin: yes if it starts with y or Y
+fn yes() bool {
+	line := io.read_line() or { return false }
+	return line.len > 0 && (line[0] == 'y' || line[0] == 'Y')
+}
+
+fn copy(src string, ss os.Stat, dst string, top bool, o &Opts, mut st &State) bool {
+	ds := os.lstat(dst) or { return copy_new(src, ss, dst, top, o, st) }
+	// dst exists
+	dfollow := os.stat(dst) or { ds }
+	if same(ss, dfollow) && !(ss.is_link() && !ds.is_link()) {
+		if !o.hard || ss.is_dir() {
+			common.warn("${common.qa(src)} and ${common.qa(dst)} are the same file")
+			return false
+		}
+	}
+	if ss.is_dir() {
+		if !o.recursive {
+			common.warn("-r not specified; omitting directory ${common.qa(src)}")
+			return false
+		}
+		if !dfollow.is_dir() {
+			common.warn("cannot overwrite non-directory ${common.qa(dst)} with directory ${common.qa(src)}")
+			return false
+		}
+		return copy_dir(src, ss, dst, false, o, st)
+	}
+	if dfollow.is_dir() && !ds.is_link() {
+		common.warn("cannot overwrite directory ${common.qa(dst)} with non-directory")
+		return false
+	}
+	if o.no_clobber {
+		common.warn("not replacing ${common.qa(dst)}")
+		return false
+	}
+	if o.update && ds.mtime.sec > ss.mtime.sec || (o.update && ds.mtime.sec == ss.mtime.sec && ds.mtime.nsec >= ss.mtime.nsec) {
+		return true
+	}
+	if o.ask {
+		eprint("${common.prog()}: overwrite ${common.qa(dst)}? ")
+		if !yes() {
+			return false
+		}
+	}
+	if o.remove_first || o.hard || o.soft || ss.is_link() {
+		os.unlink(dst) or {
+			common.warn("cannot remove ${common.qa(dst)}: ${err.msg}")
+			return false
+		}
+		return copy_new(src, ss, dst, top, o, st)
+	}
+	return copy_file(src, ss, dst, false, o, st)
+}
+
+// dst doesn't exist
+fn copy_new(src string, ss os.Stat, dst string, top bool, o &Opts, mut st &State) bool {
+	if ss.is_dir() {
+		if !o.recursive {
+			common.warn("-r not specified; omitting directory ${common.qa(src)}")
+			return false
+		}
+		return copy_dir(src, ss, dst, true, o, st)
+	}
+	first := if o.keep_links && ss.nlink > 1 { st.links.get(key(ss)) or { "" } } else { "" }
+	if first != "" {
+		{
+			os.link(first, dst, false) or {
+				common.warn("cannot create hard link ${common.qa(dst)} to ${common.qa(first)}: ${err.msg}")
+				return false
+			}
+			return true
+		}
+	}
+	if o.hard {
+		os.link(src, dst, o.deref == 2) or {
+			common.warn("cannot create hard link ${common.qa(dst)} to ${common.qa(src)}: ${err.msg}")
+			return false
+		}
+		verbose(src, dst, o)
+		return true
+	}
+	if o.soft {
+		if !src.starts_with("/") && dst.contains("/") {
+			common.warn("${common.qf(dst)}: can make relative symbolic links only in current directory")
+			return false
+		}
+		os.symlink(src, dst) or {
+			common.warn("cannot create symbolic link ${common.qa(dst)} to ${common.qa(src)}: ${err.msg}")
+			return false
+		}
+		verbose(src, dst, o)
+		return true
+	}
+	if ss.is_link() {
+		to := os.readlink(src) or {
+			common.warn("cannot read symbolic link ${common.qa(src)}: ${err.msg}")
+			return false
+		}
+		os.symlink(to, dst) or {
+			common.warn("cannot create symbolic link ${common.qa(dst)}: ${err.msg}")
+			return false
+		}
+		verbose(src, dst, o)
+		if o.keep_times {
+			os.utimens(dst, ss.atime, ss.mtime, false) or {}
+		}
+		return true
+	}
+	return copy_file(src, ss, dst, true, o, st)
+}
+
+fn verbose(src string, dst string, o &Opts) {
+	if o.verbose {
+		println("${common.qa(src)} -> ${common.qa(dst)}")
+	}
+}
+
+// a regular file's (or a followed link's) data
+fn copy_file(src string, ss os.Stat, dst string, fresh bool, o &Opts, mut st &State) bool {
+	in_file := io.open(src) or {
+		common.warn("cannot open ${common.qa(src)} for reading: ${err.msg}")
+		return false
+	}
+	defer in_file.close() or {}
+	mut created := fresh
+	out := io.create_mode(dst, ss.perm() & 0o777) or {
+		if fresh || !o.force {
+			// a name ending in / must be a directory (open says EISDIR)
+			why := if fresh && dst.ends_with("/") { "Not a directory" } else { err.msg }
+			common.warn("cannot create regular file ${common.qa(dst)}: ${why}")
+			return false
+		}
+		// -f: remove it and make it anew
+		os.unlink(dst) or {}
+		created = true
+		io.create_mode(dst, ss.perm() & 0o777) or e {
+			common.warn("cannot create regular file ${common.qa(dst)}: ${e.msg}")
+			return false
+		}
+	}
+	verbose(src, dst, o)
+	mut ok := true
+	for ok {
+		n := in_file.read(st.buf) or {
+			common.warn("error reading ${common.qa(src)}: ${err.msg}")
+			ok = false
+			break
+		}
+		if n == 0 {
+			break
+		}
+		out.write_bytes(st.buf[..n]) or {
+			common.warn("error writing ${common.qa(dst)}: ${err.msg}")
+			ok = false
+		}
+	}
+	out.close() or {
+		common.warn("failed to close ${common.qa(dst)}: ${err.msg}")
+		ok = false
+	}
+	if o.keep_links && ss.nlink > 1 {
+		st.links[key(ss)] = dst
+	}
+	return attributes(dst, ss, created, o) && ok
+}
+
+// mode, owner and times after the data
+fn attributes(dst string, ss os.Stat, created bool, o &Opts) bool {
+	if o.keep_owner {
+		os.lchown(dst, ss.uid, ss.gid) or {}
+	}
+	if o.keep_mode {
+		os.chmod(dst, ss.perm()) or {
+			common.warn("preserving permissions for ${common.qa(dst)}: ${err.msg}")
+			return false
+		}
+	} else if created && ss.perm() & 0o7000 != 0 {
+		os.chmod(dst, ss.perm() & 0o777 & ~o.umask) or {}
+	}
+	if o.keep_times {
+		os.utimens(dst, ss.atime, ss.mtime, true) or {
+			common.warn("preserving times for ${common.qa(dst)}: ${err.msg}")
+			return false
+		}
+	}
+	return true
+}
+
+struct Entry {
+	name string
+	ino u64
+}
+
+fn by_inode(a Entry, b Entry) bool {
+	return a.ino < b.ino
+}
+
+fn copy_dir(src string, ss os.Stat, dst string, fresh bool, o &Opts, mut st &State) bool {
+	if st.made.has(key(ss)) { // its own copy: GNU stops there
+		common.warn("cannot copy a directory, ${common.qa(st.top_src[])}, into itself, ${common.qa(st.top_dst[])}")
+		st.into_self = true
+		return false
+	}
+	if fresh {
+		// writable and searchable while it is filled; its mode is set after
+		os.mkdir(dst, (ss.perm() & 0o777) | 0o700) or {
+			common.warn("cannot create directory ${common.qa(dst)}: ${err.msg}")
+			return false
+		}
+		verbose(src, dst, o)
+		ds := os.lstat(dst) or { ss }
+		st.made[key(ds)] = true
+	}
+	mut ok := true
+	pool {
+		names := os.read_dir(src) or {
+			common.warn("cannot access ${common.qa(src)}: ${err.msg}")
+			ok = false
+			[]string{}
+		}
+		mut entries := list[Entry]{}
+		for n in names {
+			es := os.lstat(os.join(src, n)) or { os.Stat{mode: 0, nlink: 0, uid: 0, gid: 0, size: 0, blocks: 0,
+				ino: 0, dev: 0, rdev: 0, atime: ss.atime, mtime: ss.mtime, ctime: ss.ctime} }
+			entries.push(Entry{name: n, ino: es.ino})
+		}
+		entries.sort(by_inode)
+		for e in entries {
+			if st.into_self {
+				ok = false
+				break
+			}
+			s := os.join(src, e.name)
+			es := stat_of(s, o.deref == 2) or {
+				common.warn("cannot stat ${common.qa(s)}: ${err.msg}")
+				ok = false
+				continue
+			}
+			if o.one_fs && es.dev != ss.dev && es.is_dir() {
+				continue
+			}
+			if !copy(s, es, os.join(dst, e.name), false, o, st) {
+				ok = false
+			}
+		}
+	}
+	if fresh || o.keep_mode {
+		mode := if o.keep_mode { ss.perm() } else { ss.perm() & 0o777 & ~o.umask }
+		os.chmod(dst, mode) or {}
+	}
+	if o.keep_owner {
+		os.lchown(dst, ss.uid, ss.gid) or {}
+	}
+	if o.keep_times {
+		os.utimens(dst, ss.atime, ss.mtime, true) or {}
+	}
+	return ok
+}

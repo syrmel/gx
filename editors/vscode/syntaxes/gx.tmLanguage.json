@@ -1,0 +1,337 @@
+{
+	"$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+	"name": "G",
+	"scopeName": "source.gx",
+	"patterns": [
+		{
+			"include": "#comments"
+		},
+		{
+			"include": "#directives"
+		},
+		{
+			"include": "#cblock"
+		},
+		{
+			"include": "#rawstrings"
+		},
+		{
+			"include": "#strings"
+		},
+		{
+			"include": "#chars"
+		},
+		{
+			"include": "#numbers"
+		},
+		{
+			"include": "#declarations"
+		},
+		{
+			"include": "#cnames"
+		},
+		{
+			"include": "#keywords"
+		},
+		{
+			"include": "#types"
+		},
+		{
+			"include": "#builtins"
+		},
+		{
+			"include": "#calls"
+		},
+		{
+			"include": "#operators"
+		}
+	],
+	"repository": {
+		"comments": {
+			"patterns": [
+				{
+					"name": "comment.line.double-slash.gx",
+					"match": "//.*$"
+				},
+				{
+					"name": "comment.block.gx",
+					"begin": "/\\*",
+					"end": "\\*/"
+				}
+			]
+		},
+		"directives": {
+			"patterns": [
+				{
+					"match": "^\\s*(#(?:include|link|stdout))\\b(.*)$",
+					"captures": {
+						"1": {
+							"name": "keyword.control.directive.gx"
+						},
+						"2": {
+							"name": "string.unquoted.directive.gx"
+						}
+					}
+				}
+			]
+		},
+		"cblock": {
+			"begin": "\\b(C)\\s*(\\{)",
+			"beginCaptures": {
+				"1": {
+					"name": "support.class.c-block.gx"
+				},
+				"2": {
+					"name": "punctuation.section.block.begin.gx"
+				}
+			},
+			"end": "\\}",
+			"endCaptures": {
+				"0": {
+					"name": "punctuation.section.block.end.gx"
+				}
+			},
+			"contentName": "meta.embedded.block.c",
+			"patterns": [
+				{
+					"include": "#cbraces"
+				},
+				{
+					"include": "source.c"
+				}
+			]
+		},
+		"cbraces": {
+			"begin": "\\{",
+			"end": "\\}",
+			"patterns": [
+				{
+					"include": "#cbraces"
+				},
+				{
+					"include": "source.c"
+				}
+			]
+		},
+		"strings": {
+			"name": "string.quoted.double.gx",
+			"begin": "\"",
+			"end": "\"",
+			"patterns": [
+				{
+					"name": "constant.character.escape.gx",
+					"match": "\\\\(?:[ntr0\\\\'\\\"$]|x[0-9A-Fa-f]{2})"
+				},
+				{
+					"name": "meta.interpolation.gx",
+					"begin": "\\$\\{",
+					"end": "\\}",
+					"beginCaptures": {
+						"0": {
+							"name": "punctuation.section.interpolation.begin.gx"
+						}
+					},
+					"endCaptures": {
+						"0": {
+							"name": "punctuation.section.interpolation.end.gx"
+						}
+					},
+					"contentName": "source.gx.embedded",
+					"patterns": [
+						{
+							"include": "$self"
+						}
+					]
+				}
+			]
+		},
+		"chars": {
+			"name": "string.quoted.single.gx",
+			"match": "'(?:\\\\(?:[ntr0\\\\'\\\"$]|x[0-9A-Fa-f]{2})|[^'\\\\])'"
+		},
+		"numbers": {
+			"patterns": [
+				{
+					"name": "constant.numeric.hex.gx",
+					"match": "\\b0x[0-9A-Fa-f]+\\b"
+				},
+				{
+					"name": "constant.numeric.binary.gx",
+					"match": "\\b0b[01]+\\b"
+				},
+				{
+					"name": "constant.numeric.octal.gx",
+					"match": "\\b0o[0-7]+\\b"
+				},
+				{
+					"name": "constant.numeric.float.gx",
+					"match": "\\b[0-9]+\\.[0-9]+(?:[eE][+-]?[0-9]+)?\\b"
+				},
+				{
+					"name": "constant.numeric.integer.gx",
+					"match": "\\b[0-9]+(?:[eE][+-]?[0-9]+)?\\b"
+				}
+			]
+		},
+		"declarations": {
+			"patterns": [
+				{
+					"match": "\\b(fn)\\s*(\\([^)]*\\))\\s*([A-Za-z_][A-Za-z0-9_]*)",
+					"captures": {
+						"1": {
+							"name": "keyword.other.fn.gx"
+						},
+						"2": {
+							"patterns": [
+								{
+									"include": "$self"
+								}
+							]
+						},
+						"3": {
+							"name": "entity.name.function.method.gx"
+						}
+					}
+				},
+				{
+					"match": "\\b(fn)\\s+(C\\.)?([A-Za-z_][A-Za-z0-9_]*)",
+					"captures": {
+						"1": {
+							"name": "keyword.other.fn.gx"
+						},
+						"2": {
+							"name": "support.class.c.gx"
+						},
+						"3": {
+							"name": "entity.name.function.gx"
+						}
+					}
+				},
+				{
+					"match": "\\b(struct|enum|interface|type)\\s+(C\\.)?([A-Za-z_][A-Za-z0-9_]*)",
+					"captures": {
+						"1": {
+							"name": "keyword.other.declaration.gx"
+						},
+						"2": {
+							"name": "support.class.c.gx"
+						},
+						"3": {
+							"name": "entity.name.type.gx"
+						}
+					}
+				},
+				{
+					"match": "\\b(const)\\s+(C\\.)?([A-Za-z_][A-Za-z0-9_]*)",
+					"captures": {
+						"1": {
+							"name": "keyword.other.const.gx"
+						},
+						"2": {
+							"name": "support.class.c.gx"
+						},
+						"3": {
+							"name": "variable.other.constant.gx"
+						}
+					}
+				},
+				{
+					"match": "\\b(import)\\s+([A-Za-z_][A-Za-z0-9_]*\\s+)?(\\\"[^\\\"]*\\\")",
+					"captures": {
+						"1": {
+							"name": "keyword.control.import.gx"
+						},
+						"2": {
+							"name": "entity.name.namespace.gx"
+						},
+						"3": {
+							"name": "string.quoted.double.gx"
+						}
+					}
+				}
+			]
+		},
+		"cnames": {
+			"match": "\\b(C)(\\.)([A-Za-z_][A-Za-z0-9_]*)",
+			"captures": {
+				"1": {
+					"name": "support.class.c.gx"
+				},
+				"3": {
+					"name": "support.function.c.gx"
+				}
+			}
+		},
+		"keywords": {
+			"patterns": [
+				{
+					"name": "keyword.control.gx",
+					"match": "\\b(?:break|continue|defer|else|for|if|in|match|or|pool|return|select|spawn|taskgroup)\\b"
+				},
+				{
+					"name": "storage.modifier.gx",
+					"match": "\\b(?:mut|pub)\\b"
+				},
+				{
+					"comment": "into, keep: marks only before a parameter's name (keep also before mut or into), a function type's parameter, or alone as fn (into)",
+					"name": "storage.modifier.gx",
+					"match": "\\b(?:into|keep)(?=\\s+(?:mut\\b|[A-Za-z_]\\w*\\s+[^\\s,)]|[&?\\[]))|(?<=\\()into(?=\\))"
+				},
+				{
+					"comment": "nowait, noalloc: qualifiers only before fn (noalloc nowait fn f) or, for nowait, a block's { (nowait { })",
+					"name": "storage.modifier.gx",
+					"match": "\\b(?:nowait|noalloc)(?=\\s+(?:fn|nowait|noalloc)\\b)|\\bnowait(?=\\s*\\{)"
+				},
+				{
+					"name": "keyword.other.gx",
+					"match": "\\b(?:chan|const|enum|fn|import|interface|map|struct|type)\\b"
+				},
+				{
+					"name": "constant.language.gx",
+					"match": "\\b(?:true|false|none)\\b"
+				}
+			]
+		},
+		"types": {
+			"patterns": [
+				{
+					"name": "storage.type.builtin.gx",
+					"match": "\\b(?:int|i8|i16|i32|i64|u8|u16|u32|u64|usize|f32|f64|bool|string|void)\\b"
+				},
+				{
+					"name": "entity.name.type.gx",
+					"match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+				}
+			]
+		},
+		"builtins": {
+			"name": "support.function.builtin.gx",
+			"match": "\\b(?:print|println|eprint|eprintln|flush|panic|exit|lift|bind|error|cview|parallel|assert|assert_eq)\\b(?=\\s*\\()"
+		},
+		"calls": {
+			"match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+			"captures": {
+				"1": {
+					"name": "entity.name.function.call.gx"
+				}
+			}
+		},
+		"operators": {
+			"patterns": [
+				{
+					"name": "keyword.operator.assignment.gx",
+					"match": ":=|<<=|>>=|[-+*]%=|[-+*/%&|^]=|=(?!=)"
+				},
+				{
+					"name": "keyword.operator.gx",
+					"match": "\\.\\.\\.?|==|!=|<=|>=|&&|\\|\\||<<|>>|\\+\\+|--|[-+*]%|[-+*/%&|^~!<>?]"
+				}
+			]
+		},
+		"rawstrings": {
+			"name": "string.quoted.other.raw.gx",
+			"begin": "`",
+			"end": "`"
+		}
+	}
+}

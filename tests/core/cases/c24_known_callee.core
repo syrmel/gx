@@ -1,0 +1,14 @@
+# a local bound to g, and nothing else, is called with g's marks: its type (here wider) says
+# more than g does. Checked against the type, the call is refused (into: a value of the pool
+# in memory outside it)
+# expect: ok
+# refused-under: no-known
+fn peek(p &F) {
+}
+fn main() {
+    let outer = new F{}
+    pool {
+        let f fn(into &F) = peek
+        f(outer)
+    }
+}

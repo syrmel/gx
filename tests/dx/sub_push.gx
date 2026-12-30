@@ -1,0 +1,7 @@
+// dx: a subslice is a view: it can't grow
+fn main() {
+	mut xs := [1, 2, 3]
+	mut ys := xs[0..2]
+	ys.push(99) // want error
+	println("${xs[2]}")
+}

@@ -1,0 +1,26 @@
+// rule 23, finer: a field of a local made in the pool, stored into another, makes that one older
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+fn deep(into w &Wrap, i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	for i in 0..3 {
+		pool {
+			mut a := &Wrap{n: node}
+			mut b := &Wrap{n: &Node{name: "b", kids: list[string]{}}}
+			b.n = a.n
+			deep(b, i)
+		}
+	}
+	println(node.name)
+}

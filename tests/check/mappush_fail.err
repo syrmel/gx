@@ -1,0 +1,1 @@
+tests/check/mappush_fail.gx:3:2: error: can't change a map value in place; copy it out, change it, and store it back (v := m[k] ... m[k] = v) [E1273]

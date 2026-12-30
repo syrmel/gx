@@ -1,0 +1,4 @@
+tests/check/ornested_fail.gx:7:9: error: this or block and one inside it both use 'err': name one of them (or e { ... }) [E1006]
+tests/check/ornested_fail.gx:20:3: error: this or block and one around it both use 'err': name one of them (or e { ... }) [E1004]
+tests/check/ornested_fail.gx:28:9: error: the error is named 'e' but not used: write or { ... } [E1207]
+tests/check/ornested_fail.gx:37:9: error: an option has no error to name: write or { ... } [E1201]

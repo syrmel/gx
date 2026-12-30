@@ -1,0 +1,8 @@
+fn C.fopen(path &C.char, mode &C.char) &C.FILE
+fn C.abort()
+fn g(a []int, m map[string]?int, p &&u8) !string {
+	for { break }
+	for a > 0 { continue }
+	if a { } else if b { } else { }
+	return s
+}

@@ -1,0 +1,104 @@
+// gen: a deterministic stream of order-book messages for tests/book.
+//
+//   gen N [SEED]     N orders, and about as many cancels, on stdout
+//
+//   A id side price qty owner
+//                           add a limit order (side B or S; ids 1, 2, ...)
+//                           for an account (t0 .. t499)
+//   X id                    cancel it (ignored if it has already traded away)
+//
+// The mid price walks within a band; most orders rest near it, about one in
+// ten crosses the spread. Every order is cancelled once, during the block of
+// BLOCK orders after its own, in a shuffled order: the number of live orders
+// stays near BLOCK however long the stream, so a book whose memory grows is
+// leaking, not holding more.
+#stdout full
+
+import "lib/os.gx"
+
+const BLOCK = 50000
+const BASE = 100000 // the band of mid prices: BASE +- BAND
+const BAND = 2000
+const WIDTH = 50 // resting orders: up to WIDTH ticks from the mid
+const OWNERS = 500
+
+struct Rng {
+	x u64
+}
+
+fn (mut r &Rng) next() u64 {
+	r.x ^= r.x >> 12
+	r.x ^= r.x << 25
+	r.x ^= r.x >> 27
+	return r.x *% 2685821657736338717
+}
+
+// 0 .. n-1
+fn (mut r &Rng) below(n int) int {
+	return int(r.next() % u64(n))
+}
+
+fn shuffle(mut perm []int, mut r &Rng) {
+	for i in 0..perm.len {
+		perm[i] = i
+	}
+	mut i := perm.len - 1
+	for i > 0 {
+		j := r.below(i + 1)
+		t := perm[i]
+		perm[i] = perm[j]
+		perm[j] = t
+		i--
+	}
+}
+
+fn main() {
+	a := os.args()
+	if a.len < 2 || a.len > 3 {
+		eprintln("usage: gen N [SEED]")
+		exit(2)
+	}
+	n := a[1].parse_int() or {
+		eprintln("gen: bad N: ${a[1]}")
+		exit(2)
+		return
+	}
+	mut seed := u64(88172645463325252)
+	if a.len == 3 {
+		s := a[2].parse_int() or {
+			eprintln("gen: bad SEED: ${a[2]}")
+			exit(2)
+			return
+		}
+		seed ^= u64%(s) *% 0x9E3779B97F4A7C15
+	}
+	mut r := Rng{x: seed}
+	mut perm := []int.zero(BLOCK)
+	shuffle(perm, &r)
+	mut mid := BASE
+	for id in 1..n + 1 {
+		// cancel one order of the previous block
+		k := (id - 1) % BLOCK
+		if k == 0 && id > 1 {
+			shuffle(perm, &r)
+		}
+		if id > BLOCK {
+			println("X ${(id - 1) / BLOCK * BLOCK - BLOCK + 1 + perm[k]}")
+		}
+		// the mid walks a tick one time in eight, reflected at the band's edges
+		if r.below(8) == 0 {
+			mid += if r.below(2) == 0 { -1 } else { 1 }
+			if mid < BASE - BAND {
+				mid = BASE - BAND + 1
+			}
+			if mid > BASE + BAND {
+				mid = BASE + BAND - 1
+			}
+		}
+		buy := r.below(2) == 0
+		off := if r.below(10) == 0 { -r.below(6) } else { 1 + r.below(WIDTH) }
+		price := if buy { mid - off } else { mid + off }
+		qty := 1 + r.below(100)
+		println("A ${id} ${if buy { "B" } else { "S" }} ${price} ${qty} t${r.below(OWNERS)}")
+	}
+}

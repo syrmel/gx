@@ -1,0 +1,10 @@
+// fields the map owns (strings, slices) can't be written in place
+struct P {
+	x int
+	name string
+}
+fn main() {
+	mut m := map[string]P{"a": P{x: 1, name: "a"}}
+	m["a"].x = 2 // fine: an int
+	m["a"].name = "b"
+}

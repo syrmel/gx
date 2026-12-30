@@ -1,0 +1,57 @@
+// stage E at run time: what exclusivity (sentence 4) lets through
+struct Box { xs []int; n int; tag ?&Box }
+
+fn add(mut b &Box, x int) { b.n += x }
+fn copy_from(mut to &Box, from &Box) { to.n = from.n }
+fn first(xs []int) int { return xs[0] }
+fn bump(mut x &int) { *x = *x + 1 }
+fn nums() []int { return [4, 5] }
+fn fresh() &Box { return &Box{xs: [0], n: 1, tag: none} }
+struct Two { a []int; ab []int }
+
+fn main() {
+	mut a := &Box{xs: [1, 2, 3], n: 0, tag: none}
+	mut b := &Box{xs: [7], n: 9, tag: none}
+	copy_from(a, b)                    // two variables
+	add(a, first(a.xs))                // a.xs read before the call, an int given
+	mut xs := [1, 2, 3]
+	for i, x in xs {
+		xs[i] = x * 2                  // an element changed in place
+		bump(&xs[i])                   // an element given to a writer
+	}
+	for x in xs[1..] {                 // a part, only read
+		a.n += x
+	}
+	for x in nums() {                  // a call's result: nothing named
+		a.n += x
+	}
+	for x in nums()[1..] {             // part of one
+		a.n += x
+	}
+	copy_from(a, fresh())              // a call's result: nothing named
+	for x in xs {
+		add(fresh(), x)                // a writer given a call's result in a loop
+	}
+	mut o := Two{a: [1], ab: [2]}
+	for x in o.a {
+		o.ab = [x]                     // o.ab isn't part of o.a
+	}
+	mut m := map[string]int{"k": 1}
+	for k, v in m {
+		println("${k} ${v}")
+	}
+	m["k2"] = 2                        // after the loop
+	f := add
+	mut g := add
+	g = add
+	g(b, 1)                            // through a marked function value
+	f(a, b.n)
+	mut c := 5
+	p := &c
+	bump(p)                            // through the pointer: *p and c alike
+	bump(&c)
+	if t := a.tag {
+		add(t, 1)
+	}
+	println("${a.n} ${b.n} ${xs[0]} ${xs[2]} ${m.len} ${c} ${o.ab[0]}")
+}

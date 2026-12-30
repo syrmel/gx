@@ -1,0 +1,32 @@
+// irbench: a function that can fail, called in a loop, with a result of ten
+// words (like gscheme's !Regs): what a !T costs to build, return, test and
+// copy out. A failure every 1,000th call exercises `or`.
+struct Regs {
+	a int
+	b int
+	c int
+	d int
+	e int
+	f int
+	g int
+	h int
+	i int
+	j int
+}
+
+fn step(r Regs) !Regs {
+	if r.a % 1000 == 999 {
+		return error("every 1000th")
+	}
+	return Regs{a: r.a + 1, b: r.b + r.a, c: r.c ^ r.b, d: r.d + 1, e: r.e, f: r.f, g: r.g, h: r.h, i: r.i, j: r.j + r.c}
+}
+
+fn main() {
+	mut r := Regs{a: 0, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9}
+	for _ in 0..300000 {
+		r = step(r) or {
+			Regs{a: r.a + 1, b: r.b, c: r.c, d: r.d, e: r.e, f: r.f, g: r.g, h: r.h, i: r.i, j: r.j}
+		}
+	}
+	println("${r.a} ${r.b} ${r.c} ${r.j}")
+}

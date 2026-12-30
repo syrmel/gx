@@ -1,0 +1,492 @@
+// the built-in procedures, and the prelude: those written in Scheme
+import "val.gx"
+import "eval.gx"
+import "show.gx"
+
+pub enum Op {
+	Add; Sub; Mul; Quotient; Remainder; Modulo
+	NumEq; Lt; Gt; Le; Ge
+	Not; Eq; Equal
+	IsNull; IsPair; IsList; IsSymbol; IsString; IsNumber; IsProcedure; IsBoolean
+	Cons; Car; Cdr; SetCar; SetCdr; List; Length; Reverse
+	StringLength; StringAppend; Substring; StringEq; StringLt
+	NumberToString; StringToNumber; SymbolToString; StringToSymbol
+	Display; Write; Newline; Fail; Apply; HeapSize
+}
+
+struct Builtin {
+	name string
+	op Op
+}
+
+// the built-ins bound in the globals, in Op's order
+const BUILTINS = [
+	Builtin{name: "+", op: Op.Add},
+	Builtin{name: "-", op: Op.Sub},
+	Builtin{name: "*", op: Op.Mul},
+	Builtin{name: "quotient", op: Op.Quotient},
+	Builtin{name: "remainder", op: Op.Remainder},
+	Builtin{name: "modulo", op: Op.Modulo},
+	Builtin{name: "=", op: Op.NumEq},
+	Builtin{name: "<", op: Op.Lt},
+	Builtin{name: ">", op: Op.Gt},
+	Builtin{name: "<=", op: Op.Le},
+	Builtin{name: ">=", op: Op.Ge},
+	Builtin{name: "not", op: Op.Not},
+	Builtin{name: "eq?", op: Op.Eq},
+	Builtin{name: "equal?", op: Op.Equal},
+	Builtin{name: "null?", op: Op.IsNull},
+	Builtin{name: "pair?", op: Op.IsPair},
+	Builtin{name: "list?", op: Op.IsList},
+	Builtin{name: "symbol?", op: Op.IsSymbol},
+	Builtin{name: "string?", op: Op.IsString},
+	Builtin{name: "number?", op: Op.IsNumber},
+	Builtin{name: "procedure?", op: Op.IsProcedure},
+	Builtin{name: "boolean?", op: Op.IsBoolean},
+	Builtin{name: "cons", op: Op.Cons},
+	Builtin{name: "car", op: Op.Car},
+	Builtin{name: "cdr", op: Op.Cdr},
+	Builtin{name: "set-car!", op: Op.SetCar},
+	Builtin{name: "set-cdr!", op: Op.SetCdr},
+	Builtin{name: "list", op: Op.List},
+	Builtin{name: "length", op: Op.Length},
+	Builtin{name: "reverse", op: Op.Reverse},
+	Builtin{name: "string-length", op: Op.StringLength},
+	Builtin{name: "string-append", op: Op.StringAppend},
+	Builtin{name: "substring", op: Op.Substring},
+	Builtin{name: "string=?", op: Op.StringEq},
+	Builtin{name: "string<?", op: Op.StringLt},
+	Builtin{name: "number->string", op: Op.NumberToString},
+	Builtin{name: "string->number", op: Op.StringToNumber},
+	Builtin{name: "symbol->string", op: Op.SymbolToString},
+	Builtin{name: "string->symbol", op: Op.StringToSymbol},
+	Builtin{name: "display", op: Op.Display},
+	Builtin{name: "write", op: Op.Write},
+	Builtin{name: "newline", op: Op.Newline},
+	Builtin{name: "error", op: Op.Fail},
+	Builtin{name: "apply", op: Op.Apply},
+	Builtin{name: "heap-size", op: Op.HeapSize},
+]
+
+const PRELUDE = `
+(define (map f l . ls)
+  (if (null? ls)
+      (let loop ((l l) (acc '()))
+        (if (null? l) (reverse acc) (loop (cdr l) (cons (f (car l)) acc))))
+      (let loop ((ls (cons l ls)) (acc '()))
+        (if (memq '() ls) (reverse acc)
+            (loop (map1 cdr ls) (cons (apply f (map1 car ls)) acc))))))
+(define (map1 f l)
+  (let loop ((l l) (acc '()))
+    (if (null? l) (reverse acc) (loop (cdr l) (cons (f (car l)) acc)))))
+(define (for-each f l)
+  (if (null? l) #t (begin (f (car l)) (for-each f (cdr l)))))
+(define (filter p l)
+  (let loop ((l l) (acc '()))
+    (cond ((null? l) (reverse acc))
+          ((p (car l)) (loop (cdr l) (cons (car l) acc)))
+          (else (loop (cdr l) acc)))))
+(define (fold-left f acc l)
+  (if (null? l) acc (fold-left f (f acc (car l)) (cdr l))))
+(define (fold-right f acc l)
+  (fold-left (lambda (a x) (f x a)) acc (reverse l)))
+(define (append . ls)
+  (cond ((null? ls) '())
+        ((null? (cdr ls)) (car ls))
+        (else (fold-right cons (apply append (cdr ls)) (car ls)))))
+(define (list-tail l k) (if (= k 0) l (list-tail (cdr l) (- k 1))))
+(define (list-ref l k) (car (list-tail l k)))
+(define (memq x l) (cond ((null? l) #f) ((eq? x (car l)) l) (else (memq x (cdr l)))))
+(define (member x l) (cond ((null? l) #f) ((equal? x (car l)) l) (else (member x (cdr l)))))
+(define (assq x l) (cond ((null? l) #f) ((eq? x (car (car l))) (car l)) (else (assq x (cdr l)))))
+(define (assoc x l) (cond ((null? l) #f) ((equal? x (car (car l))) (car l)) (else (assoc x (cdr l)))))
+(define (zero? n) (= n 0))
+(define (abs n) (if (< n 0) (- n) n))
+(define (min a . l) (fold-left (lambda (m x) (if (< x m) x m)) a l))
+(define (max a . l) (fold-left (lambda (m x) (if (> x m) x m)) a l))
+(define (cadr l) (car (cdr l)))
+(define (cddr l) (cdr (cdr l)))
+(define (caar l) (car (car l)))
+(define (caddr l) (car (cdr (cdr l))))
+`
+
+pub fn name(op Op) string {
+	for b in BUILTINS {
+		if b.op == op {
+			return b.name
+		}
+	}
+	return "?"
+}
+
+// the built-ins bound in it's globals
+pub fn install(mut it &val.Interp) {
+	for b in BUILTINS {
+		s := val.intern(it, b.name)
+		it.globals[s] = val.Val.Prim{op: b.op}
+	}
+}
+
+pub fn prelude() string {
+	return PRELUDE
+}
+
+fn want(op Op, xs []val.Val, n int) ! {
+	if xs.len != n {
+		return error(eval.fail("${name(op)}: wants ${n} arguments, got ${xs.len}"))
+	}
+}
+
+fn int_of(it &val.Interp, op Op, v val.Val) !int {
+	return match v {
+		Int(i) { i.n }
+		else { return error(eval.fail("${name(op)}: not a number: ${show.show(it, v, true)}")) }
+	}
+}
+
+fn str_of(it &val.Interp, op Op, v val.Val) !string {
+	return match v {
+		Str(s) { s.s }
+		else { return error(eval.fail("${name(op)}: not a string: ${show.show(it, v, true)}")) }
+	}
+}
+
+fn yes(b bool) val.Val {
+	return val.Val.Bool{b: b}
+}
+
+// a op b, or an error where it doesn't fit: G's + - * panic on overflow,
+// and there is no form that gives none instead, so wrap and check
+fn arith(op Op, a int, b int) !int {
+	match op {
+		Add {
+			r := a +% b
+			if (b > 0 && r < a) || (b < 0 && r > a) {
+				return error(eval.fail("+: integer overflow"))
+			}
+			return r
+		}
+		Sub {
+			r := a -% b
+			if (b < 0 && r < a) || (b > 0 && r > a) {
+				return error(eval.fail("-: integer overflow"))
+			}
+			return r
+		}
+		Mul {
+			if a == 0 || b == 0 {
+				return 0
+			}
+			if (a == -1 && b == MIN) || (b == -1 && a == MIN) {
+				return error(eval.fail("*: integer overflow"))
+			}
+			r := a *% b
+			if r / a != b {
+				return error(eval.fail("*: integer overflow"))
+			}
+			return r
+		}
+		else { return error(eval.fail("${name(op)}: not arithmetic")) }
+	}
+}
+
+const MIN = -9223372036854775807 - 1
+
+fn compare(op Op, a int, b int) bool {
+	return match op {
+		NumEq { a == b }
+		Lt { a < b }
+		Gt { a > b }
+		Le { a <= b }
+		Ge { a >= b }
+		else { false }
+	}
+}
+
+pub fn equal(it &val.Interp, a val.Val, b val.Val) bool {
+	match a {
+		Pair(p) {
+			match b {
+				Pair(q) {
+					x := it.heap.cons[p.h]
+					y := it.heap.cons[q.h]
+					return equal(it, x.car, y.car) && equal(it, x.cdr, y.cdr)
+				}
+				else { return false }
+			}
+		}
+		else { return a == b }
+	}
+}
+
+// call with one argument: the common ones without a list of arguments
+pub fn call1(mut it &val.Interp, op Op, a val.Val) !val.Val {
+	return match op {
+		Car { eval.car(it, a)? }
+		Cdr { eval.cdr(it, a)? }
+		IsNull { yes(a == val.Val.Nil) }
+		Not { yes(!val.truthy(a)) }
+		else { call(it, op, [a])? }
+	}
+}
+
+// call with two: numbers added, subtracted, multiplied and compared, and cons
+pub fn call2(mut it &val.Interp, op Op, a val.Val, b val.Val) !val.Val {
+	match op {
+		Add, Sub, Mul, NumEq, Lt, Gt, Le, Ge {
+			match a {
+				Int(x) {
+					match b {
+						Int(y) {
+							return match op {
+								Add, Sub, Mul { val.Val.Int{n: arith(op, x.n, y.n)?} }
+								else { yes(compare(op, x.n, y.n)) }
+							}
+						}
+						else {}
+					}
+				}
+				else {}
+			}
+		}
+		Cons { return val.cons(it, a, b) }
+		else {}
+	}
+	return call(it, op, [a, b])?
+}
+
+pub fn call(mut it &val.Interp, op Op, xs []val.Val) !val.Val {
+	match op {
+		Add, Mul {
+			mut r := if op == Op.Add { 0 } else { 1 }
+			for a in xs {
+				r = arith(op, r, int_of(it, op, a)?)?
+			}
+			return val.Val.Int{n: r}
+		}
+		Sub {
+			if xs.len == 0 {
+				return error(eval.fail("-: wants at least 1 argument"))
+			}
+			mut r := int_of(it, op, xs[0])?
+			if xs.len == 1 {
+				return val.Val.Int{n: arith(op, 0, r)?}
+			}
+			for a in xs[1..] {
+				r = arith(op, r, int_of(it, op, a)?)?
+			}
+			return val.Val.Int{n: r}
+		}
+		Quotient, Remainder, Modulo {
+			want(op, xs, 2)?
+			a := int_of(it, op, xs[0])?
+			b := int_of(it, op, xs[1])?
+			if b == 0 {
+				return error(eval.fail("${name(op)}: division by zero"))
+			}
+			if b == -1 {
+				if op == Op.Quotient {
+					return val.Val.Int{n: arith(Op.Sub, 0, a)?}
+				}
+				return val.Val.Int{n: 0}
+			}
+			q := a / b
+			r := a % b
+			return match op {
+				Quotient { val.Val.Int{n: q} }
+				Remainder { val.Val.Int{n: r} }
+				else { val.Val.Int{n: if r != 0 && (r < 0) != (b < 0) { r + b } else { r }} }
+			}
+		}
+		NumEq, Lt, Gt, Le, Ge {
+			if xs.len < 2 {
+				return error(eval.fail("${name(op)}: wants at least 2 arguments"))
+			}
+			for i in 1..xs.len {
+				if !compare(op, int_of(it, op, xs[i - 1])?, int_of(it, op, xs[i])?) {
+					return yes(false)
+				}
+			}
+			return yes(true)
+		}
+		Not {
+			want(op, xs, 1)?
+			return yes(!val.truthy(xs[0]))
+		}
+		Eq {
+			want(op, xs, 2)?
+			return yes(xs[0] == xs[1])
+		}
+		Equal {
+			want(op, xs, 2)?
+			return yes(equal(it, xs[0], xs[1]))
+		}
+		IsNull, IsPair, IsList, IsSymbol, IsString, IsNumber, IsProcedure, IsBoolean {
+			want(op, xs, 1)?
+			v := xs[0]
+			return yes(match op {
+				IsNull { v == val.Val.Nil }
+				IsPair { kind(v) == "pair" }
+				IsList { proper(it, v) }
+				IsSymbol { kind(v) == "symbol" }
+				IsString { kind(v) == "string" }
+				IsNumber { kind(v) == "number" }
+				IsProcedure { kind(v) == "procedure" }
+				else { kind(v) == "boolean" }
+			})
+		}
+		Cons {
+			want(op, xs, 2)?
+			return val.cons(it, xs[0], xs[1])
+		}
+		Car {
+			want(op, xs, 1)?
+			return eval.car(it, xs[0])?
+		}
+		Cdr {
+			want(op, xs, 1)?
+			return eval.cdr(it, xs[0])?
+		}
+		SetCar, SetCdr {
+			want(op, xs, 2)?
+			match xs[0] {
+				Pair(p) {
+					// the whole entry rewritten: a field the slab owns strings
+					// of can't be assigned in place
+					c := it.heap.cons[p.h]
+					it.heap.cons[p.h] = if op == Op.SetCar {
+						val.Cons{car: xs[1], cdr: c.cdr, mark: c.mark}
+					} else {
+						val.Cons{car: c.car, cdr: xs[1], mark: c.mark}
+					}
+					return val.Val.Void
+				}
+				else { return error(eval.fail("${name(op)}: not a pair: ${show.show(it, xs[0], true)}")) }
+			}
+		}
+		List { return val.list_of(it, xs, val.Val.Nil) }
+		Length {
+			want(op, xs, 1)?
+			return val.Val.Int{n: eval.items(it, xs[0], "length")?.len}
+		}
+		Reverse {
+			want(op, xs, 1)?
+			mut r := val.Val.Nil
+			for x in eval.items(it, xs[0], "reverse")? {
+				r = val.cons(it, x, r)
+			}
+			return r
+		}
+		StringLength {
+			want(op, xs, 1)?
+			return val.Val.Int{n: str_of(it, op, xs[0])?.len}
+		}
+		StringAppend {
+			mut parts := list[string]{}
+			for a in xs {
+				parts.push(str_of(it, op, a)?)
+			}
+			return val.Val.Str{s: parts.join("")}
+		}
+		Substring {
+			if xs.len < 2 || xs.len > 3 {
+				return error(eval.fail("substring: wants 2 or 3 arguments, got ${xs.len}"))
+			}
+			s := str_of(it, op, xs[0])?
+			a := int_of(it, op, xs[1])?
+			b := if xs.len == 3 { int_of(it, op, xs[2])? } else { s.len }
+			if a < 0 || b < a || b > s.len {
+				return error(eval.fail("substring: ${a}..${b} out of range for a string of ${s.len}"))
+			}
+			return val.Val.Str{s: s[a..b]}
+		}
+		StringEq, StringLt {
+			want(op, xs, 2)?
+			a := str_of(it, op, xs[0])?
+			b := str_of(it, op, xs[1])?
+			return yes(if op == Op.StringEq { a == b } else { a < b })
+		}
+		NumberToString {
+			want(op, xs, 1)?
+			return val.Val.Str{s: "${int_of(it, op, xs[0])?}"}
+		}
+		StringToNumber {
+			want(op, xs, 1)?
+			n := str_of(it, op, xs[0])?.parse_int() or { return yes(false) }
+			return val.Val.Int{n: int(n)}
+		}
+		SymbolToString {
+			want(op, xs, 1)?
+			return match xs[0] {
+				Sym(s) { val.Val.Str{s: it.names[s.n]} }
+				else { return error(eval.fail("symbol->string: not a symbol")) }
+			}
+		}
+		StringToSymbol {
+			want(op, xs, 1)?
+			return val.sym(val.intern(it, str_of(it, op, xs[0])?))
+		}
+		Display, Write {
+			want(op, xs, 1)?
+			print(show.show(it, xs[0], op == Op.Write))
+			return val.Val.Void
+		}
+		Newline {
+			want(op, xs, 0)?
+			print("\n")
+			return val.Val.Void
+		}
+		Fail {
+			mut parts := list[string]{}
+			for i, a in xs {
+				parts.push(show.show(it, a, i > 0))
+			}
+			return error(eval.fail(parts.join(" ")))
+		}
+		HeapSize {
+			want(op, xs, 0)?
+			return val.Val.Int{n: it.heap.cons.len + it.heap.lambdas.len + it.heap.frames.len + it.heap.konts.len}
+		}
+		Apply { return error(eval.fail("apply: called as a function (the machine calls it: eval.gx apply)")) }
+	}
+}
+
+fn kind(v val.Val) string {
+	return match v {
+		Sym { "symbol" }
+		Str { "string" }
+		Int { "number" }
+		Proc, Prim { "procedure" }
+		Bool { "boolean" }
+		Pair { "pair" }
+		else { "other" }
+	}
+}
+
+// whether v is a proper list: () at the end, no cycle (Floyd's tortoise
+// and hare)
+fn proper(it &val.Interp, v val.Val) bool {
+	mut slow := v
+	mut fast := v
+	for {
+		for _ in 0..2 {
+			match fast {
+				Nil { return true }
+				Pair(p) { fast = it.heap.cons[p.h].cdr }
+				else { return false }
+			}
+		}
+		slow = it.heap.cons[pair(slow)].cdr
+		if slow == fast {
+			return false
+		}
+	}
+}
+
+// the handle of a value known to be a pair
+fn pair(v val.Val) id[val.Cons] {
+	match v {
+		Pair(p) { return p.h }
+		else { panic("not a pair") }
+	}
+}

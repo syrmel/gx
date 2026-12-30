@@ -1,0 +1,7 @@
+tests/check/pub_fail.gx:16:11: error: priv.Hidden is private to module priv; declare it pub struct there [E1001]
+tests/check/pub_fail.gx:7:7: error: priv.helper is private to module priv; declare it pub fn there [E1001]
+tests/check/pub_fail.gx:8:7: error: priv.SECRET is private to module priv; declare it pub const there [E1001]
+tests/check/pub_fail.gx:9:7: error: priv.Hidden is private to module priv; declare it pub struct there [E1001]
+tests/check/pub_fail.gx:10:7: error: priv.Mode is private to module priv; declare it pub enum there [E1001]
+tests/check/pub_fail.gx:11:7: error: method priv.Open.inner is private to its module; declare it pub fn there [E1097]
+tests/check/pub_fail.gx:12:7: error: priv.helper is private to module priv; declare it pub fn there [E1001]

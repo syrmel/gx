@@ -1,0 +1,3 @@
+import "lib/types.gx"
+
+fn (p types.P) get() int { return p.x }

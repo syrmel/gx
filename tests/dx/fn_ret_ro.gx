@@ -1,0 +1,19 @@
+// dx: a function value that writes, given back out of a read-only argument, is read-only too
+struct S { n int }
+fn (mut s &S) inc() {
+	s.n++
+}
+struct Holder { on fn (mut)() }
+fn hook(h &Holder) fn (mut)() {
+	return h.on
+}
+fn main() {
+	mut s := &S{n: 0}
+	mut h := &Holder{on: s.inc}
+	g := hook(h)
+	g()
+	ro := Holder{on: s.inc}
+	k := hook(&ro)
+	k() // want error
+	println("${s.n}")
+}

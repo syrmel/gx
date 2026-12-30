@@ -1,0 +1,20 @@
+// noalloc covers the way to a failure too: the message is made in the
+// caller's arena. A literal message is static.
+
+noalloc fn digit(c u8) !int {
+	if c < u8(48) || c > u8(57) {
+		return error("not a digit: ${c}")
+	}
+	return int(c - u8(48))
+}
+
+noalloc fn digit2(c u8) !int {
+	if c < u8(48) || c > u8(57) {
+		return error("not a digit") // fine
+	}
+	return int(c - u8(48))
+}
+
+fn main() {
+	println("${digit(u8(55)) or { 0 }} ${digit2(u8(55)) or { 0 }}")
+}

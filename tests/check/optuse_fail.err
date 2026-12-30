@@ -1,0 +1,1 @@
+tests/check/optuse_fail.gx:2:9: error: mismatched types ?int and int in + [E1066]

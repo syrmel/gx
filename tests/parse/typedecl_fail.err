@@ -1,0 +1,1 @@
+tests/parse/typedecl_fail.gx:1:1: error: type declarations are only for C typedefs: type C.name struct { ... } or type C.name fn(...) [E0030]

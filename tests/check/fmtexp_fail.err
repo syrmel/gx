@@ -1,0 +1,1 @@
+tests/check/fmtexp_fail.gx:2:13: error: format verb 'e' needs a float, got int [E1230]

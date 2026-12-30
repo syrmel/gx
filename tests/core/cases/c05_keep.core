@@ -1,0 +1,13 @@
+# a callee keeps a pool value in an outer one
+# expect: refused
+# fault-under: call-keep
+fn put(keep q &N, mut p &N) {
+    p.g = q
+}
+fn main() {
+    let outer = new N{}
+    pool {
+        let a = new N{}
+        put(a, outer)
+    }
+}

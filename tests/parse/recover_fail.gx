@@ -1,0 +1,19 @@
+// syntax errors are reported per statement and declaration; parsing goes on
+struct P { x int }
+fn f(p P) int {
+	a := p.x +
+	b := (1 + 2
+	return p.x
+}
+fn g( {
+}
+fn h() int {
+	if true {
+		x := [1, 2
+	}
+	y := foo.
+	return 1
+}
+fn main() {
+	println("${f(P{x: 1})}")
+}

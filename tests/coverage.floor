@@ -1,0 +1,28 @@
+# file  lines%  branches-taken%: the floors tests/coverage.sh holds (make
+# check); raise them as tests add coverage, never lower them
+# (0.20.0, today's rules retired: their code went, and with it the tools
+# that compared with them, marksrules and marksfuzz, whose programs ran
+# live escape paths too; check.c's branches and escape.c are a point under
+# the floors before, 77 and 97 86: more goldens for pools and paths)
+# escape.c was split into six files (2026-11-10; esc_call.c after): the floors are what each
+# now has, so escape.c's branch floor is a point lower and the others' are
+# new; together they hold what escape.c held (96 lines, 85 branches)
+# the type classifiers moved to tclass.c (2026-11-25), all their lines run:
+# escape.c's branch floor is a point lower, as at the split above
+# the nine walks over expressions moved to aval.c as one (2026-11-26): its
+# floors are what it has, escape.c's are raised to what is left there
+# the stores moved out of escape.c into esc_store.c (2026-11-27): escape.c's
+# branch floor is a point lower (87.3%), the new file has 93.8%; together
+# 88.7% against the 88.3% escape.c had
+src/check.c 91 77
+src/escape.c 99 87
+src/esc_store.c 98 93
+src/aval.c 94 85
+src/tclass.c 97 86
+src/esc_call.c 89 76
+src/esc_wait.c 100 85
+src/esc_excl.c 98 85
+src/esc_grow.c 95 88
+src/esc_sum.c 98 82
+src/borrow.c 98 82
+src/emit.c 96 89

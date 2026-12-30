@@ -1,0 +1,1 @@
+tests/check/list_targs_fail.gx:2:7: error: list takes one type argument: list[T]{...} [E0033]

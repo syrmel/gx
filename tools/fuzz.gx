@@ -1,0 +1,881 @@
+// fuzz: random programs for the pool and pointer escape rules.
+//
+//   fuzz SEED          one program on stdout
+//
+// tests/fuzz.sh compiles each with gxc; whatever gxc accepts must be
+// memory safe, so it is built with AddressSanitizer and run: pools free
+// their memory for real, and an escape the checker missed is a
+// use-after-free. Programs move strings, slices, struct pointers and map
+// entries between pools, outer variables and functions that store through
+// their parameters (also generic ones, whose instances are analysed one by
+// one; what they store is tracked too: their other arguments, or data they
+// make, through locals, variants, function values and calls), into tasks
+// spawned in taskgroups (which run while the spawner and the others wait),
+// into bound function values (bind(f, x) and method values, whose
+// context is a pointer or a copy), and into interface values (a &Box,
+// whose method stores what it is given, a &Quiet, whose method doesn't, or
+// a Tally, held inside the value), and through read-only views (&Box
+// parameters and receivers without mut, read-only []Row, [][]string and
+// []&Box, a read-only &Slot matched in place, a Viewer interface holding a
+// read-only &Box; immutable interface locals called beside reassigned mut ones),
+// then read everything, and call every bound value and interface value,
+// after the pools have ended.
+#include <stdlib.h>
+import "lib/os.gx"
+
+fn C.srand(seed u32)
+fn C.rand() i32
+
+fn pick(n int) int {
+	return int(C.rand()) % n
+}
+
+fn chance(pct int) bool {
+	return pick(100) < pct
+}
+
+// an expression of a kind, built from what is visible at pool depth d
+// (kinds: s string, xs []string, b &Box, m map[string]string, mb map[string]&Box,
+// f fn(string): bound to a box or a string, w Sink: a &Box or a &Quiet)
+fn expr(kind string, d int, i int) string {
+	inner := d > 0
+	match kind {
+		"w" {
+			return match pick(6) {
+				0 { "Sink(${expr("b", d, i)})" }
+				1 { "o_w" }
+				2 { if inner { "p_w" } else { "o_w" } }
+				3 { if chance(50) { "Sink(&Quiet{n: ${i}})" } else { "Sink(Tally{n: ${i}})" } }
+				4 { "o_ih.w" }
+				else { "Sink(o_b)" }
+			}
+		}
+		"f" {
+			return match pick(9) {
+				7 { "fn(s string) { println(\"lit \${s}\") }" }
+				8 { "bind(fn(b &Box, s string) { b.xs.push(s) }, ${expr("b", d, i)})" }
+				0 { "o_f" }
+				1 { if inner { "p_f" } else { "o_f" } }
+				2 { "bind(${["put", "mput", "epush"][pick(3)]}, ${expr("b", d, i)})" }
+				3 { "(${expr("b", d, i)}).store" }
+				4 { "bind(say, ${expr("s", d, i)})" }
+				5 { "o_h.f" }
+				else { "put2" }
+			}
+		}
+		"s" {
+			return match pick(9) {
+				0 { "\"lit${i}\"" }
+				1 { "o_s" }
+				2 { if inner { "\"made ${i} \${p_n}\"" } else { "\"made ${i}\"" } }
+				3 { "o_b.s" }
+				4 { if inner { "p_s" } else { "o_s" } }
+				5 { "lift(${expr("s", d, i)})" }
+				6 { "tail(${expr("s", d, i)})" }
+				7 { "o_xs[0]" }
+				else { "string(${expr("s", d, i)}.cstr())" }
+			}
+		}
+		"xs" {
+			return match pick(5) {
+				0 { "[${expr("s", d, i)}]" }
+				1 { "o_xs[0..]" } // (o_xs is a list: a view of it)
+				2 { if inner { "p_xs[0..]" } else { "o_xs[0..]" } }
+				3 { "lift(${expr("xs", d, i)})" }
+				else { "o_xs[0..1]" }
+			}
+		}
+		"b" {
+			return match pick(4) {
+				0 { "&Box{s: ${expr("s", d, i)}, xs: list(${expr("xs", d, i)}), next: none}" }
+				1 { "o_b" }
+				2 { if inner { "p_b" } else { "o_b" } }
+				else { "(o_b.next or { o_b })" }
+			}
+		}
+		"m" {
+			return if inner && chance(50) { "p_m" } else { "o_m" }
+		}
+		else {
+			return if inner && chance(50) { "p_mb" } else { "o_mb" }
+		}
+	}
+}
+
+// a call of a stored function value: the plain field or the optional one
+fn fcall(s string, i int) string {
+	return if i % 2 == 0 { "if g := o_h.g { g(${s}) }" } else { "o_h.f(${s})" }
+}
+
+// one statement at pool depth d (fonly: bound function values only;
+// cheavy: read-only views half the time)
+fn stmt(d int, i int, fonly bool, cheavy bool, rheavy bool) string {
+	if rheavy {
+		return rstmt(d, i, true)
+	}
+	if cheavy && chance(50) {
+		return cstmt(d, i, pick(14))
+	}
+	if fonly && chance(30) {
+		return "o_s = ${expr("s", d, i)}"
+	}
+	if fonly || chance(30) { // bound function values: made, stored, called
+		if d > 0 && chance(25) { // through one bound to this pool's box, maybe from a pool inside
+			return "p_f(${expr("s", d, i)})"
+		}
+		if d > 0 && chance(15) { // through an interface value made from this pool's box
+			return "p_w.take(${expr("s", d, i)})"
+		}
+		return match pick(11) {
+			0 { "o_f = ${expr("f", d, i)}" }
+			1 { "${expr("f", d, i)}(${expr("s", d, i)})" }
+			2 { "${if i % 2 == 0 { "ghold" } else { "hold" }}(o_h, ${expr("f", d, i)})" }
+			3 { "o_fb = bind(sbox, ${expr("s", d, i)})" }
+			4 { "o_fb(${expr("b", d, i)})" }
+			6 { "o_w = ${expr("w", d, i)}" } // interface values: made, stored, called
+			7 { "${expr("w", d, i)}.take(${expr("s", d, i)})" }
+			8 { "ihold(o_ih, ${expr("w", d, i)})" }
+			9 { "o_ih.w.take(${expr("s", d, i)})" }
+			10 { "o_ws.push(${expr("w", d, i)})" }
+			else { fcall(expr("s", d, i), i) }
+		}
+	}
+	if chance(3) {
+		return rstmt(d, i, false)
+	}
+	n := pick(66)
+	return if n >= 52 { cstmt(d, i, n - 52) } else { plain(d, i, n) }
+}
+
+// statements that store what a !T call made, here or through a parameter
+// (a !T result's data is the call's, as any result's: hole 7)
+fn rstmt(d int, i int, heavy bool) string {
+	// heavy: only calls that store through the outer box what a !T call
+	// made, with arguments the marks allow from any pool (a literal, an outer
+	// string), so that one refused line doesn't refuse the program: accepted
+	// from inside a pool, each of these is a use after free
+	box := if heavy || d == 0 || chance(60) { "o_b" } else { "p_b" }
+	str := if heavy || chance(60) { "\"r ${i}\"" } else { expr("s", d, i) }
+	return match pick(if heavy { 5 } else { 7 }) {
+		0 { "rput(${box}, ${str})" }
+		1 { "rtry(${box}, ${str}) or {}" }
+		2 { "rlocal(${box}, ${str})" }
+		3 { "rnext(${box}, ${str})" }
+		4 { "rgive(${box}, ${str})" }
+		5 { "o_s = rmk(${str}) or { \"-\" }" }
+		else { "${box}.next = rbox(${str}) or { o_b }" }
+	}
+}
+
+// calls of functions that hold the outer box in a local, through a field, an
+// element, a map, a list, an earlier alias or a callee, and store what they
+// make through that name (hole 10): accepted from inside a pool, each is a use
+// after free. Literal arguments, so that one refused line is no other's.
+fn vstmt(i int) string {
+	return "v${pick(6)}(o_b, \"v ${i}\")"
+}
+
+// a pool of its own holding a box made there, whose list is pushed to with the
+// pool's own string (R2: accepted while the box holds nothing older): in one in
+// four the outer box's memory has reached it first, by a field, an alias, a
+// callee, the whole box, an element, a holder, a later round of a loop, or the
+// push comes from a pool inside; accepted, each of those is a use after free
+fn hstmt(i int) string {
+	way := if chance(25) {
+		match pick(8) {
+			0 { "r.xs = o_b.xs" }
+			1 { "mut y := r; y.xs = o_b.xs" }
+			2 { "hset(r, o_b.xs)" }
+			3 { "r = o_b" }
+			4 { "mut l := [r]; l[0].xs = o_b.xs" }
+			5 { "mut h := &Hld{b: r}; h.b.xs = o_b.xs" }
+			6 { "for k in 0..2 { r.xs.push(t); r.xs = o_b.xs }" }
+			else { "pool { u := \"u \" + t; r.xs.push(u) }" }
+		}
+	} else {
+		match pick(6) {
+			0 { "r.xs = list[string]{t}" }
+			1 { "r.xs.insert(0, t)" }
+			2 { "r.xs.push(o_s)" }
+			3 { "r = &Box{s: t, xs: list[string]{t}, next: none}" }
+			4 { "r.s = t" }
+			else { "println(r.s)" }
+		}
+	}
+	return "pool { t := \"h ${i} \${o_b.s.len}\"; mut r := vbox(); ${way}; r.xs.push(t); println(r.xs.join(\",\")) }"
+}
+
+// statements through read-only views (k: 0 to 13; 12 and 13 only read)
+fn cstmt(d int, i int, k int) string {
+	return match k + 52 {
+		52 { "o_s = cread(${expr("b", d, i)})" }
+		53 { "o_s = (${expr("b", d, i)}).peek()" }
+		54 { "o_cb = cnext(${expr("b", d, i)})" }
+		55 { "o_rows.push(Row{s: ${expr("s", d, i)}, xs: ${expr("xs", d, i)}}); o_s = cfirst(o_rows)" }
+		56 { "o_grid.push(${expr("xs", d, i)}); o_s = cgrid(o_grid)" }
+		57 { "o_bps.push(${expr("b", d, i)}); o_s = cboxes(o_bps)" }
+		58 { "o_slot = Slot.Full{b: ${expr("b", d, i)}}; o_s = cslot(&o_slot)" }
+		59 { "o_v = Viewer(${expr("b", d, i)}); o_s = o_v.view()" }
+		60 { "vw${d}_${i} := Viewer(${expr("b", d, i)}); o_s = vw${d}_${i}.view(); o_vs.push(vw${d}_${i})" }
+		61 { "wk${d}_${i} := Sink(${expr("b", d, i)}); wk${d}_${i}.take(${expr("s", d, i)})" }
+		62 { "cr${d}_${i} := [Row{s: ${expr("s", d, i)}, xs: ${expr("xs", d, i)}}]; o_s = cfirst(cr${d}_${i})" }
+		63 { "o_cb = ${expr("b", d, i)}; o_s = o_cb.peek()" }
+		64 { "println(cread(${expr("b", d, i)}) + cfirst([Row{s: ${expr("s", d, i)}, xs: ${expr("xs", d, i)}}]) + cgrid([${expr("xs", d, i)}]))" }
+		else { "lv${d}_${i} := cnext(${expr("b", d, i)}); println(\"\${lv${d}_${i}.peek()} \${Viewer(lv${d}_${i}).view()} \${cboxes([lv${d}_${i}])} \${show(lv${d}_${i}, 0)}\")" }
+	}
+}
+
+fn plain(d int, i int, n int) string {
+	return match n {
+		38, 39, 40, 41, 42, 43, 44, 45 { map_loop(d, i) }
+		46 { "o_hs.push(o_sl.add(${expr("s", d, i)}))" }
+		47 { "o_sb.add(${expr("b", d, i)})" }
+		48 { "o_s = o_sl[o_hs[0]]" }
+		49 { slab_loop(d, i) }
+		50 { "sx${d}_${i} := o_sl[o_hs[0]]; o_sl[o_hs[0]] = ${expr("s", d, i)}; o_xs.push(sx${d}_${i})" }
+		51 { "if o_hs.len > 1 { o_sl.remove(o_hs[o_hs.len - 1]) }" } // never the first: it is read
+		29 { "mput(${expr("b", d, i)}, ${expr("s", d, i)})" }
+		30 { "via(${expr("b", d, i)}, ${expr("s", d, i)})" }
+		31 { "bcopy(${expr("b", d, i)}, ${expr("b", d, i)})" }
+		32 { "pick2(${expr("b", d, i)}, ${expr("s", d, i)}, ${expr("s", d, i)})" }
+		33 { "lcopy(${expr("b", d, i)}, ${expr("s", d, i)})" }
+		34 { "xfwd(${expr("b", d, i)}, ${expr("xs", d, i)})" }
+		35 { "eslot(Slot.Full{b: ${expr("b", d, i)}}, ${expr("s", d, i)})" }
+		36 { "apply(${["put", "mput", "via", "eset"][pick(4)]}, ${expr("b", d, i)}, ${expr("s", d, i)})" }
+		37 { "pooled(${expr("b", d, i)}, ${expr("s", d, i)})" }
+		24 { "eset(&o_bs[0], ${expr("s", d, i)})" }
+		25 { "epush(&o_bs[${pick(2)}], ${expr("s", d, i)})" }
+		26 { "elink(&o_bs[0], ${expr("b", d, i)})" }
+		27 { "sset(&o_xs[0], ${expr("s", d, i)})" }
+		28 { "o_bs.push(Box{s: ${expr("s", d, i)}, xs: list(${expr("xs", d, i)}), next: none})" }
+		22 { "o_pk[${expr("b", d, i)}] = ${i}" }
+		23 { if d > 0 { "p_pk[${expr("b", d, i)}] = ${i}" } else { "o_pk[o_b] = 0" } }
+		16 { "gput(o_g, ${expr("s", d, i)})" }
+		17 { "gadd(o_g, ${expr("s", d, i)})" }
+		18 { "o_s = gget(o_g)" }
+		19 { "gput(o_gi, ${i})" }
+		20 { if d > 0 { "gput(p_g, ${expr("s", d, i)})" } else { "gadd(o_g, \"lit\")" } }
+		21 { "o_xs = list(gall(o_g))" }
+		0 { "o_s = ${expr("s", d, i)}" }
+		1 { "o_xs = ${expr("xs", d, i)}" }
+		2 { "o_xs.push(${expr("s", d, i)})" }
+		3 { "o_b.s = ${expr("s", d, i)}" }
+		4 { "o_b.xs.push(${expr("s", d, i)})" }
+		5 { "o_b.next = ${expr("b", d, i)}" }
+		6 { "${expr("m", d, i)}[\"k${pick(3)}\"] = ${expr("s", d, i)}" }
+		7 { "${expr("mb", d, i)}[\"k${pick(3)}\"] = ${expr("b", d, i)}" }
+		8 { "put(${expr("b", d, i)}, ${expr("s", d, i)})" }
+		9 { "link(${expr("b", d, i)}, ${expr("b", d, i)})" }
+		10 { "add(${expr("xs", d, i)}, ${expr("s", d, i)})" }
+		11 { "o_s = first(${expr("b", d, i)})" }
+		12 { "o_b = ${expr("b", d, i)}" }
+		13 { "o_mb[\"k${pick(3)}\"] = ${expr("b", d, i)}" }
+		14 { "fill(o_xs, ${expr("s", d, i)})" }
+		else { "o_s = (o_m.get(\"k${pick(3)}\") or { ${expr("s", d, i)} })" }
+	}
+}
+
+// a loop over a map that reads its entries in place (k and v are the entry)
+// while the body overwrites or deletes them, stores them out, and reads them
+// after, and names an entry with x := m[k] (map entries read in place)
+fn map_loop(d int, i int) string {
+	k := "mk${d}_${i}"
+	v := "mv${d}_${i}"
+	coll := expr("m", d, i)
+	mut body := list[string]{}
+	if chance(50) { // a name for the entry (x := m[k]), read after the map drops it
+		body.push("ml${d}_${i} := ${coll}[${k}]")
+		body.push("${coll}.remove(${k})")
+		body.push("${coll}[${k}] = ${expr("s", d, i)}")
+		body.push("o_xs.push(ml${d}_${i})")
+		body.push("println(ml${d}_${i})")
+	}
+	for j in 0..2 + pick(3) {
+		match pick(10) {
+			0 { body.push("${expr("m", d, i)}[${k}] = ${expr("s", d, i)}") }
+			1 { body.push("${expr("m", d, i)}.remove(${k})") }
+			2 { body.push("${expr("m", d, i)}[\"k${pick(3)}\"] = ${v} + \"+\"") }
+			3 { body.push("o_s = ${v}") }
+			4 { body.push("o_xs.push(${k})") }
+			5 { body.push("o_s = lift(${v})") }
+			6 { body.push("o_b.s = ${if chance(50) { v } else { k }}") }
+			7 { body.push("put(${expr("b", d, i)}, ${v})") }
+			8 { body.push("if ${v}.len > 0 { o_xs.push(${v}[0..1]) }") }
+			else { body.push("println(\"\${${k}} \${${v}}\")") }
+		}
+	}
+	body.push("println(\"\${${k}.len} \${${v}}\")")
+	return "for ${k}, ${v} in ${coll} { ${body.join("; ")} }"
+}
+
+// a loop over a slab that changes the entry it is on, removes it (never
+// the first, which other statements read), and stores out what it read
+fn slab_loop(d int, i int) string {
+	h := "sh${d}_${i}"
+	v := "sv${d}_${i}"
+	return "for ${h}, ${v} in o_sl { o_sl[${h}] = ${expr("s", d, i)}; o_xs.push(${v}); " +
+		"if ${h} != o_hs[0] && ${v}.len > 3 { o_sl.remove(${h}) }; println(${v}) }"
+}
+
+fn indent(d int) string {
+	mut s := ""
+	for k in 0..d + 1 {
+		s += "\t"
+	}
+	return s
+}
+
+// a spawn at pool depth d: tasks that read, fill maps, or store through
+// their arguments (which the checker must refuse)
+fn spawn_stmt(d int, i int) string {
+	return match pick(7) {
+		6 { "spawn t_chan(${if d > 0 && chance(50) { "p_c" } else { "o_c" }}, ${expr("s", d, i)})" }
+		0 { "spawn t_read(${expr("b", d, i)}, ${expr("s", d, i)}, ${expr("xs", d, i)}, ${expr("m", d, i)})" }
+		1 { "spawn t_map(${expr("m", d, i)}, ${expr("s", d, i)})" }
+		2 { "spawn t_pool(${expr("b", d, i)}, ${expr("m", d, i)})" }
+		3 { "spawn put(${expr("b", d, i)}, ${expr("s", d, i)})" }
+		4 { "spawn t_box(${expr("mb", d, i)}, ${expr("s", d, i)})" }
+		else { "spawn fill(o_xs, ${expr("s", d, i)})" }
+	}
+}
+
+// statements at pool depth d; inside: in a taskgroup (spawns allowed)
+fn block(d int, n int, inside bool, fonly bool, cheavy bool, rheavy bool, vheavy bool, hheavy bool, into out list[string]) {
+	for i in 0..n {
+		if rheavy && d < 2 && chance(50) { // a bare pool: nothing of its own to be refused for
+			out.push("${indent(d)}pool {")
+			block(d + 1, 1 + pick(2), inside, false, false, true, vheavy, hheavy, out)
+			out.push("${indent(d)}}")
+		} else if rheavy {
+			out.push("${indent(d)}${if hheavy { hstmt(i) } else if vheavy { vstmt(i) } else { rstmt(d, i, true) }}")
+		} else if fonly && d < 2 && chance(50) {
+			out.push("${indent(d)}pool {")
+			if d == 0 {
+				out.push("${indent(d + 1)}p_n := ${i}")
+				out.push("${indent(d + 1)}p_s := \"pool \${p_n}\"")
+				out.push("${indent(d + 1)}p_b := &Box{s: p_s, xs: list[string]{p_s}, next: none}")
+				out.push("${indent(d + 1)}p_f := bind(put, p_b)")
+				out.push("${indent(d + 1)}p_f(\"bound \${p_n}\")")
+				out.push("${indent(d + 1)}p_w := Sink(p_b)")
+				out.push("${indent(d + 1)}p_w.take(\"through \${p_n}\")")
+			}
+			block(d + 1, 1 + pick(2), inside, fonly, cheavy, rheavy, vheavy, hheavy, out)
+			if d == 0 { // what inner pools stored into this pool's box
+				out.push("${indent(d + 1)}println(\"\${show(p_b, 0)} \${p_b.xs.join(\",\")}\")")
+			}
+			out.push("${indent(d)}}")
+		} else if fonly {
+			out.push("${indent(d)}${stmt(d, i, true, false, false)}")
+		} else if inside && chance(30) {
+			out.push("${indent(d)}${spawn_stmt(d, i)}")
+		} else if inside && chance(15) {
+			out.push("${indent(d)}${if chance(50) { "yield()" } else { "sleep(1) or {}" }}")
+		} else if !inside && d < 2 && chance(15) {
+			out.push("${indent(d)}taskgroup {")
+			out.push("${indent(d + 1)}${spawn_stmt(d, i)}")
+			block(d, 1 + pick(3), true, false, cheavy, rheavy, vheavy, hheavy, out)
+			out.push("${indent(d)}}")
+		} else if d < 2 && chance(40) {
+			out.push("${indent(d)}pool {")
+			if d == 0 { // a pool's own values to pass around
+				out.push("${indent(d + 1)}p_n := ${i}")
+				out.push("${indent(d + 1)}p_s := \"pool \${p_n}\"")
+				out.push("${indent(d + 1)}mut p_xs := list[string]{p_s}")
+				out.push("${indent(d + 1)}p_b := &Box{s: p_s, xs: list(p_xs), next: none}")
+				out.push("${indent(d + 1)}p_m := map[string]string{\"k0\": p_s}")
+				out.push("${indent(d + 1)}p_mb := map[string]&Box{\"k0\": p_b}")
+				out.push("${indent(d + 1)}p_xs.push(p_b.s)")
+				out.push("${indent(d + 1)}p_m[\"k1\"] = p_xs[0]")
+				out.push("${indent(d + 1)}p_g := &GBox[string]{v: p_s, xs: list[string]{p_s}}")
+				out.push("${indent(d + 1)}p_pk := map[&Box]int{p_b: 0}")
+				out.push("${indent(d + 1)}p_c := chan[string](1000)")
+				out.push("${indent(d + 1)}p_c.send(p_s) or {}")
+				out.push("${indent(d + 1)}p_f := bind(put, p_b)")
+				out.push("${indent(d + 1)}p_f(\"bound \${p_n}\")")
+				out.push("${indent(d + 1)}p_w := Sink(p_b)")
+				out.push("${indent(d + 1)}p_w.take(\"through \${p_n}\")")
+				out.push("${indent(d + 1)}println(\"\${p_pk.len}\")")
+				out.push("${indent(d + 1)}println(\"\${p_m.len} \${p_mb.len} \${p_g.xs.len}\")")
+			}
+			block(d + 1, 1 + pick(2), inside, false, cheavy, rheavy, vheavy, hheavy, out)
+			if d == 0 {
+				out.push("${indent(d + 1)}println(\"\${show(p_b, 0)} \${p_b.xs.join(\",\")}\")")
+			}
+			out.push("${indent(d)}}")
+		} else {
+			out.push("${indent(d)}${stmt(d, i, false, cheavy, rheavy)}")
+		}
+	}
+}
+
+fn prelude() []string {
+	return [
+		"// generated by tools/fuzz.gx",
+		"struct Box {",
+		"	s string",
+		"	xs list[string]",
+		"	next ?&Box",
+		"}",
+		"",
+		"fn tail(s string) string {",
+		"	return if s.len > 1 { s[1..] } else { s }",
+		"}",
+		"",
+		"fn put(mut b &Box, keep s string) {",
+		"	b.s = s",
+		"}",
+		"",
+		"fn link(mut a &Box, keep mut b &Box) {",
+		"	a.next = b",
+		"}",
+		"",
+		"fn add(mut xs []string, keep s string) {",
+		"	mut ys := list(xs)",
+		"	ys.push(s)",
+		"}",
+		"",
+		"fn eset(mut b &Box, keep s string) {",
+		"	b.s = s",
+		"}",
+		"",
+		"fn epush(mut b &Box, keep s string) {",
+		"	b.xs.push(s)",
+		"}",
+		"",
+		"fn elink(mut a &Box, keep mut b &Box) {",
+		"	a.next = b",
+		"}",
+		"",
+		"fn sset(mut p &string, keep s string) {",
+		"	*p = s",
+		"}",
+		"",
+		"fn fill(mut xs list[string], keep s string) {",
+		"	xs.push(s)",
+		"}",
+		"",
+		"fn t_read(b &Box, s string, xs []string, m map[string]string) {",
+		"	yield()",
+		"	println(\"\${b.s} \${s} \${xs.len} \${m.len} \${show(b, 0)}\")",
+		"}",
+		"",
+		"fn t_map(mut m map[string]string, s string) {",
+		"	yield()", // not sleep: t_pool writes the same map, and a timer makes the key order depend on load
+		"	m[\"t\"] = \"task \${s}\"",
+		"}",
+		"",
+		"fn t_pool(b &Box, mut m map[string]string) {",
+		"	pool {",
+		"		x := \"in a task's pool \${b.s}\"",
+		"		yield()",
+		"		m[\"tp\"] = x",
+		"	}",
+		"	println(b.s)",
+		"}",
+		"",
+		"fn t_chan(mut c chan[string], s string) {",
+		"	yield()",
+		"	c.send(\"chan \${s}\") or {}",
+		"}",
+		"",
+		"fn t_box(into mb map[string]&Box, keep s string) {",
+		"	mb[\"tb\"] = &Box{s: s, xs: list[string]{s}, next: none}",
+		"}",
+		"",
+		"struct Hld {",
+		"	b &Box",
+		"}",
+		"",
+		"fn vbox() &Box {",
+		"	return &Box{s: \"\", xs: list[string]{}, next: none}",
+		"}",
+		"",
+		"fn vset(mut h &Hld, mut b &Box) {",
+		"	h.b = b",
+		"}",
+		"",
+		"fn hset(mut b &Box, keep mut l list[string]) {",
+		"	b.xs = l",
+		"}",
+		"",
+		"fn v0(mut b &Box, s string) {",
+		"	mut h := &Hld{b: vbox()}",
+		"	h.b = b",
+		"	h.b.s = \"v0 \" + s",
+		"}",
+		"",
+		"fn v1(mut b &Box, s string) {",
+		"	mut a := [vbox()]",
+		"	a[0] = b",
+		"	a[0].s = \"v1 \" + s",
+		"}",
+		"",
+		"fn v2(mut b &Box, s string) {",
+		"	mut m := map[int]&Box{}",
+		"	m[0] = b",
+		"	mut x := m[0]",
+		"	x.s = \"v2 \" + s",
+		"}",
+		"",
+		"fn v3(mut b &Box, s string) {",
+		"	mut l := list[&Box]{}",
+		"	l.push(b)",
+		"	l[0].s = \"v3 \" + s",
+		"}",
+		"",
+		"fn v4(mut b &Box, s string) {",
+		"	mut x := &Hld{b: vbox()}",
+		"	mut y := x",
+		"	y.b = b",
+		"	x.b.s = \"v4 \" + s",
+		"}",
+		"",
+		"fn v5(mut b &Box, s string) {",
+		"	mut h := &Hld{b: vbox()}",
+		"	vset(h, b)",
+		"	h.b.s = \"v5 \" + s",
+		"}",
+		"",
+		"// what they store: data they make, or other arguments' data",
+		"fn rmk(s string) !string {",
+		"	return \"r \" + s",
+		"}",
+		"",
+		"fn rbox(s string) !&Box {",
+		"	return &Box{s: \"rb \" + s, xs: list[string]{}, next: none}",
+		"}",
+		"",
+		"fn rput(mut b &Box, s string) {",
+		"	b.s = rmk(s) or { \"-\" }",
+		"}",
+		"",
+		"fn rtry(mut b &Box, s string) ! {",
+		"	b.xs.push(rmk(s)?)",
+		"}",
+		"",
+		"fn rlocal(mut b &Box, s string) {",
+		"	x := rmk(s) or { \"\" }",
+		"	b.s = x",
+		"}",
+		"",
+		"fn rnext(mut b &Box, s string) {",
+		"	b.next = rbox(s) or { return }",
+		"}",
+		"",
+		"fn rgive(mut b &Box, s string) {",
+		"	rput(b, rmk(s) or { \"\" })",
+		"}",
+		"",
+		"fn mput(into b &Box, s string) {",
+		"	b.s = \"m \" + s",
+		"}",
+		"",
+		"fn via(mut b &Box, keep s string) {",
+		"	put(b, s)",
+		"}",
+		"",
+		"fn bcopy(mut a &Box, keep mut b &Box) {",
+		"	a.s = b.s",
+		"	a.xs = b.xs",
+		"}",
+		"",
+		"fn pick2(mut b &Box, keep s string, keep t string) {",
+		"	b.s = if s.len > t.len { s } else { t }",
+		"}",
+		"",
+		"fn lcopy(mut b &Box, keep s string) {",
+		"	mut t := s",
+		"	if s.len > 3 {",
+		"		t = s[1..]",
+		"	}",
+		"	b.s = t",
+		"}",
+		"",
+		"fn xfwd(into b &Box, keep mut xs []string) {",
+		"	b.xs = list(xs[0..1])",
+		"}",
+		"",
+		"enum Slot {",
+		"	Full { b &Box }",
+		"	Empty",
+		"}",
+		"",
+		"fn eslot(mut sl Slot, keep s string) {",
+		"	match sl {",
+		"		Full(f) {",
+		"			f.b.xs.push(s)",
+		"		}",
+		"		Empty {}",
+		"	}",
+		"}",
+		"",
+		"fn apply(f fn(into &Box, keep string), into b &Box, keep s string) { // given put, mput, via, eset",
+		"	f(b, s)",
+		"}",
+		"",
+		"fn pooled(mut b &Box, keep s string) {",
+		"	pool {",
+		"		tmp := \"scratch \${s.len}\"",
+		"		b.xs.push(s)",
+		"		println(tmp)",
+		"	}",
+		"}",
+		"",
+		"// bound function values: fn(string) bound to a box (stored through) or a string",
+		"fn (mut b &Box) store(keep s string) {",
+		"	b.xs.push(s)",
+		"}",
+		"",
+		"fn say(s string, t string) {",
+		"	println(\"\${s} \${t}\")",
+		"}",
+		"",
+		"fn put2(s string) {",
+		"	println(s)",
+		"}",
+		"",
+		"fn sbox(keep s string, mut b &Box) {",
+		"	b.s = s",
+		"}",
+		"",
+		"struct Holder {",
+		"	f fn (into)(keep string)",
+		"	g ?fn (into)(keep string)",
+		"}",
+		"",
+		"fn hold(mut h &Holder, keep mut f fn (into)(keep string)) {",
+		"	h.f = f",
+		"}",
+		"",
+		"fn ghold(mut h &Holder, keep mut f fn (into)(keep string)) {",
+		"	h.g = f",
+		"}",
+		"",
+		"// interface values: a &Box stores what it takes, a &Quiet only counts",
+		"interface Sink {",
+		"	fn (mut) take(keep s string)",
+		"}",
+		"",
+		"fn (mut b &Box) take(keep s string) {",
+		"	b.xs.push(s)",
+		"}",
+		"",
+		"struct Quiet {",
+		"	n int",
+		"}",
+		"",
+		"fn (mut q &Quiet) take(s string) {",
+		"	q.n += s.len",
+		"}",
+		"",
+		"// held inside the interface value: a copy, its method on the value",
+		"struct Tally {",
+		"	n int",
+		"}",
+		"",
+		"fn (t Tally) take(s string) {",
+		"	println(\"tally \${t.n} \${s.len}\")",
+		"}",
+		"",
+		"struct IHolder {",
+		"	w Sink",
+		"}",
+		"",
+		"fn ihold(mut h &IHolder, keep mut w Sink) {",
+		"	h.w = w",
+		"}",
+		"",
+		"fn first(b &Box) string {",
+		"	return b.s",
+		"}",
+		"",
+		"struct GBox[T] {",
+		"	v T",
+		"	xs list[T]",
+		"}",
+		"",
+		"fn gput[T](mut b &GBox[T], x T) {",
+		"	b.v = x",
+		"}",
+		"",
+		"fn gadd[T](mut b &GBox[T], x T) {",
+		"	b.xs.push(x)",
+		"}",
+		"",
+		"fn gget[T](b &GBox[T]) T {",
+		"	return b.v",
+		"}",
+		"",
+		"fn gall[T](b &GBox[T]) []T {",
+		"	return b.xs",
+		"}",
+		"",
+		"// read-only views: nothing is written through them, what they return",
+		"// may still come from the caller's pool",
+		"fn cread(b &Box) string {",
+		"	x := b.xs",
+		"	return if x.len > 0 { x[0] } else { b.s }",
+		"}",
+		"",
+		"fn (b &Box) peek() string {",
+		"	return b.s",
+		"}",
+		"",
+		"fn cnext(mut b &Box) &Box {",
+		"	return b.next or { b }",
+		"}",
+		"",
+		"struct Row {",
+		"	s string",
+		"	xs []string",
+		"}",
+		"",
+		"fn cfirst(rs []Row) string {",
+		"	for r in rs {",
+		"		if r.xs.len > 0 {",
+		"			return r.xs[r.xs.len - 1]",
+		"		}",
+		"	}",
+		"	return if rs.len > 0 { rs[0].s } else { \"none\" }",
+		"}",
+		"",
+		"fn cgrid(g [][]string) string {",
+		"	row := g[g.len - 1]",
+		"	return if row.len > 0 { row[0] } else { \"empty\" }",
+		"}",
+		"",
+		"fn cboxes(bs []&Box) string {",
+		"	return bs[bs.len - 1].s",
+		"}",
+		"",
+		"fn cslot(sl &Slot) string {",
+		"	match *sl {",
+		"		Full(f) {",
+		"			return f.b.s",
+		"		}",
+		"		Empty {",
+		"			return \"empty\"",
+		"		}",
+		"	}",
+		"}",
+		"",
+		"interface Viewer {",
+		"	fn view() string",
+		"}",
+		"",
+		"fn (b &Box) view() string {",
+		"	return \"\${b.s}/\${b.xs.len}\"",
+		"}",
+		"",
+		"fn show(b &Box, depth int) string {",
+		"	nx := b.next or { return \"\${b.s}/\${b.xs.len}\" }",
+		"	return if depth > 3 { b.s } else { \"\${b.s}/\${b.xs.len}>\${show(nx, depth + 1)}\" }",
+		"}",
+		"",
+		"fn main() {",
+		"	mut o_s := \"outer\"",
+		"	mut o_xs := list([\"x\"])",
+		"	mut o_b := &Box{s: \"box\", xs: list[string]{\"y\"}, next: none}",
+		"	o_m := map[string]string{\"k0\": \"v\"}",
+		"	o_mb := map[string]&Box{\"k0\": o_b}",
+		"	o_g := &GBox[string]{v: \"g\", xs: list([\"gx\"])}",
+		"	o_gi := &GBox[int]{v: 0, xs: list[int]{}}",
+		"	o_pk := map[&Box]int{o_b: 1}",
+		"	mut o_sl := slab[string]()",
+		"	mut o_hs := list([o_sl.add(\"first\")])",
+		"	mut o_sb := slab[&Box]()",
+		"	o_sb.add(o_b)",
+		"	o_c := chan[string](10000)",
+		"	mut o_bs := list([Box{s: \"e0\", xs: list[string]{\"z\"}, next: none}, Box{s: \"e1\", xs: list[string]{}, next: none}])",
+		"	mut o_f := bind(put, o_b)",
+		"	mut o_fb := bind(sbox, \"start\")",
+		"	mut o_h := &Holder{f: o_b.store, g: o_b.store}",
+		"	mut o_w := Sink(o_b)",
+		"	mut o_ih := &IHolder{w: &Quiet{n: 0}}",
+		"	mut o_ws := list([Sink(o_b)])",
+		"	mut o_cb := cnext(o_b)",
+		"	mut o_rows := list([Row{s: \"r\", xs: [\"rx\"]}])",
+		"	mut o_grid := list([[\"g0\"]])",
+		"	mut o_bps := list([o_b])",
+		"	mut o_slot := Slot.Empty",
+		"	mut o_v := Viewer(o_b)",
+		"	mut o_vs := list([Viewer(o_b)])",
+	]
+}
+
+fn postlude() []string {
+	return [
+		"	o_c.close()",
+		"	for {",
+		"		v := o_c.recv() or { break } or { break }",
+		"		println(v)",
+		"	}",
+		"	o_f(\"end\")",
+		"	o_fb(o_b)",
+		"	o_h.f(\"late\")",
+		"	if g := o_h.g { g(\"later\") }",
+		"	o_w.take(\"w end\")",
+		"	o_ih.w.take(\"w late\")",
+		"	for mut w in o_ws {",
+		"		w.take(\"w each\")",
+		"	}",
+		"	println(o_s)",
+		"	println(\"\${show(o_cb, 0)} \${o_cb.peek()} \${cread(o_cb)}\")",
+		"	println(\"\${cfirst(o_rows)} \${cgrid(o_grid)} \${cboxes(o_bps)} \${cslot(&o_slot)}\")",
+		"	println(o_v.view())",
+		"	for v in o_vs {",
+		"		println(v.view())",
+		"	}",
+		"	for r in o_rows {",
+		"		println(\"\${r.s} \${r.xs.join(\",\")}\")",
+		"	}",
+		"	println(o_xs.join(\",\"))",
+		"	println(show(o_b, 0))",
+		"	println(o_b.xs.join(\",\"))",
+		"	for eb in o_bs {",
+		"		println(\"\${eb.s} \${eb.xs.join(\",\")} \${if eb.next == none { \"-\" } else { \"+\" }}\")",
+		"	}",
+		"	for k, v in o_m {",
+		"		println(\"\${k}=\${v}\")",
+		"	}",
+		"	println(\"\${o_g.v} \${o_g.xs.join(\",\")} \${o_gi.v}\")",
+		"	for k, v in o_pk {",
+		"		println(\"\${show(k, 0)}=\${v}\")",
+		"	}",
+		"	for k, b in o_mb {",
+		"		println(\"\${k}:\${show(b, 0)}\")",
+		"	}",
+		"	for _, v in o_sl {",
+		"		println(v)",
+		"	}",
+		"	for _, b in o_sb {",
+		"		println(show(b, 0))",
+		"	}",
+		"}",
+	]
+}
+
+fn main() int {
+	a := os.args()
+	if a.len != 2 {
+		eprintln("usage: fuzz SEED")
+		return 2
+	}
+	seed := a[1].parse_int() or {
+		eprintln("fuzz: SEED must be an integer: ${a[1]}")
+		return 2
+	}
+	C.srand(u32%(seed))
+	mut out := list[string]{}
+	// one in four: bound function values only; one in four: read-only views;
+	// one in eight: stores of what !T calls made; one in eight: stores through
+	// a local that holds the outer box; one in eight: pushes into the list of a
+	// pool's own box
+	vheavy := seed % 8 == 6
+	hheavy := seed % 8 == 7
+	block(0, 2 + pick(4), false, seed % 4 == 0, seed % 4 == 1, seed % 8 == 2 || vheavy || hheavy, vheavy, hheavy, out)
+	println(prelude().join("\n"))
+	println(out.join("\n"))
+	println(postlude().join("\n"))
+	return 0
+}

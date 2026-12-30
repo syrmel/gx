@@ -1,0 +1,5 @@
+fn main() {
+	n := 255
+	println("${u8(n)}")
+	println("${u8(n + 1)}")
+}

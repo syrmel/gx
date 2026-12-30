@@ -1,0 +1,30 @@
+// gxc -P, a task's task, no panic: the grandchild stores what the first
+// spawner's pool and the middle task made into its own memory and the middle
+// task's, which live no longer
+fn work(xs list[string], mut own list[string], keep s string, keep t string) {
+	mine := list[string]{s, t, xs[0]}
+	own.push(s)
+	own.push(t)
+	println(mine.join(","))
+}
+
+fn mid(xs list[string], s string) {
+	n := 2
+	mut own := list[string]{"mid ${n}"}
+	t := "task ${n}"
+	taskgroup {
+		spawn work(xs, own, s, t)
+	}
+	println(own.join(","))
+}
+
+fn main() {
+	pool {
+		n := 1
+		xs := list[string]{"in ${n}"}
+		taskgroup {
+			spawn mid(xs, "made ${n}")
+		}
+		println(xs.join(","))
+	}
+}

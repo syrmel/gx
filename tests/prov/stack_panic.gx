@@ -1,0 +1,29 @@
+// gxc -P: C writes a pool pointer through &held (a pointer it is given), past the checker: storing it through a pointer to a
+// stack local (not in any arena: the local's own arena is looked up) panics
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Box {
+	s string
+	next ?&Box
+}
+
+fn link(mut b &Box, keep mut n &Box) {
+	b.next = n
+}
+
+fn main() {
+	mut local := Box{s: "local", next: none}
+	mut outer := &Box{s: "outer", next: none}
+	mut held := outer
+	pool {
+		inner := &Box{s: "inner", next: none}
+		mut raw := []u8.zero(64)
+		C.put(&held, raw.cptr())
+		link(&local, held)
+		println(inner.s)
+	}
+	println("not caught: stack via pointer")
+}

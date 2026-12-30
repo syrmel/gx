@@ -1,0 +1,8 @@
+// a struct with a slice field can not be in a read-only table: the slice would be writable
+struct S {
+	tags []string
+}
+const T = [S{tags: ["a"]}]
+fn main() {
+	println("${T.len}")
+}

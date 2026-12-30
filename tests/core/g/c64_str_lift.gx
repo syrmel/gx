@@ -1,0 +1,16 @@
+// c64: lift copies a string out of a pool
+// expect: ok
+
+struct T {
+	s string
+	x int
+}
+
+fn main() {
+	mut o := &T{s: "", x: 0}
+	pool {
+		a := "f${1}"
+		o.s = lift(a)
+	}
+	println(o.s)
+}

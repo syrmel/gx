@@ -1,0 +1,8 @@
+tests/check/slab_type_fail.gx:14:13: error: mismatched types id[A] and int in + [E1066]
+tests/check/slab_type_fail.gx:18:9: error: operator < needs numbers or strings, got id[A] [E1071]
+tests/check/slab_type_fail.gx:23:11: error: slab[A] is indexed by its handles, id[A]; got id[B] [E1248]
+tests/check/slab_type_fail.gx:27:9: error: undefined: id (id[T] is a slab's handle type: a slab's add() makes one, there is no other) [E1103]
+tests/check/slab_type_fail.gx:31:2: error: slab[A] has no method 'delete' (add, get, has, remove; for h, v in s for its entries) [E1194]
+tests/check/slab_type_fail.gx:35:8: error: cannot add B to slab[A] [E1193]
+tests/check/slab_type_fail.gx:39:14: error: lift can't copy a slab (slab[A]): its handles name its slots; make it outside the pool [E1177]
+tests/check/slab_type_fail.gx:43:9: error: cannot convert id[A] to int (only to u64) [E1084]

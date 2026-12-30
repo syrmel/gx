@@ -1,0 +1,5 @@
+fn f() {
+	x := 1
+	p := &x // an immutable binding's address: a const &int
+	*p = 2
+}

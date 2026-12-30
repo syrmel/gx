@@ -1,0 +1,24 @@
+// values that can't cross between tasks, and what a channel is not
+struct Box {
+	n int
+}
+
+struct Holder {
+	b &Box
+}
+
+fn take(c chan[int]) {
+	c.send(1) or {}
+}
+
+fn main() {
+	a := chan[&Box](1)
+	b := chan[Holder](1)
+	m := chan[map[string]int](1)
+	d := chan[chan[int]](1)
+	ok := chan[int](1)
+	k := lift(ok)
+	ok.push(1)
+	x := ok.recv(2)
+	println("${ok == ok}")
+}

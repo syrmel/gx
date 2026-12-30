@@ -1,0 +1,1 @@
+tests/check/structeq_fail.gx:6:9: error: cannot compare values of type P: field 'tags' has type []string [E1069]

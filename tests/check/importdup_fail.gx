@@ -1,0 +1,5 @@
+import "lib/dup.gx"
+
+fn main() {
+	n := sq(2)
+}

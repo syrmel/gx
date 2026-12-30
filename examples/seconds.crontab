@@ -1,0 +1,7 @@
+# gcron with seconds: a sixth, leading field (second minute hour dom month dow)
+*/20 * * * * *        every-20s
+5-7 1 * * * *         burst
+0 2 0 1 * 4           first-or-thursday
+59 0-2/2 0 * * *      before-even-minutes
+0 0 0 1 * * 3 copies  (six fields, so a name may start with a number)
+*/2 * * * *           five-fields  stays   per-minute

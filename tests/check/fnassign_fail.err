@@ -1,0 +1,1 @@
+tests/check/fnassign_fail.gx:5:6: error: cannot assign fn(i32) i32 to fn(int) int [E1321]

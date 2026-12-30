@@ -1,0 +1,4 @@
+fn main() {
+	for i, j in 0..3 {
+	}
+}

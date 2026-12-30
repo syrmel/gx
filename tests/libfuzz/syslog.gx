@@ -1,0 +1,29 @@
+// make libfuzz: examples/gsyslog's parse and format on any bytes. parse never
+// fails or panics; format writes one line with no control byte in it, whatever
+// the bytes were; and that line, read again, is still a message (never a
+// panic).
+import "../../examples/gsyslog/syslog.gx"
+
+fn one_line(s string) bool {
+	for c in s {
+		if c < 32 || c == 127 {
+			return false
+		}
+	}
+	return true
+}
+
+fn target(data string) {
+	pool {
+		e := syslog.parse(data)
+		line := syslog.format(e, "2026-11-30T23:10:01Z")
+		assert(one_line(line))
+		assert(e.fac >= 0 && e.fac < 24 && e.sev >= 0 && e.sev < 8)
+		again := syslog.parse(line)
+		assert(one_line(syslog.format(again, "T")))
+	}
+}
+
+fn main() {
+	target("<34>1 2003-10-11T22:14:15.003Z mymachine su - ID47 - msg")
+}

@@ -1,0 +1,21 @@
+// noalloc: the function allocates nothing in its caller's arena (what it
+// makes in its own pools is freed before it returns). A call to a function
+// that does breaks the promise.
+
+fn label(i int) string {
+	return "item ${i}"
+}
+
+noalloc fn width(i int) int {
+	pool {
+		s := label(i) // fine: this pool's
+		if s.len > 8 {
+			return 1
+		}
+	}
+	return label(i).len
+}
+
+fn main() {
+	println("${width(3)}")
+}

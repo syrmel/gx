@@ -1,0 +1,223 @@
+// wc: newline, word and byte counts (GNU coreutils' options, C locale).
+//   wc [-clmwL] [--total=WHEN] [FILE]...
+#stdout full
+import "lib/io.gx"
+import "lib/os.gx"
+import "lib/flag.gx"
+import "lib/strings.gx"
+import "common.gx"
+
+struct Counts {
+	lines u64
+	words u64
+	bytes u64
+	longest u64 // -L: the widest line, tabs to multiples of 8
+}
+
+struct Show {
+	lines bool
+	words bool
+	chars bool
+	bytes bool
+	longest bool
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'c', long: "bytes", arg: flag.NONE},
+		flag.Opt{short: 'm', long: "chars", arg: flag.NONE},
+		flag.Opt{short: 'l', long: "lines", arg: flag.NONE},
+		flag.Opt{short: 0, long: "files0-from", arg: flag.REQUIRED},
+		flag.Opt{short: 'L', long: "max-line-length", arg: flag.NONE},
+		flag.Opt{short: 'w', long: "words", arg: flag.NONE},
+		flag.Opt{short: 0, long: "total", arg: flag.REQUIRED},
+	]
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut sh := Show{lines: false, words: false, chars: false, bytes: false, longest: false}
+	mut total := "auto"
+	for o in p.opts {
+		match o.name {
+			"bytes" {
+				sh.bytes = true
+			}
+			"chars" {
+				sh.chars = true
+			}
+			"lines" {
+				sh.lines = true
+			}
+			"max-line-length" {
+				sh.longest = true
+			}
+			"words" {
+				sh.words = true
+			}
+			"files0-from" {
+				common.warn("--files0-from is not supported")
+				return 1
+			}
+			"total" {
+				total = which(o.value)
+				if total == "" || total == "?" {
+					common.warn("${if total == "" { "invalid" } else { "ambiguous" }} argument ${common.q(o.value)} for '--total'")
+					eprintln("Valid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'")
+					return common.usage("")
+				}
+			}
+			else {}
+		}
+	}
+	if !(sh.lines || sh.words || sh.chars || sh.bytes || sh.longest) {
+		sh.lines = true
+		sh.words = true
+		sh.bytes = true
+	}
+	files := p.args
+	named := files.len > 0
+	names := if named { files } else { ["-"] }
+	shown := u64(if sh.lines { 1 } else { 0 }) + u64(if sh.words { 1 } else { 0 }) +
+		u64(if sh.chars { 1 } else { 0 }) + u64(if sh.bytes { 1 } else { 0 }) + u64(if sh.longest { 1 } else { 0 })
+	width := if total == "only" || (shown == 1 && names.len == 1) { 1 } else { width_for(names) }
+	mut all := Counts{lines: 0, words: 0, bytes: 0, longest: 0}
+	mut status := 0
+	for name in names pool { // each file's reader and names freed with it: many operands stay flat
+		file := if name == "-" { io.stdin() } else {
+			io.open(name) or {
+				common.warn("${common.qf(name)}: ${err.msg}")
+				status = 1
+				continue
+			}
+		}
+		mut r := io.reader(file)
+		c := count(&r, sh)
+		if msg := r.error() {
+			common.warn("${common.qf(name)}: ${msg.msg}")
+			status = 1
+		}
+		if name != "-" {
+			file.close() or {}
+		}
+		all.lines += c.lines
+		all.words += c.words
+		all.bytes += c.bytes
+		if c.longest > all.longest {
+			all.longest = c.longest
+		}
+		if total != "only" {
+			print(line(c, sh, width, if named { " " + name } else { "" }))
+		}
+	}
+	if total == "always" || total == "only" || (total == "auto" && names.len > 1) {
+		print(line(all, sh, width, if total == "only" { "" } else { " total" }))
+	}
+	return status
+}
+
+// --total's argument, abbreviations allowed: "" if none matches, "?" if
+// several do
+fn which(v string) string {
+	mut found := ""
+	for w in ["auto", "always", "only", "never"] {
+		if w == v {
+			return w
+		}
+		if v != "" && w.starts_with(v) {
+			found = if found == "" { w } else { "?" }
+		}
+	}
+	return found
+}
+
+// GNU's number width: the digits of the regular files' total size, at
+// least 7 if an input isn't a regular file (files that can't be stat'd don't
+// count)
+fn width_for(names []string) int {
+	mut min := 1
+	mut sum := u64(0)
+	for name in names {
+		s := (if name == "-" { os.fstat(0) } else { os.stat(name) }) or { continue }
+		if s.is_reg() {
+			sum += u64(s.size)
+		} else {
+			min = 7
+		}
+	}
+	mut w := 1
+	for sum >= 10 {
+		sum /= 10
+		w++
+	}
+	return if w < min { min } else { w }
+}
+
+fn line(c Counts, sh Show, width int, name string) string {
+	mut parts := list[string]{}
+	if sh.lines {
+		parts.push(strings.pad_left_bytes("${c.lines}", width))
+	}
+	if sh.words {
+		parts.push(strings.pad_left_bytes("${c.words}", width))
+	}
+	if sh.chars {
+		parts.push(strings.pad_left_bytes("${c.bytes}", width)) // the C locale: a character is a byte
+	}
+	if sh.bytes {
+		parts.push(strings.pad_left_bytes("${c.bytes}", width))
+	}
+	if sh.longest {
+		parts.push(strings.pad_left_bytes("${c.longest}", width))
+	}
+	return parts.join(" ") + name + "\n"
+}
+
+fn count(mut r &io.Reader, sh Show) Counts {
+	mut c := Counts{lines: 0, words: 0, bytes: 0, longest: 0}
+	mut in_word := false
+	mut pos := u64(0)
+	slow := sh.words || sh.longest
+	for pool {
+		s := r.chunk() or { break }
+		c.bytes += u64(s.len)
+		if !slow {
+			for b in s {
+				if b == '\n' {
+					c.lines++
+				}
+			}
+			continue
+		}
+		for b in s {
+			if b == '\n' || b == ' ' || b == '\t' || b == '\r' || b == '\x0b' || b == '\x0c' {
+				in_word = false
+				if b == '\n' {
+					c.lines++
+				}
+				match b {
+					'\t' {
+						pos += 8 - pos % 8
+					}
+					' ' {
+						pos++
+					}
+					'\x0b' {}
+					else {
+						if pos > c.longest {
+							c.longest = pos
+						}
+						pos = 0
+					}
+				}
+			} else if b > ' ' && b < 127 {
+				if !in_word {
+					c.words++
+					in_word = true
+				}
+				pos++
+			}
+		}
+	}
+	if pos > c.longest {
+		c.longest = pos
+	}
+	return c
+}

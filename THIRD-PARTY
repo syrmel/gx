@@ -1,0 +1,313 @@
+Code and data in this tree that did not originate here, with the notice each
+asks to keep. Everything else is under LICENSE (see NOTICE).
+
+lib/math.gx
+    A port to G of the msun math library (FreeBSD libm: e_exp.c, s_expm1.c,
+    e_log.c, k_log.h, e_log2.c, e_log10.c, s_log1p.c, e_pow.c, s_cbrt.c,
+    e_hypot.c, e_rem_pio2.c, k_rem_pio2.c, k_sin.c, k_cos.c, k_tan.c, s_sin.c,
+    s_cos.c, s_tan.c, e_asin.c, e_acos.c, s_atan.c, e_atan2.c, k_exp.c,
+    e_sinh.c, e_cosh.c, s_tanh.c, s_asinh.c, e_acosh.c, e_atanh.c), from
+    Sun's fdlibm. The notice, kept in lib/math.gx at each section:
+
+        Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+        Developed at SunSoft, a Sun Microsystems, Inc. business. Permission to
+        use, copy, modify, and distribute this software is freely granted,
+        provided that this notice is preserved.
+
+    gxc writes the notice into the C of any program with this code in it
+    (src/emit.c, which holds its text; src/parse.c, which looks for it).
+
+lib/html_entities.gx
+    The table of HTML5 named character references, generated from Python's
+    html.entities.html5 (2026-11-08). The list is the WHATWG HTML Standard's
+    (https://html.spec.whatwg.org/); the file's code is this project's. The
+    Standard is under CC BY 4.0, and portions of it incorporated into source
+    code under the BSD 3-Clause licence, its notice kept here:
+
+        Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions are met:
+
+        1. Redistributions of source code must retain the above copyright notice, this
+           list of conditions and the following disclaimer.
+
+        2. Redistributions in binary form must reproduce the above copyright notice,
+           this list of conditions and the following disclaimer in the documentation
+           and/or other materials provided with the distribution.
+
+        3. Neither the name of the copyright holder nor the names of its
+           contributors may be used to endorse or promote products derived from
+           this software without specific prior written permission.
+
+        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+        AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+        IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+        DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+        FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+        DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+        SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+        CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+        OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+        OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+    gxc writes the notice into the C of any program with this table in it, as
+    for lib/math.gx. Clause 2 asks more than Sun's notice does: whoever
+    distributes such a program compiled reproduces the notice with it.
+
+tests/corpus/nl.gx, fold.gx, paste.gx, tests/corpus/rust/src/bin/{nl,fold,paste}.rs
+and tests/corpus/ref/{nl,fold,paste}_ref.c
+    Ports to G and Rust of toybox's toys/posix/nl.c (Copyright 2013 CE Strake
+    <strake888@gmail.com>), fold.c (Copyright 2023 Rob Landley
+    <rob@landley.net>) and paste.c (Copyright 2012 Felix Janda
+    <felix.janda@posteo.de>), and the statements of the same functions on
+    stdio as test oracles (landley/toybox 6a0c0ef, see tests/corpus/SOURCES).
+    toybox is under the 0BSD licence, which asks for no notice; its text:
+
+        Copyright (C) 2006, 2019 by Rob Landley <rob@landley.net>
+
+        Permission to use, copy, modify, and/or distribute this software for
+        any purpose with or without fee is hereby granted.
+
+        THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+        WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+        WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+        AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
+        DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
+        PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+        TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+        PERFORMANCE OF THIS SOFTWARE.
+
+tests/corpus/inih/ini.gx, tests/corpus/inih/unittest.gx, tests/corpus/rust/src/inih.rs,
+tests/corpus/rust/src/bin/ini_unittest.rs, tests/corpus/ref/ini_dump.c
+    Ports to G and Rust of inih's ini.c (benhoyt/inih 18d8e28), the port of its tests
+    (tests/unittest.c, unittest_string.c) and a driver for the original; the
+    originals are fetched by tests/corpus/fetch.sh, not part of this tree.
+    inih is released under the New BSD licence; its notice, kept here:
+
+        Copyright (c) 2009, Ben Hoyt
+        All rights reserved.
+
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions are met:
+            * Redistributions of source code must retain the above copyright
+              notice, this list of conditions and the following disclaimer.
+            * Redistributions in binary form must reproduce the above copyright
+              notice, this list of conditions and the following disclaimer in the
+              documentation and/or other materials provided with the distribution.
+            * Neither the name of Ben Hoyt nor the names of its contributors
+              may be used to endorse or promote products derived from this software
+              without specific prior written permission.
+
+        THIS SOFTWARE IS PROVIDED BY BEN HOYT ''AS IS'' AND ANY
+        EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+        WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+        DISCLAIMED. IN NO EVENT SHALL BEN HOYT BE LIABLE FOR ANY
+        DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+        (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+        LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+        ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+        (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+        SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+tests/corpus/tinyexpr/te.gx, tests/corpus/tinyexpr/dump.gx, tests/corpus/rust/src/tinyexpr.rs,
+tests/corpus/rust/src/bin/te_dump.rs, tests/corpus/ref/te_dump.c
+    Altered versions, in G and Rust, of tinyexpr (codeplea/tinyexpr ba2e32b),
+    plainly marked as such, and drivers for the original (fetched by
+    tests/corpus/fetch.sh, not part of this tree). tinyexpr is released under
+    the zlib licence; its notice, kept here:
+
+        zlib License
+
+        Copyright (C) 2015-2026 Lewis Van Winkle
+
+        This software is provided 'as-is', without any express or implied
+        warranty. In no event will the authors be held liable for any damages
+        arising from the use of this software.
+
+        Permission is granted to anyone to use this software for any purpose,
+        including commercial applications, and to alter it and redistribute it
+        freely, subject to the following restrictions:
+
+        1. The origin of this software must not be misrepresented; you must not
+           claim that you wrote the original software. If you use this software
+           in a product, an acknowledgement in the product documentation would be
+           appreciated but is not required.
+        2. Altered source versions must be plainly marked as such, and must not be
+           misrepresented as being the original software.
+        3. This notice may not be removed or altered from any source distribution.
+
+tests/corpus/jsmn/jsmn.gx, tests/corpus/jsmn/dump.gx, tests/corpus/rust/src/jsmn.rs,
+tests/corpus/rust/src/bin/jsmn_dump.rs, tests/corpus/ref/jsmn_dump.c
+    Ports to G and Rust of jsmn.h (zserge/jsmn 25647e6) and a driver for the original
+    (fetched by tests/corpus/fetch.sh, not part of this tree). jsmn is released
+    under the MIT licence; its notice, kept here:
+
+        Copyright (c) 2010 Serge A. Zaitsev
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy
+        of this software and associated documentation files (the "Software"), to deal
+        in the Software without restriction, including without limitation the rights
+        to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+        copies of the Software, and to permit persons to whom the Software is
+        furnished to do so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in
+        all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+        THE SOFTWARE.
+
+tests/corpus/microtar/tar.gx, tests/corpus/microtar/dump.gx,
+tests/corpus/rust/src/microtar.rs, tests/corpus/rust/src/bin/microtar_dump.rs,
+tests/corpus/ref/microtar_dump.c, and the archives' generator tests/corpus/ref/targen.py
+    Ports to G and Rust of src/microtar.c and src/microtar.h (rxi/microtar
+    27076e1), and a driver and a generator for the original (fetched by
+    tests/corpus/fetch.sh, not part of this tree). microtar is released under
+    the MIT licence; its notice, kept here:
+
+        Copyright (c) 2017 rxi
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy of
+        this software and associated documentation files (the "Software"), to deal in
+        the Software without restriction, including without limitation the rights to
+        use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+        of the Software, and to permit persons to whom the Software is furnished to do
+        so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in all
+        copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+        SOFTWARE.
+
+tests/corpus/picohttpparser/pico.gx, tests/corpus/picohttpparser/dump.gx,
+tests/corpus/rust/src/pico.rs, tests/corpus/rust/src/bin/pico_dump.rs,
+tests/corpus/ref/pico_dump.c
+    Ports to G and Rust of picohttpparser.c (h2o/picohttpparser dd573d8) and a
+    driver for the original (fetched by tests/corpus/fetch.sh, not part of this
+    tree). picohttpparser is released under the MIT licence or the Perl licence;
+    taken here under MIT, its notice kept here:
+
+        Copyright (c) 2009-2014 Kazuho Oku, Tokuhiro Matsuno, Daisuke Murase,
+                                Shigeo Mitsunari
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy
+        of this software and associated documentation files (the "Software"), to
+        deal in the Software without restriction, including without limitation the
+        rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+        sell copies of the Software, and to permit persons to whom the Software is
+        furnished to do so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in
+        all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+        FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+        IN THE SOFTWARE.
+
+tests/corpus/outyet/outyet.gx, tests/corpus/rust/src/outyet.rs,
+tests/corpus/rust/src/bin/outyet.rs
+    Ports to G and Rust of outyet/main.go (golang/example 7f05d21; the original
+    is fetched by tests/corpus/fetch.sh, not part of this tree). BSD 3-clause
+    licence, its notice kept here:
+
+        Copyright 2009 The Go Authors.
+
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions are
+        met:
+
+           * Redistributions of source code must retain the above copyright
+        notice, this list of conditions and the following disclaimer.
+           * Redistributions in binary form must reproduce the above
+        copyright notice, this list of conditions and the following disclaimer
+        in the documentation and/or other materials provided with the
+        distribution.
+           * Neither the name of Google LLC nor the names of its
+        contributors may be used to endorse or promote products derived from
+        this software without specific prior written permission.
+
+        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+        "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+        LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+        A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+        OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+        SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+        LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+        DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+        THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+        (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+        OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+tests/corpus/lru/lru.gx, tests/corpus/rust/src/lru.rs, and the original's test
+cases in tests/corpus/ref/lrugen.py
+    Ports to G and Rust of lru/lru.go (golang/groupcache 2c02b82; the original
+    is fetched by tests/corpus/fetch.sh, not part of this tree), translated,
+    with string keys and values and the used part of Go's container/list
+    written anew. Copyright 2013 Google Inc., under the Apache License,
+    Version 2.0: the text of that licence is in LICENSE (the exception that
+    follows it there is this project's, not theirs).
+
+tests/compare/{nbody,fannkuch,spectral,trees}.{c,go,gx} and
+tests/race/rust/src/bin/{nbody,fannkuch,spectral,trees}.rs
+    The n-body, fannkuch-redux, spectral-norm and binary-trees programs of
+    the Benchmarks Game (salsa.debian.org/benchmarksgame-team/benchmarksgame).
+    nbody.c and fannkuch.c follow its C programs closely (n-body contributed
+    by Christoph Bauer, modified by Danny Angelo Carminati Grein;
+    fannkuch-redux converted to C by Joseph Piche from the Java of Oleg
+    Mazurov and Isaac Gouy), and the Go, G and Rust follow the C; the other
+    two are the same problems, with less in common. Revised BSD licence, its
+    notice kept here:
+
+        Copyright © 2004-2008 Brent Fulgham, 2005-2024 Isaac Gouy
+        All rights reserved.
+
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions are
+        met:
+
+            Redistributions of source code must retain the above copyright
+            notice, this list of conditions and the following disclaimer.
+
+            Redistributions in binary form must reproduce the above copyright
+            notice, this list of conditions and the following disclaimer in
+            the documentation and/or other materials provided with the
+            distribution.
+
+            Neither the name of "The Computer Language Benchmarks Game" nor
+            the name of "The Computer Language Shootout Benchmarks" nor the
+            names of its contributors may be used to endorse or promote
+            products derived from this software without specific prior written
+            permission.
+
+        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+        "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+        LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+        A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+        OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+        SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+        LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+        DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+        THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+        (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+        OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Used, not included
+    SQLite (examples/gsql, tests/sqlite.sh) is linked from the system's
+    libsqlite3 and is in the public domain. The tree holds none of its code.

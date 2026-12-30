@@ -1,0 +1,6 @@
+#include <stdio.h>
+fn C.printf(fmt &C.char, ...) i32
+
+fn main() {
+	C.printf("hello, G\n")
+}

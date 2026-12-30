@@ -1,0 +1,5 @@
+fn f() {
+	a := g[int, []string](x)
+	b := m.h[map[string]int]()
+	c := xs[i](y)
+}

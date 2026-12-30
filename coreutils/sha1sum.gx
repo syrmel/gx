@@ -1,0 +1,7 @@
+// sha1sum: compute and check sha1 digests (GNU coreutils' options; lib/hash).
+#stdout full
+import "digest.gx"
+
+fn main() int {
+	return digest.run("sha1")
+}

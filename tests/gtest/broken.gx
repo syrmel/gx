@@ -1,0 +1,4 @@
+// a test that doesn't type-check: the file is reported, not run
+test "uses an unknown name" {
+	assert_eq(nope, 1)
+}

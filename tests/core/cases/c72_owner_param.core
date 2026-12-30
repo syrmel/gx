@@ -1,0 +1,13 @@
+# a callee that stores a string parameter only into an owner needs no keep: the owner copies it (3.20; c66 is the same into a struct)
+# expect: ok
+# fault-under: owner-nocopy-store
+fn put(mut o &P_Str, s str) {
+    o.add(s)
+}
+fn main() {
+    let o = new P_Str{}
+    pool {
+        let a = fresh()
+        put(o, a)
+    }
+}

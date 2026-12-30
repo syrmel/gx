@@ -1,0 +1,1 @@
+tests/check/strfield_fail.gx:3:7: error: string has no field 'size' (did you mean .len or .cstr()?) [E1260]

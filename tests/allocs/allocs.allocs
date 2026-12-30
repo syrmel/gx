@@ -1,0 +1,22 @@
+tests/allocs/allocs.gx:15: score (noalloc): allocates nothing in its caller's arena
+tests/allocs/allocs.gx:22: label: allocates in its caller's arena
+tests/allocs/allocs.gx:23:9:	an interpolation
+tests/allocs/allocs.gx:26: names: allocates in its caller's arena
+tests/allocs/allocs.gx:27:13:	a list literal
+tests/allocs/allocs.gx:29:12:	a copy of 'k' out of the map, kept (pushed), in a loop
+tests/allocs/allocs.gx:30:12:	an interpolation, kept (pushed), in a loop
+tests/allocs/allocs.gx:35: total: allocates nothing in its caller's arena
+tests/allocs/allocs.gx:43: check: allocates in its caller's arena, only when it fails
+tests/allocs/allocs.gx:45:16:	an interpolation
+tests/allocs/allocs.gx:50: first: allocates in its caller's arena
+tests/allocs/allocs.gx:51:9:	a copy of .name out of a map entry
+tests/allocs/allocs.gx:54: (&Bag) grow: allocates nothing in its caller's arena
+tests/allocs/allocs.gx:59: digits: allocates nothing in its caller's arena
+tests/allocs/allocs.gx:68: main: allocates in the program's arena
+tests/allocs/allocs.gx:69:11:	a map literal
+tests/allocs/allocs.gx:70:32:	a slice literal
+tests/allocs/allocs.gx:71:21:	a list literal
+tests/allocs/allocs.gx:72:9:	label()
+tests/allocs/allocs.gx:73:30:	names()
+tests/allocs/allocs.gx:73:58:	check() when it fails
+tests/allocs/allocs.gx:73:79:	first()

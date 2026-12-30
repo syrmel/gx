@@ -1,0 +1,24 @@
+// stage D, in the types: a function or interface value stores what its
+// function makes only where its type says into (fn (into)(...),
+// fn (into) m(), fn(into &T)); a writer doesn't stand in for one
+struct Log { lines list[string] }
+
+interface Writer { fn (mut) add(s string) }
+interface Taker { fn (into) add(s string) }
+
+fn keep_in(into l &Log, what string) { l.lines.push("kept: ${what}") }
+fn plain(l &Log, s string) {}
+fn (into l &Log) add(s string) { l.lines.push("add: ${s}") }
+fn use(f fn(mut &Log, string), l &Log) {}
+
+fn main() {
+	mut log := &Log{lines: list[string]{}}
+	mut f := bind(plain, log)
+	f = bind(keep_in, log)             // fine: f takes the join, fn (into)(string) (item 6)
+	mut w := Writer(log)               // refused: add stores in its receiver, Writer's add only writes
+	mut t := Taker(log)                // fine
+	use(keep_in, log)                  // refused: fn(into &Log, string) for fn(mut &Log, string)
+	w.add("z")
+	t.add("t")
+	f("x")
+}

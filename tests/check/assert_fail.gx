@@ -1,0 +1,25 @@
+// assert takes a bool (and a string message); assert_eq two values of one
+// printable type
+fn a() {
+	assert(1)
+}
+
+fn b() {
+	assert(true, 3)
+}
+
+fn c() {
+	assert_eq([1], [1])
+}
+
+fn d() {
+	x := u8(1)
+	assert_eq(x, "a")
+}
+
+fn e() {
+	assert()
+}
+
+fn main() {
+}

@@ -1,0 +1,53 @@
+// an if expression whose branches give the same !T (or ?T), handled where
+// it stands: by or, by ?, or passed on by return
+fn half(x int) !int {
+	if x % 2 != 0 {
+		return error("${x} is odd")
+	}
+	return x / 2
+}
+
+fn neg(x int) !int {
+	return -x
+}
+
+fn pick(f bool, x int) !int {
+	return if f { half(x) } else { neg(x) }
+}
+
+fn chain(k int, x int) !int {
+	v := (if k == 0 { half(x) } else if k == 1 { neg(x) } else { half(x + 1) })?
+	return v + 100
+}
+
+fn first(s string, c u8) ?int {
+	for i in 0..s.len {
+		if s[i] == c {
+			return i
+		}
+	}
+	return none
+}
+
+fn main() {
+	println("${(if true { half(4) } else { neg(4) }) or { 0 }}")
+	println("${if false { half(4) } else { neg(4) } or { 0 }}")
+	println("${pick(true, 3) or { -1 }} ${pick(false, 3) or { -1 }}")
+	println("${chain(0, 8) or { 0 }} ${chain(1, 8) or { 0 }} ${chain(2, 8) or { 0 }} ${chain(0, 7) or { 0 }}")
+	m := (if true { half(5) } else { neg(5) }) or {
+		println("failed: ${err.msg}")
+		-5
+	}
+	println("${m}")
+	at := (if m < 0 { first("glang", 'a') } else { first("glang", 'z') }) or { -1 }
+	println("${at}")
+	// only the branch taken runs
+	println("${(if m > 0 { half(panic_if(true)) } else { neg(2) }) or { 0 }}")
+}
+
+fn panic_if(p bool) int {
+	if p {
+		panic("the other branch ran")
+	}
+	return 0
+}

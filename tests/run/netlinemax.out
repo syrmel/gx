@@ -1,0 +1,26 @@
+refused: none, buffered over 5: true
+skipped: true
+next: 5 bytes
+a huge line refused: none
+skipped: true
+then: 4 bytes
+skip with no newline before the end: false, buffered 0
+5 bytes: 5 bytes
+6 bytes: none
+taken by line(): 6 bytes
+5 and CRLF, limit 5: none
+5 and CRLF, limit 6: 5 bytes
+negative limit: none
+taken by line(): 1 bytes
+empty line, limit 0: 0 bytes
+a CR at the end of input stays: 5 bytes
+0: 100 bytes
+1: none
+2: none
+ready true
+again: none
+line(): 5000 bytes
+then: 5 bytes
+last: 5 bytes
+over at the end: none
+rest: 50 bytes

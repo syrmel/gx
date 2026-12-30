@@ -1,0 +1,1 @@
+tests/check/poolret_fail.gx:5:10: error: cannot return a pointer into this pool ('n'): its memory is freed when the pool ends (allocate outside the pool) (sentence 2: nothing points at a home that dies sooner) [E2034]

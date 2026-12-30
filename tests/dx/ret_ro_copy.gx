@@ -1,0 +1,11 @@
+// dx: a read-only result stays read-only in a mut local (mut: it may be rebound)
+struct N { n int }
+fn first(xs []&N) &N {
+	return xs[0]
+}
+fn main() {
+	ns := [&N{n: 1}]
+	mut p := first(ns)
+	p.n = 2 // want error
+	println("${ns[0].n}")
+}

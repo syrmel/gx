@@ -1,0 +1,42 @@
+struct C2 { n int }
+fn (c C2) show(tag string) string { return "${tag}:${c.n}" }
+fn (mut c &C2) inc() int {
+	c.n++
+	return c.n
+}
+fn idx(i int) int {
+	println("idx ${i}")
+	return i
+}
+fn arg(s string) int {
+	println("arg ${s}")
+	return 0
+}
+fn num(s string) !int {
+	return int(s.parse_int()?)
+}
+fn (mut c &C2) add(k int) { c.n += k }
+fn wrap(s string) !string {
+	return "<${num(s)?:04x}>"
+}
+fn main() {
+	mut c := C2{n: 0}
+	// value receiver is read before the argument changes it
+	println(c.show("${c.inc()}"))
+	mut cs := [C2{n: 0}, C2{n: 10}]
+	cs[idx(1)].add(arg("a"))
+	println("${cs[1].n}")
+	println(wrap("255") or { "err ${err.msg}" })
+	println(wrap("zz") or { "err ${err.msg:-6}|" })
+	{
+		defer println("deferred ${c.n:03}")
+		c.add(5)
+	}
+	mut out := list[string]{}
+	for i in 0..3 {
+		pool {
+			out.push(lift("${i:02}|${f64(i) / 3.0:.3}"))
+		}
+	}
+	println("${out[0]} ${out[1]} ${out[2]}")
+}

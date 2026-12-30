@@ -1,0 +1,45 @@
+// 0.23.0, one access form: c[] reads a cell and c[] = v writes it; xs.get(i)
+// gives none out of range, on slices and lists, read-only where they are
+struct N {
+	v int
+}
+
+struct P {
+	x int
+	s string
+}
+
+fn first(ns []&N) ?&N {
+	return ns.get(0)
+}
+
+fn main() {
+	xs := [10, 20, 30]
+	mut l := list[string]{}
+	l.push("a")
+	l.push("b")
+	ns := [&N{v: 7}]
+	ps := [P{x: 1, s: "one"}]
+	a := xs.get(1) or { -1 }
+	b := xs.get(3) or { -1 }
+	m1 := -1
+	c := xs.get(m1) or { -1 }
+	d := l.get(1) or { "?" }
+	e := l.get(2) or { "?" }
+	f := first(ns) or { &N{v: -1} }
+	g := first([]&N{}) or { &N{v: -1} }
+	h := ps.get(0) or { P{x: 0, s: "none"} }
+	println("${a} ${b} ${c} ${d} ${e} ${f.v} ${g.v} ${h.s} ${xs.get(0) != none} ${xs.get(9) == none}")
+	mut best := cell("")
+	mut n := cell(0)
+	for w in ["a", "abc", "ab"] {
+		pool {
+			if w.len > best[].len {
+				best[] = w
+			}
+			n[] = n[] + 1
+		}
+	}
+	x := best[] // in place, as x := m[k]
+	println("${x} ${best[].len} ${n[]}")
+}

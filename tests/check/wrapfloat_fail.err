@@ -1,0 +1,1 @@
+tests/check/wrapfloat_fail.gx:3:7: error: operator +% needs integers, got f64 [E1073]

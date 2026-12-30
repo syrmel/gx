@@ -1,0 +1,42 @@
+// c62: a return from inside a pool and a loop. G needs a return at the end of the function, which the core does not
+// expect: ok
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn f(keep p &N) &N {
+	pool {
+		for i1_ in 0..3 {
+			return p
+		}
+	}
+	return p
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	pool {
+		b := &N{g: none, l: none, x: 0}
+		c := f(b)
+	}
+	a.g = f(a)
+	println("ok")
+}

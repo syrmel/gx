@@ -1,0 +1,3 @@
+tests/check/taskfail_fail.gx:18:2: error: this taskgroup spawns functions that may fail, so it fails with the first failure: handle it (taskgroup { ... } or { ... }, or ? after it) [E1329]
+tests/check/taskfail_fail.gx:21:2: error: this taskgroup can't fail (it spawns no function returning !): it needs no or { } or ? [E1238]
+tests/check/taskfail_fail.gx:27:9: error: a spawned function returns nothing or ! (a task's value has nowhere to go): value returns !int [E1315]

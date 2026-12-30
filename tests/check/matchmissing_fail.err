@@ -1,0 +1,1 @@
+tests/check/matchmissing_fail.gx:3:2: error: match on E doesn't cover C (add it, or an else arm) [E1294]

@@ -1,0 +1,44 @@
+// dx: a counter a helper made inside the pool, then given a string made there
+// what new_counter gives back was made in the pool, so it may take the pool's data
+struct Counter {
+	name string
+	n int
+}
+
+fn new_counter() &Counter {
+	return &Counter{name: "", n: 0}
+}
+
+fn label(mut c &Counter, keep s string) {
+	c.name = s
+	c.n++
+}
+
+fn tag(into c &Counter, i int) {
+	c.name = "tag ${i}"
+}
+
+fn names() list[string] {
+	mut l := list[string]{}
+	return l
+}
+
+fn fill(into l list[string], i int) {
+	l.push("line ${i}")
+}
+
+fn main() {
+	mut total := 0
+	for i in 0..3 {
+		pool {
+			mut c := new_counter()
+			label(c, "made ${i}")
+			tag(c, i)
+			mut l := names()
+			fill(l, i)
+			total += c.name.len + c.n + l.len
+		}
+	}
+	println("${total}")
+}
+// out: 21

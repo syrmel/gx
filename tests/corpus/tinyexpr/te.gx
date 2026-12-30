@@ -1,0 +1,911 @@
+// te: a tiny recursive descent parser and evaluation engine for math
+// expressions. A port to G of tinyexpr's tinyexpr.c (codeplea/tinyexpr
+// ba2e32b), SPDX-License-Identifier: Zlib, Copyright (c) 2015-2026 Lewis Van
+// Winkle (http://CodePlea.com). This is an altered version of that software,
+// not the original; the licence's notice is in THIRD-PARTY.
+//
+// The original's compile-time options are fields of Options:
+// TE_POW_FROM_RIGHT and TE_NAT_LOG. Its closures (a function with a context
+// pointer) are bound function values here; te_free has no counterpart (a
+// tree lives in the arena compile was called in); te_print is the driver's.
+#link m
+#include <math.h>
+
+fn C.fabs(a f64) f64
+fn C.acos(a f64) f64
+fn C.asin(a f64) f64
+fn C.atan(a f64) f64
+fn C.atan2(a f64, b f64) f64
+fn C.ceil(a f64) f64
+fn C.cos(a f64) f64
+fn C.cosh(a f64) f64
+fn C.exp(a f64) f64
+fn C.floor(a f64) f64
+fn C.log(a f64) f64
+fn C.log10(a f64) f64
+fn C.pow(a f64, b f64) f64
+fn C.sin(a f64) f64
+fn C.sinh(a f64) f64
+fn C.sqrt(a f64) f64
+fn C.tan(a f64) f64
+fn C.tanh(a f64) f64
+fn C.fmod(a f64, b f64) f64
+
+const MAX_DEPTH = 512
+const U32_MAX f64 = 4294967295.0
+const U64_MAX u64 = 18446744073709551615
+
+pub struct Options {
+	pow_from_right bool // TE_POW_FROM_RIGHT: a^b^c = a^(b^c), -a^b = -(a^b)
+	nat_log bool        // TE_NAT_LOG: log is the natural logarithm
+}
+
+// a function of the expression language, by its number of arguments
+pub enum Fn {
+	F0 { f fn() f64 }
+	F1 { f fn(f64) f64 }
+	F2 { f fn(f64, f64) f64 }
+	F3 { f fn(f64, f64, f64) f64 }
+	F4 { f fn(f64, f64, f64, f64) f64 }
+	F5 { f fn(f64, f64, f64, f64, f64) f64 }
+	F6 { f fn(f64, f64, f64, f64, f64, f64) f64 }
+	F7 { f fn(f64, f64, f64, f64, f64, f64, f64) f64 }
+}
+
+// a number the host owns and may change between evaluations (the original's
+// double *: gxc has no pointer to a number that can be kept)
+pub struct Num {
+	v f64
+}
+
+// what a name stands for: a variable, or a function (pure: may be folded
+// when compiling)
+pub enum Binding {
+	Var { p &Num }
+	Func { f Fn; pure bool }
+}
+
+pub struct Variable {
+	name string
+	to Binding
+}
+
+// a node of the syntax tree
+pub enum Expr {
+	Constant { value f64 }
+	Bound { p &Num }
+	Call { f Fn; args []&Expr; pure bool }
+}
+
+const TOK_NULL = 0
+const TOK_ERROR = 1
+const TOK_END = 2
+const TOK_SEP = 3
+const TOK_OPEN = 4
+const TOK_CLOSE = 5
+const TOK_NUMBER = 6
+const TOK_VARIABLE = 7
+const TOK_INFIX = 8
+const TOK_FUNCTION = 9
+
+// binary operator precedence, lowest first. PREC_NONE marks tokens that are
+// never a binary operator (e.g. unary "!").
+const PREC_NONE = 0
+const PREC_LIST = 1
+const PREC_OR = 2
+const PREC_AND = 3
+const PREC_EQ = 4
+const PREC_REL = 5
+const PREC_SUM = 6
+const PREC_TERM = 7
+const PREC_POW = 8
+
+// the operators, so that a token's function can be told apart
+const OP_NONE = 0
+const OP_ADD = 1
+const OP_SUB = 2
+const OP_NOT = 3
+const OP_POW = 4
+const OP_OTHER = 5
+
+struct State {
+	text string
+	next int
+	kind int
+	prec int
+	value f64
+	bound ?&Num
+	function ?Fn
+	op int
+	pure bool
+	lookup []Variable
+	opts Options
+	applied_unary bool
+	depth int
+}
+
+fn at(s &State, i int) u8 {
+	return if i < s.text.len { s.text[i] } else { 0 }
+}
+
+fn pi() f64 {
+	return 3.14159265358979323846
+}
+
+fn e() f64 {
+	return 2.71828182845904523536
+}
+
+fn fac(a f64) f64 {
+	if !(a >= 0.0) {
+		return nan()
+	}
+	if a > U32_MAX {
+		return inf()
+	}
+	ua := u64(a)
+	mut result := u64(1)
+	mut i := u64(1)
+	for i <= ua {
+		if i > U64_MAX / result {
+			return inf()
+		}
+		result *= i
+		i++
+	}
+	return f64(result)
+}
+
+fn gcd(a u64, b u64) u64 {
+	mut x := a
+	mut y := b
+	for y != 0 {
+		t := x % y
+		x = y
+		y = t
+	}
+	return x
+}
+
+fn ncr(n f64, r f64) f64 {
+	if !(n >= 0.0) || !(r >= 0.0) || n < r {
+		return nan()
+	}
+	if n > U32_MAX || r > U32_MAX {
+		return inf()
+	}
+	un := u64(n)
+	mut ur := u64(r)
+	mut result := u64(1)
+	if ur > un / 2 {
+		ur = un - ur
+	}
+	mut i := u64(1)
+	for i <= ur {
+		// result * m / i is an exact integer, so reduce by gcd(result, i)
+		// first and the remaining divisor of i must divide m
+		mut m := un - ur + i
+		g := gcd(result, i)
+		result /= g
+		m /= i / g
+		if result > U64_MAX / m {
+			return inf()
+		}
+		result *= m
+		i++
+	}
+	return f64(result)
+}
+
+fn npr(n f64, r f64) f64 {
+	return ncr(n, r) * fac(r)
+}
+
+fn nan() f64 {
+	zero := 0.0
+	return zero / zero
+}
+
+fn inf() f64 {
+	zero := 0.0
+	return 1.0 / zero
+}
+
+fn absf(a f64) f64 {
+	return C.fabs(a)
+}
+fn acos(a f64) f64 {
+	return C.acos(a)
+}
+fn asin(a f64) f64 {
+	return C.asin(a)
+}
+fn atan(a f64) f64 {
+	return C.atan(a)
+}
+fn atan2(a f64, b f64) f64 {
+	return C.atan2(a, b)
+}
+fn ceil(a f64) f64 {
+	return C.ceil(a)
+}
+fn cos(a f64) f64 {
+	return C.cos(a)
+}
+fn cosh(a f64) f64 {
+	return C.cosh(a)
+}
+fn exp(a f64) f64 {
+	return C.exp(a)
+}
+fn floor(a f64) f64 {
+	return C.floor(a)
+}
+fn ln(a f64) f64 {
+	return C.log(a)
+}
+fn log10(a f64) f64 {
+	return C.log10(a)
+}
+fn pow(a f64, b f64) f64 {
+	return C.pow(a, b)
+}
+fn sin(a f64) f64 {
+	return C.sin(a)
+}
+fn sinh(a f64) f64 {
+	return C.sinh(a)
+}
+fn sqrt(a f64) f64 {
+	return C.sqrt(a)
+}
+fn tan(a f64) f64 {
+	return C.tan(a)
+}
+fn tanh(a f64) f64 {
+	return C.tanh(a)
+}
+
+// the built-in functions, all pure. (The original's sorted table and binary
+// search: a constant table can't hold an enum variant with fields.)
+fn find_builtin(name string, opts Options) ?Binding {
+	f := match name {
+		"abs" { Fn.F1{f: absf} }
+		"acos" { Fn.F1{f: acos} }
+		"asin" { Fn.F1{f: asin} }
+		"atan" { Fn.F1{f: atan} }
+		"atan2" { Fn.F2{f: atan2} }
+		"ceil" { Fn.F1{f: ceil} }
+		"cos" { Fn.F1{f: cos} }
+		"cosh" { Fn.F1{f: cosh} }
+		"e" { Fn.F0{f: e} }
+		"exp" { Fn.F1{f: exp} }
+		"fac" { Fn.F1{f: fac} }
+		"floor" { Fn.F1{f: floor} }
+		"ln" { Fn.F1{f: ln} }
+		"log" { if opts.nat_log { Fn.F1{f: ln} } else { Fn.F1{f: log10} } }
+		"log10" { Fn.F1{f: log10} }
+		"ncr" { Fn.F2{f: ncr} }
+		"npr" { Fn.F2{f: npr} }
+		"pi" { Fn.F0{f: pi} }
+		"pow" { Fn.F2{f: pow} }
+		"sin" { Fn.F1{f: sin} }
+		"sinh" { Fn.F1{f: sinh} }
+		"sqrt" { Fn.F1{f: sqrt} }
+		"tan" { Fn.F1{f: tan} }
+		"tanh" { Fn.F1{f: tanh} }
+		else {
+			return none
+		}
+	}
+	return Binding.Func{f: f, pure: true}
+}
+
+fn find_lookup(s &State, name string) ?Binding {
+	for v in s.lookup {
+		if v.name == name {
+			return v.to
+		}
+	}
+	return none
+}
+
+fn add(a f64, b f64) f64 {
+	return a + b
+}
+fn sub(a f64, b f64) f64 {
+	return a - b
+}
+fn mul(a f64, b f64) f64 {
+	return a * b
+}
+fn divide(a f64, b f64) f64 {
+	return a / b
+}
+fn negate(a f64) f64 {
+	return -a
+}
+fn comma(a f64, b f64) f64 {
+	return b
+}
+
+fn truth(b bool) f64 {
+	return if b { 1.0 } else { 0.0 }
+}
+fn greater(a f64, b f64) f64 {
+	return truth(a > b)
+}
+fn greater_eq(a f64, b f64) f64 {
+	return truth(a >= b)
+}
+fn lower(a f64, b f64) f64 {
+	return truth(a < b)
+}
+fn lower_eq(a f64, b f64) f64 {
+	return truth(a <= b)
+}
+fn equal(a f64, b f64) f64 {
+	return truth(a == b)
+}
+fn not_equal(a f64, b f64) f64 {
+	return truth(a != b)
+}
+fn logical_and(a f64, b f64) f64 {
+	return truth(a != 0.0 && b != 0.0)
+}
+fn logical_or(a f64, b f64) f64 {
+	return truth(a != 0.0 || b != 0.0)
+}
+fn logical_not(a f64) f64 {
+	return truth(a == 0.0)
+}
+fn logical_notnot(a f64) f64 {
+	return truth(a != 0.0)
+}
+// the original negates the comparison's int, so false stays +0
+fn negate_logical_not(a f64) f64 {
+	return if a == 0.0 { -1.0 } else { 0.0 }
+}
+fn negate_logical_notnot(a f64) f64 {
+	return if a != 0.0 { -1.0 } else { 0.0 }
+}
+
+// powers of ten up to 1e22 are exact doubles, so dividing by one gives a
+// correctly rounded literal where multiplying by pow(10, -n) was an ulp off
+const EXACT_POW10 = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+	1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22]
+
+fn isdigit(c u8) bool {
+	return c >= '0' && c <= '9'
+}
+
+fn isalpha(c u8) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+fn isxdigit(c u8) bool {
+	return isdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// a decimal or hex constant, parsed by hand so that the result doesn't
+// depend on LC_NUMERIC; sets the token's kind
+fn parse_number(mut s &State) f64 {
+	mut p := s.next
+	mut value := 0.0
+
+	if at(s, p) == '0' && (at(s, p + 1) == 'x' || at(s, p + 1) == 'X') && isxdigit(at(s, p + 2)) {
+		p += 2
+		for isxdigit(at(s, p)) {
+			c := at(s, p)
+			d := if isdigit(c) { c - '0' } else if c >= 'a' { c - 'a' + 10 } else { c - 'A' + 10 }
+			value = value * 16.0 + f64(d)
+			p++
+		}
+	} else {
+		mut exponent := 0
+		mut digits := 0
+
+		for isdigit(at(s, p)) {
+			value = value * 10.0 + f64(at(s, p) - '0')
+			p++
+			digits++
+		}
+
+		if at(s, p) == '.' {
+			p++
+			for isdigit(at(s, p)) {
+				value = value * 10.0 + f64(at(s, p) - '0')
+				p++
+				digits++
+				exponent--
+			}
+		}
+
+		if digits == 0 {
+			// a lone '.' is not a number
+			s.kind = TOK_ERROR
+			return 0.0
+		}
+
+		if at(s, p) == 'e' || at(s, p) == 'E' {
+			// only consume the exponent if digits follow it, so that "1e" still
+			// parses as the number 1 then the variable e
+			mut ep := p + 1
+			mut esign := 1
+			mut ex := 0
+
+			if at(s, ep) == '+' {
+				ep++
+			} else if at(s, ep) == '-' {
+				esign = -1
+				ep++
+			}
+
+			if isdigit(at(s, ep)) {
+				for isdigit(at(s, ep)) {
+					if ex < 100000000 {
+						ex = ex * 10 + int(at(s, ep) - '0')
+					}
+					ep++
+				}
+				exponent += esign * ex
+				p = ep
+			}
+		}
+
+		// the zero check keeps a huge exponent from producing 0 * inf
+		if exponent != 0 && value != 0.0 {
+			if exponent < 0 && exponent >= -22 {
+				value /= EXACT_POW10[-exponent]
+			} else {
+				value *= C.pow(10.0, f64(exponent))
+			}
+		}
+	}
+
+	s.kind = TOK_NUMBER
+	s.next = p
+	return value
+}
+
+fn infix(mut s &State, keep function Fn, op int, prec int) {
+	s.kind = TOK_INFIX
+	s.function = function
+	s.op = op
+	s.prec = prec
+}
+
+fn accept(mut s &State, c u8) bool {
+	if at(s, s.next) != c {
+		return false
+	}
+	s.next++
+	return true
+}
+
+fn next_token(into s &State) {
+	s.kind = TOK_NULL
+	s.prec = PREC_NONE
+
+	for {
+		if at(s, s.next) == 0 {
+			s.kind = TOK_END
+			return
+		}
+
+		first := at(s, s.next)
+		if isdigit(first) || first == '.' {
+			s.value = parse_number(s)
+		} else if isalpha(first) {
+			start := s.next
+			for isalpha(at(s, s.next)) || isdigit(at(s, s.next)) || at(s, s.next) == '_' {
+				s.next++
+			}
+			name := s.text[start..s.next]
+
+			mut found := find_lookup(s, name) or {
+				find_builtin(name, s.opts) or {
+					s.kind = TOK_ERROR
+					break
+				}
+			}
+			match found {
+				Var(v) {
+					s.kind = TOK_VARIABLE
+					s.bound = v.p
+				}
+				Func(fun) {
+					s.kind = TOK_FUNCTION
+					s.function = fun.f
+					s.op = OP_OTHER
+					s.pure = fun.pure
+				}
+			}
+		} else {
+			s.next++
+			match first {
+				'+' { infix(s, Fn.F2{f: add}, OP_ADD, PREC_SUM) }
+				'-' { infix(s, Fn.F2{f: sub}, OP_SUB, PREC_SUM) }
+				'*' { infix(s, Fn.F2{f: mul}, OP_OTHER, PREC_TERM) }
+				'/' { infix(s, Fn.F2{f: divide}, OP_OTHER, PREC_TERM) }
+				'^' { infix(s, Fn.F2{f: pow}, OP_POW, PREC_POW) }
+				'%' { infix(s, Fn.F2{f: fmod}, OP_OTHER, PREC_TERM) }
+				'!' {
+					if accept(s, '=') {
+						infix(s, Fn.F2{f: not_equal}, OP_OTHER, PREC_EQ)
+					} else {
+						infix(s, Fn.F1{f: logical_not}, OP_NOT, PREC_NONE)
+					}
+				}
+				'=' {
+					if accept(s, '=') {
+						infix(s, Fn.F2{f: equal}, OP_OTHER, PREC_EQ)
+					} else {
+						s.kind = TOK_ERROR
+					}
+				}
+				'<' {
+					if accept(s, '=') {
+						infix(s, Fn.F2{f: lower_eq}, OP_OTHER, PREC_REL)
+					} else {
+						infix(s, Fn.F2{f: lower}, OP_OTHER, PREC_REL)
+					}
+				}
+				'>' {
+					if accept(s, '=') {
+						infix(s, Fn.F2{f: greater_eq}, OP_OTHER, PREC_REL)
+					} else {
+						infix(s, Fn.F2{f: greater}, OP_OTHER, PREC_REL)
+					}
+				}
+				'&' {
+					if accept(s, '&') {
+						infix(s, Fn.F2{f: logical_and}, OP_OTHER, PREC_AND)
+					} else {
+						s.kind = TOK_ERROR
+					}
+				}
+				'|' {
+					if accept(s, '|') {
+						infix(s, Fn.F2{f: logical_or}, OP_OTHER, PREC_OR)
+					} else {
+						s.kind = TOK_ERROR
+					}
+				}
+				'(' {
+					s.kind = TOK_OPEN
+				}
+				')' {
+					s.kind = TOK_CLOSE
+				}
+				',' {
+					s.kind = TOK_SEP
+					s.function = Fn.F2{f: comma}
+					s.op = OP_OTHER
+					s.prec = PREC_LIST
+				}
+				' ', '\t', '\n', '\r' {}
+				else {
+					s.kind = TOK_ERROR
+				}
+			}
+		}
+		if s.kind != TOK_NULL {
+			break
+		}
+	}
+}
+
+fn fmod(a f64, b f64) f64 {
+	return C.fmod(a, b)
+}
+
+fn arity(f Fn) int {
+	return match f {
+		F0 { 0 }
+		F1 { 1 }
+		F2 { 2 }
+		F3 { 3 }
+		F4 { 4 }
+		F5 { 5 }
+		F6 { 6 }
+		F7 { 7 }
+	}
+}
+
+fn constant(value f64) &Expr {
+	return &Expr.Constant{value: value}
+}
+
+// a function node over a (and b, for arity 2); none if a part is missing
+fn new_fun(keep f Fn, keep mut a ?&Expr, keep mut b ?&Expr) ?&Expr {
+	mut first := a?
+	if arity(f) == 2 {
+		mut second := b?
+		return &Expr.Call{f: f, args: [first, second], pure: true}
+	}
+	return &Expr.Call{f: f, args: [first], pure: true}
+}
+
+fn base(keep into s &State) ?&Expr {
+	// <base> = <constant> | <variable> | <function-0> {"(" ")"} | <function-1> <power>
+	//          | <function-X> "(" <expr> {"," <expr>} ")" | "(" <list> ")"
+	mut ret := constant(nan())
+
+	match s.kind {
+		TOK_NUMBER {
+			ret = constant(s.value)
+			next_token(s)
+		}
+		TOK_VARIABLE {
+			ret = &Expr.Bound{p: s.bound or { return none }}
+			next_token(s)
+		}
+		TOK_FUNCTION {
+			f := s.function or { return none }
+			pure := s.pure
+			n := arity(f)
+			mut params := list[&Expr]{}
+			next_token(s)
+
+			if n == 1 {
+				params.push(power(s)?)
+			} else if s.kind == TOK_OPEN {
+				mut i := 0
+				next_token(s)
+				for i < n {
+					params.push(binary(s, PREC_OR)?)
+					i++
+					if i < n {
+						if s.kind != TOK_SEP {
+							break
+						}
+						next_token(s)
+					}
+				}
+				if i != n || s.kind != TOK_CLOSE {
+					s.kind = TOK_ERROR
+				} else {
+					next_token(s)
+				}
+			} else if n != 0 {
+				// parentheses are optional only on a 0-arity function
+				s.kind = TOK_ERROR
+			}
+			ret = &Expr.Call{f: f, args: params.clone(), pure: pure}
+		}
+		TOK_OPEN {
+			next_token(s)
+			ret = binary(s, PREC_LIST)?
+			if s.kind != TOK_CLOSE {
+				s.kind = TOK_ERROR
+			} else {
+				next_token(s)
+			}
+		}
+		else {
+			s.kind = TOK_ERROR
+		}
+	}
+
+	return ret
+}
+
+fn power(keep into s &State) ?&Expr {
+	// <power> = {("-" | "+" | "!")} <base>
+	mut sign := 1
+	mut logical := 0
+
+	// a sign after a "!" is dropped, since !(-x) == !x
+	for s.kind == TOK_INFIX && (s.op == OP_ADD || s.op == OP_SUB || s.op == OP_NOT) {
+		if s.op == OP_NOT {
+			logical = if logical == 1 { 2 } else { 1 }
+		} else if logical == 0 && s.op == OP_SUB {
+			sign = -sign
+		}
+		next_token(s)
+	}
+
+	unary := if sign == 1 {
+		match logical {
+			1 { ?Fn(Fn.F1{f: logical_not}) }
+			2 { ?Fn(Fn.F1{f: logical_notnot}) }
+			else { ?Fn(none) }
+		}
+	} else {
+		match logical {
+			1 { ?Fn(Fn.F1{f: negate_logical_not}) }
+			2 { ?Fn(Fn.F1{f: negate_logical_notnot}) }
+			else { ?Fn(Fn.F1{f: negate}) }
+		}
+	}
+
+	if s.depth >= MAX_DEPTH {
+		s.kind = TOK_ERROR
+		return none
+	}
+	s.depth++
+	mut parsed := base(s)
+	s.depth--
+	mut ret := parsed
+
+	if f := unary {
+		ret = new_fun(f, ret, none)
+	}
+
+	// distinguishes "-1" from "(-1)" for factor(), which must only hoist unary
+	// operators actually written to the left of a "^". Set last so nested
+	// parsing inside base() can't clobber it
+	s.applied_unary = unary != none
+
+	return ret
+}
+
+fn factor_from_right(keep into s &State) ?&Expr {
+	// <factor> = <power> {"^" <power>}
+	mut ret := power(s)?
+
+	mut left := ?Fn(none)
+
+	if s.applied_unary {
+		match *ret {
+			Call(c) {
+				if arity(c.f) == 1 && c.pure {
+					left = c.f
+					ret = c.args[0]
+				}
+			}
+			else {}
+		}
+	}
+
+	// where the next exponent inserts, to make "^" go right-to-left: argument
+	// number slot_i of the node slot. A unary operator on an exponent applies
+	// to the whole chain after it, so the slot moves inside the unary node
+	mut slot := ?[]&Expr(none)
+	mut slot_i := 0
+
+	for s.kind == TOK_INFIX && s.op == OP_POW {
+		next_token(s)
+
+		mut p := power(s)?
+		p_unary := s.applied_unary
+		mut inner := ret
+
+		if params := slot {
+			mut insert := &Expr.Call{f: Fn.F2{f: pow}, args: [params[slot_i], p], pure: true}
+			params[slot_i] = insert
+			inner = insert
+		} else {
+			ret = new_fun(Fn.F2{f: pow}, ret, p)?
+			inner = ret
+		}
+		mut target := if p_unary { p } else { inner }
+		match *target {
+			Call(c) {
+				slot = c.args
+				slot_i = if p_unary { 0 } else { 1 }
+			}
+			else {}
+		}
+	}
+
+	if f := left {
+		ret = new_fun(f, ret, none)?
+	}
+
+	return ret
+}
+
+fn factor(keep into s &State) ?&Expr {
+	if s.opts.pow_from_right {
+		return factor_from_right(s)
+	}
+	return binary(s, PREC_POW)
+}
+
+fn operand(keep into s &State, prec int) ?&Expr {
+	return if prec == PREC_POW {
+		power(s)
+	} else if prec == PREC_TERM {
+		factor(s)
+	} else {
+		binary(s, prec + 1)
+	}
+}
+
+fn binary(keep into s &State, prec int) ?&Expr {
+	// one precedence level of left-associative binary operators:
+	// <list> = <or> {"," <or>}              <or>  = <and> {"||" <and>}
+	// <and>  = <eq> {"&&" <eq>}             <eq>  = <rel> {("==" | "!=") <rel>}
+	// <rel>  = <sum> {("<" | "<=" | ">" | ">=") <sum>}
+	// <sum>  = <term> {("+" | "-") <term>}  <term> = <factor> {("*" | "/" | "%") <factor>}
+	// <pow>  = <power> {"^" <power>}        (only without pow_from_right)
+	mut ret := operand(s, prec)?
+
+	for (s.kind == TOK_INFIX || s.kind == TOK_SEP) && s.prec == prec {
+		function := s.function or { return none }
+		next_token(s)
+		ret = new_fun(function, ret, operand(s, prec))?
+	}
+
+	return ret
+}
+
+pub fn eval(n &Expr) f64 {
+	return match *n {
+		Constant(c) { c.value }
+		Bound(b) { b.p.v }
+		Call(c) { apply(c.f, c.args) }
+	}
+}
+
+// the function on its arguments' values, evaluated in order
+fn apply(f Fn, a []&Expr) f64 {
+	return match f {
+		F0(g) { g.f() }
+		F1(g) { g.f(eval(a[0])) }
+		F2(g) { g.f(eval(a[0]), eval(a[1])) }
+		F3(g) { g.f(eval(a[0]), eval(a[1]), eval(a[2])) }
+		F4(g) { g.f(eval(a[0]), eval(a[1]), eval(a[2]), eval(a[3])) }
+		F5(g) { g.f(eval(a[0]), eval(a[1]), eval(a[2]), eval(a[3]), eval(a[4])) }
+		F6(g) { g.f(eval(a[0]), eval(a[1]), eval(a[2]), eval(a[3]), eval(a[4]), eval(a[5])) }
+		F7(g) { g.f(eval(a[0]), eval(a[1]), eval(a[2]), eval(a[3]), eval(a[4]), eval(a[5]), eval(a[6])) }
+	}
+}
+
+fn optimize(mut n &Expr) {
+	// only functions flagged as pure can be folded; constants and variables
+	// never are
+	match *n {
+		Call(c) {
+			if !c.pure {
+				return
+			}
+			mut known := true
+			for mut a in c.args {
+				optimize(a)
+				match *a {
+					Constant {}
+					else {
+						known = false
+					}
+				}
+			}
+			if known {
+				value := eval(n)
+				*n = Expr.Constant{value: value}
+			}
+		}
+		else {}
+	}
+}
+
+// the result of compile: the tree, or the position of the error (as the
+// original's *error: 1-based, -1 when no tree could be built)
+pub struct Compiled {
+	root ?&Expr
+	error int
+}
+
+pub fn compile(expression string, variables []Variable, opts Options) Compiled {
+	mut s := &State{text: expression, next: 0, kind: TOK_NULL, prec: PREC_NONE, value: 0.0, bound: none, function: none,
+		op: OP_NONE, pure: false, lookup: variables.clone(), opts: opts, applied_unary: false, depth: 0}
+
+	next_token(s)
+	mut root := binary(s, PREC_LIST) or { return Compiled{root: none, error: -1} }
+
+	if s.kind != TOK_END {
+		return Compiled{root: none, error: if s.next == 0 { 1 } else { s.next }}
+	}
+
+	optimize(root)
+	return Compiled{root: root, error: 0}
+}
+
+// parses the expression, and evaluates it: NaN on an error
+pub fn interp(expression string, opts Options) f64 {
+	c := compile(expression, []Variable{}, opts)
+	root := c.root or { return nan() }
+	return eval(root)
+}

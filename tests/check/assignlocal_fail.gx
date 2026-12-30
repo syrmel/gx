@@ -1,0 +1,8 @@
+fn f() {
+	mut a := 1
+	mut p := &a
+	{
+		mut b := 2
+		p = &b
+	}
+}

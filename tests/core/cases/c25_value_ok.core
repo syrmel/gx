@@ -1,0 +1,15 @@
+# a function value with the marks of its type, called through a parameter that has them too
+# expect: ok
+fn setl(into p &F) {
+    p.l = new Leaf{}
+}
+fn run(into a &F, f fn(into &F)) {
+    f(a)
+}
+fn main() {
+    let outer = new F{}
+    pool {
+        let inner = new F{}
+        run(inner, setl)
+    }
+}

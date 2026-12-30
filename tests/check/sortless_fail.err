@@ -1,0 +1,1 @@
+tests/check/sortless_fail.gx:4:10: error: cannot use fn(int, int) int as fn(int, int) bool in argument to sort [E1087]

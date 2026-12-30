@@ -1,0 +1,111 @@
+// list[T]: a growable list, a reference: copies share its elements and its growth
+struct Node { n int }
+struct Bag { name string; items list[int] }
+
+fn add(mut l list[int], v int) {
+	l.push(v)
+}
+
+fn total(xs []int) int {
+	mut s := 0
+	for x in xs {
+		s += x
+	}
+	return s
+}
+
+fn double(mut xs []int) {
+	for i in 0..xs.len {
+		xs[i] *= 2
+	}
+}
+
+fn make(n int) list[string] { // made here, given to the caller
+	mut l := list[string]{}
+	for i in 0..n {
+		l.push("w${i}")
+	}
+	return l
+}
+
+fn words() []string {
+	mut out := list[string]{"a"}
+	out.push("b")
+	return out.take()
+}
+
+fn first[T](l list[T]) T {
+	return l[0]
+}
+
+fn main() {
+	mut a := Bag{name: "a", items: list[int]{}}
+	a.items.push(1)
+	b := a
+	b.items.push(2)
+	b.items[0] = 5
+	add(a.items, 3)
+	println("${a.items.len} ${a.items[0]} ${a.items[2]}") // 3 5 3
+
+	mut l := list[int]{3, 1, 4}
+	l.insert(0, 9)
+	l.insert(4, 7)
+	double(l)
+	println("${l.len} ${l[0]} ${l[4]} ${total(l)}") // 5 18 14 48
+	x := l.pop() or { -1 }
+	l.sort()
+	println("${x} ${l[0]} ${l[3]}") // 14 2 18
+	for i, v in l {
+		print("${i}:${v} ")
+	}
+	println("")
+	v := l[1..3]
+	vn := v.len // v's last use: l may change after it
+	mut c := l.clone()
+	l.clear()
+	y := l.pop() or { -1 }
+	println("${vn} ${c.len} ${l.len} ${y}") // 2 4 0 -1
+	t := c.len
+	l.extend(c)
+	ts := l.take()
+	l.push(1)
+	println("${t} ${ts.len} ${ts[3]} ${l.len} ${l[0]}") // 4 4 18 1 1
+
+	mut ws := make(3)
+	ok := words()
+	println("${ws.join(",")} ${ok.len} ${ok[1]} ${first(ws)}") // w0,w1,w2 2 b w0
+
+	mut ns := list[&Node]{}
+	ns.push(&Node{n: 7})
+	p := ns.pop() or { &Node{n: 0} }
+	q := ns.pop() or { &Node{n: -1} }
+	println("${p.n} ${q.n}") // 7 -1
+
+	pool {
+		mut pl := list[int]{}
+		for i in 0..100 {
+			pl.push(i)
+		}
+		println("${pl.len} ${pl[99]}") // 100 99
+		more()
+	}
+}
+
+fn bump_first(mut x &int) {
+	*x += 1
+}
+
+fn shown(l list[u8]) string {
+	return string(l)
+}
+
+fn more() {
+	mut a := list[int]{1, 2}
+	b := list(a) // a copy: its own list
+	a.push(3)
+	bump_first(&a[0])
+	mut bs := list[u8]{}
+	bs.extend("bytes")
+	println(bs)
+	println("${b.len} ${a.len} ${a[0]} ${shown(bs)}")
+}

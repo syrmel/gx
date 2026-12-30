@@ -1,0 +1,295 @@
+// collections: generic containers and slice algorithms.
+//   import "lib/collections.gx"
+//
+//   s := collections.set_of(["a", "b"])      // Set[string]
+//   s.add("c")
+//   h := collections.heap_of(less)           // Heap[T]: a priority queue ordered by less
+//   collections.max(3, 7), collections.index_of(xs, x), collections.filter(xs, pred), ...
+//
+// A Set is a map that owns its keys (strings in it are copies). A Heap
+// holds its items in a list: it grows in the arena it was made in.
+
+// ---- small algorithms ----
+
+pub nowait fn min[T: ordered](a T, b T) T {
+	return if a < b { a } else { b }
+}
+
+pub nowait fn max[T: ordered](a T, b T) T {
+	return if a > b { a } else { b }
+}
+
+// the smallest element; none for an empty slice
+pub nowait fn min_of[T: ordered](xs []T) ?T {
+	if xs.len == 0 {
+		return none
+	}
+	mut m := xs[0]
+	for x in xs[1..] {
+		if x < m {
+			m = x
+		}
+	}
+	return m
+}
+
+pub nowait fn max_of[T: ordered](xs []T) ?T {
+	if xs.len == 0 {
+		return none
+	}
+	mut m := xs[0]
+	for x in xs[1..] {
+		if x > m {
+			m = x
+		}
+	}
+	return m
+}
+
+pub nowait fn sum[T: number](xs []T, mut t T) T {
+	for x in xs {
+		t += x
+	}
+	return t
+}
+
+pub nowait fn index_of[T: comparable](xs []T, x T) ?int {
+	for i, y in xs {
+		if y == x {
+			return i
+		}
+	}
+	return none
+}
+
+pub nowait fn contains[T: comparable](xs []T, x T) bool {
+	return index_of(xs, x) != none
+}
+
+// a new slice, last element first
+pub nowait fn reverse[T](xs []T) []T {
+	mut out := list[T]{}
+	mut i := xs.len
+	for i > 0 {
+		i--
+		out.push(xs[i])
+	}
+	return out.take()
+}
+
+// the elements, in order, without repeats (the first of each stays)
+pub nowait fn dedup[T: key](xs []T) []T {
+	mut seen := map[T]bool{}
+	mut out := list[T]{}
+	for x in xs {
+		if !seen.has(x) {
+			seen[x] = true
+			out.push(x)
+		}
+	}
+	return out.take()
+}
+
+pub fn map_to[T, U](xs []T, f fn(T) U) []U {
+	mut out := list[U]{}
+	for x in xs {
+		out.push(f(x))
+	}
+	return out.take()
+}
+
+pub fn filter[T](xs []T, pred fn(T) bool) []T {
+	mut out := list[T]{}
+	for x in xs {
+		if pred(x) {
+			out.push(x)
+		}
+	}
+	return out.take()
+}
+
+pub fn fold[T, A](xs []T, mut acc A, f fn(A, T) A) A {
+	for x in xs {
+		acc = f(acc, x)
+	}
+	return acc
+}
+
+// the index of the first element >= x in sorted xs (xs.len if none)
+pub nowait fn lower_bound[T: ordered](xs []T, x T) int {
+	mut lo := 0
+	mut hi := xs.len
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		if xs[mid] < x {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// ---- Set ----
+
+pub struct Set[T: key] {
+	m map[T]bool
+}
+
+pub nowait fn set_of[T: key](xs []T) Set[T] {
+	mut s := Set[T]{m: map[T]bool{}}
+	for x in xs {
+		s.m[x] = true
+	}
+	return s
+}
+
+pub nowait fn (mut s Set[T]) add(x T) {
+	s.m[x] = true
+}
+
+pub nowait fn (mut s Set[T]) remove(x T) {
+	s.m.remove(x)
+}
+
+pub nowait fn (s Set[T]) has(x T) bool {
+	return s.m.has(x)
+}
+
+pub nowait fn (s Set[T]) len() int {
+	return s.m.len
+}
+
+// the members, in the order they were added
+pub nowait fn (mut s Set[T]) items() []T {
+	return s.m.keys()
+}
+
+// ---- Heap: a priority queue ----
+
+pub struct Heap[T] {
+	items list[T] // items[..n] is the heap; slots past n are reused by push
+	n int
+	less fn(T, T) bool
+}
+
+// an empty heap; pop gives the least item by less first
+pub nowait fn heap_of[T](keep mut less fn(T, T) bool) Heap[T] {
+	return Heap[T]{items: list[T]{}, n: 0, less: less}
+}
+
+pub nowait fn (h &Heap[T]) len() int {
+	return h.n
+}
+
+// A pop doesn't shorten items (its slots are reused by the next push), so a
+// heap pushed and popped in turn stays the size of its largest.
+pub fn (mut h &Heap[T]) push(keep x T) {
+	if h.n < h.items.len {
+		h.items[h.n] = x
+	} else {
+		h.items.push(x)
+	}
+	mut i := h.n
+	h.n++
+	for i > 0 {
+		up := (i - 1) / 2
+		if !h.less(h.items[i], h.items[up]) {
+			break
+		}
+		t := h.items[i]
+		h.items[i] = h.items[up]
+		h.items[up] = t
+		i = up
+	}
+}
+
+pub nowait fn (h &Heap[T]) peek() ?T {
+	if h.n == 0 {
+		return none
+	}
+	return h.items[0]
+}
+
+pub fn (mut h &Heap[T]) pop() ?T {
+	if h.n == 0 {
+		return none
+	}
+	top := h.items[0]
+	h.n--
+	if h.n > 0 {
+		h.items[0] = h.items[h.n]
+		mut i := 0
+		for {
+			l := 2 * i + 1
+			r := l + 1
+			mut m := i
+			if l < h.n && h.less(h.items[l], h.items[m]) {
+				m = l
+			}
+			if r < h.n && h.less(h.items[r], h.items[m]) {
+				m = r
+			}
+			if m == i {
+				break
+			}
+			t := h.items[i]
+			h.items[i] = h.items[m]
+			h.items[m] = t
+			i = m
+		}
+	}
+	return top
+}
+
+test "min, max, and the extremes of a slice" {
+	assert_eq(min(3, -2), -2)
+	assert_eq(max("fig", "pear"), "pear")
+	assert_eq(min_of([4, 1, 9]) or { -1 }, 1)
+	assert_eq(max_of([4, 1, 9]) or { -1 }, 9)
+	assert(min_of([]int{}) == none)
+}
+
+test "reverse, dedup and contains" {
+	r := reverse([1, 2, 3])
+	assert_eq(r.len, 3)
+	assert_eq(r[0], 3)
+	mut d := dedup(["a", "b", "a", "c", "b"])
+	assert_eq(d.len, 3)
+	assert_eq(d[2], "c")
+	assert(contains(d, "b"))
+	assert(!contains(d, "z"))
+	assert_eq(index_of(d, "c") or { -1 }, 2)
+}
+
+test "a set" {
+	mut s := set_of(["x", "y"])
+	s.add("z")
+	s.remove("x")
+	assert_eq(s.len(), 2)
+	assert(s.has("z") && !s.has("x"))
+}
+
+fn int_less(a int, b int) bool {
+	return a < b
+}
+
+test "a heap pushed and popped in turn" {
+	mut h := heap_of(int_less)
+	for x in [5, 1, 4, 2, 3] {
+		h.push(x)
+	}
+	assert_eq(h.peek() or { -1 }, 1)
+	mut got := list[int]{}
+	for i in 0..1000 {
+		got.push(h.pop() or { -1 })
+		h.push(i + 10)
+	}
+	assert(got[0] == 1 && got[1] == 2 && got[4] == 5 && got[5] == 10)
+	assert_eq(h.len(), 5)
+	assert_eq(h.items.len, 5) // pops leave room that pushes reuse
+	for want in 1005..1010 {
+		assert_eq(h.pop() or { -1 }, want)
+	}
+	assert(h.pop() == none)
+}

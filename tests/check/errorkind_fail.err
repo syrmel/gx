@@ -1,0 +1,5 @@
+tests/check/errorkind_fail.gx:7:30: error: cannot interpolate Error (only numbers, bools, strings and ids) [E1228]
+tests/check/errorkind_fail.gx:11:19: error: cannot use Error as a string, a number, a bool or []u8 in argument to println [E1183]
+tests/check/errorkind_fail.gx:15:15: error: error takes a message (a string) or an Error, not ErrorKind [E1173]
+tests/check/errorkind_fail.gx:19:15: error: cannot use string as ErrorKind in argument to error [E1087]
+tests/check/errorkind_fail.gx:23:33: error: error's code must be an integer [E1174]

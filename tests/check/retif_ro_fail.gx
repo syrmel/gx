@@ -1,0 +1,29 @@
+// return if c { a } else { b } gives its branches on as they were given
+// (tests/dx/ret_if_ro), no more: the caller's result is read-only where an
+// argument is, and inside the function a branch is still read-only
+struct Node {
+	n int
+}
+
+fn pick(a &Node, b &Node) &Node {
+	return if a.n > b.n { a } else { b }
+}
+
+fn caller() {
+	x := &Node{n: 1}
+	y := &Node{n: 2}
+	mut p := pick(x, y)
+	p.n = 5
+}
+
+fn inside(a &Node, b &Node) &Node {
+	mut w := if a.n > b.n { a } else { b }
+	w.n = 5
+	return w
+}
+
+fn main() {
+	caller()
+	x := &Node{n: 1}
+	println(inside(x, x).n)
+}

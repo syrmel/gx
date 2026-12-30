@@ -1,0 +1,110 @@
+// channels: send copies in, recv copies out (into the receiver's arena);
+// close lets receivers drain what is left; unbuffered sends wait for the
+// receiver. send is ! and recv !?T (they fail when the task is cancelled:
+// cancel.gx); none from recv: closed and empty.
+
+struct Job {
+	id int
+	name string
+	tags []string
+}
+
+fn produce(out chan[Job], n int) {
+	for i in 0..n {
+		pool {
+			out.send(Job{id: i, name: "job ${i}", tags: ["t${i}", "x"]}) or { return } // the pool's strings are copied
+		}
+	}
+	out.close()
+}
+
+fn work(id int, jobs chan[Job], results chan[string]) {
+	for {
+		pool {
+			j := jobs.recv() or { break } or { break }
+			for _ in 0..j.id % 3 { // uneven jobs, deterministically (sleeping ms raced under load)
+				yield()
+			}
+			results.send("worker ${id} did ${j.name} [${j.tags.join(",")}]") or { break }
+		}
+	}
+}
+
+fn workers(jobs chan[Job], results chan[string]) {
+	taskgroup {
+		spawn work(1, jobs, results)
+		spawn work(2, jobs, results)
+	}
+	results.close()
+}
+
+fn ping(c chan[int], log chan[string]) {
+	for i in 0..3 {
+		log.send("sending ${i}") or { return }
+		c.send(i) or { return } // unbuffered: waits for the receiver
+		log.send("sent ${i}") or { return }
+	}
+	c.close()
+}
+
+fn pong(c chan[int], log chan[string]) {
+	for {
+		v := c.recv() or { break } or { break }
+		log.send("got ${v}") or { break }
+	}
+	log.close()
+}
+
+fn sum[T: number](mut c chan[T]) T {
+	mut s := T(0)
+	for {
+		v := c.recv() or { break } or { break }
+		s += v
+	}
+	return s
+}
+
+struct Pipe {
+	c chan[?string]
+}
+
+fn main() {
+	jobs := chan[Job](2)
+	results := chan[string](0)
+	taskgroup {
+		spawn produce(jobs, 6)
+		spawn workers(jobs, results)
+		for {
+			pool {
+				r := results.recv() or { break } or { break }
+				println(r)
+			}
+		}
+	}
+
+	c := chan[int](0)
+	log := chan[string](100)
+	taskgroup {
+		spawn ping(c, log)
+		spawn pong(c, log)
+	}
+	for {
+		line := log.recv() or { break } or { break }
+		println(line)
+	}
+
+	b := chan[f64](3)
+	b.send(1.5) or {}
+	b.send(2.5) or {}
+	println("buffered ${b.len}")
+	b.close()
+	println("sum ${sum(b)} left ${b.len}")
+	println("after close: ${(b.recv() or { none }) == none}")
+
+	mut p := Pipe{c: chan[?string](2)}
+	p.c.send("a") or {}
+	p.c.send(none) or {}
+	first := p.c.recv() or { none } or { none } // ??string: closed, or a none sent
+	second := p.c.recv() or { none } or { none }
+	println("${first or { "?" }} ${second == none}")
+}

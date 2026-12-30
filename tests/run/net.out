@@ -1,0 +1,7 @@
+0: echo: hello 0.0; echo: hello 0.1; to all
+0 write after close: write: connection closed
+1: echo: hello 1.0; echo: hello 1.1; to all
+1 write after close: write: connection closed
+2: echo: hello 2.0; echo: hello 2.1; to all
+2 write after close: write: connection closed
+accept: the listener is closed

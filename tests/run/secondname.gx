@@ -1,0 +1,37 @@
+// a second name of a slice can do what the first can (SPEC 9.9): through
+// ys, with or without mut on it, xs's elements are written; a mut on a
+// second name written through is kept, not warned of (pointers and lists too)
+struct P { n int }
+struct Buf { data []int }
+
+fn zero(mut xs []int) { xs[0] = 0 }
+
+fn main() {
+	mut xs := [3, 2, 1]
+	ys := xs
+	ys[0] = 9
+	println("${xs[0]}")
+	tail := xs[1..]
+	tail[0] = 8
+	println("${xs[1]}")
+	ys.sort()
+	println("${xs[0]} ${xs[1]} ${xs[2]}")
+	for mut y in ys {
+		y = y + 1
+	}
+	zero(ys)
+	println("${xs[0]} ${xs[1]} ${xs[2]}")
+	mut b := Buf{data: [1, 2]}
+	d := b.data
+	d[1] = 7
+	println("${b.data[1]}")
+	mut p := &P{n: 1}
+	mut q := p
+	q.n = 5
+	mut l := list[int]{1}
+	mut m := l
+	m.push(2)
+	mut zs := xs
+	zs[2] = 4
+	println("${p.n} ${l.len} ${xs[2]}")
+}

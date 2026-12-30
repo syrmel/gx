@@ -1,0 +1,29 @@
+// gxc -P: C smuggles the function's own local's address; returning it
+// panics (a caller's local may be returned, as id(p) does, not its own)
+C {
+	static void *smuggle(void *p) { return p; }
+}
+fn C.smuggle(p &void) &void
+
+struct N {
+	v int
+}
+
+fn id(p &N) &N {
+	return p
+}
+
+fn own(mut o &N) &N {
+	mut x := N{v: 1}
+	println("${id(&x).v}") // x's address taken in G: -P tracks it
+	mut q := id(o) // the caller's local: returned fine below, had C not swapped it
+	q = &N(C.smuggle(&x))
+	return q
+}
+
+fn main() {
+	mut n := N{v: 2}
+	println("${id(&n).v}")
+	println("${own(&n).v}")
+	println("not caught: returning a local")
+}

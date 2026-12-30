@@ -1,0 +1,22 @@
+// Function literals capture nothing: a literal can't use the locals or
+// parameters of the function around it.
+fn apply(f fn(int) int, x int) int {
+	return f(x)
+}
+
+fn scale(k int, xs []int) int {
+	base := 10
+	a := apply(fn(x int) int { return x * k }, 1)    // k is scale's
+	b := apply(fn(x int) int { return x + base }, 2) // base is scale's
+	c := apply(fn(x int) int { return x + undefined_thing }, 3)
+	return a + b + c
+}
+
+fn first[T](xs []T) T {
+	g := fn(x T) T { return x } // T is first's
+	return g(xs[0])
+}
+
+fn main() {
+	println("${scale(2, [1])} ${first([1])}")
+}

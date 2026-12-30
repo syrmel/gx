@@ -1,0 +1,1289 @@
+// regex: POSIX regular expressions, basic and extended, with GNU's additions.
+//
+//   import "lib/regex.gx"
+//   mut re := regex.compile("a(b|c)*d", regex.ERE)?    // !Regex; GNU's messages
+//   re.matches("xabcbd")                               // true
+//   m := re.find("xabcbd", 0) or { ... }               // ?Match{start, end}: the
+//                                                      // leftmost, longest match at or after 0
+//   regex.compile("\\(ab\\)*", regex.BRE | regex.ICASE)?
+//
+// ERE: . [] () * + ? {m,n} | ^ $ and the escapes below. BRE: the same with
+// \( \) \{ \} \| \+ \? for the operators; at the start of an expression or
+// group (or just after an anchor or \b, \<, ...) a * is a literal, so are \+
+// and \? there, and \{ is an error; ^ is an anchor only at the start of an expression
+// or group, $ only at the end.
+// Escapes: \w \W \s \S \b \B \< \> \` \' (GNU's). A bracket expression has
+// ranges, classes [:alpha:], and single-character [=c=] and [.c.]. ICASE
+// folds ASCII letters. Bytes, as in the C locale: . matches any one byte,
+// a newline included, and ^ and $ match only at the ends of the text
+// (the caller splits lines).
+// Not supported, and refused: back-references (\1). A repetition may not
+// make the program larger than MAX_INS instructions.
+//
+// A match is the leftmost one, and of those the longest, as POSIX says. The
+// matcher is a Thompson NFA run over the text (a Pike VM): time is the text
+// length times the program's size, however the pattern nests, and cost()
+// counts the steps. A Regex is numbers and lists of numbers, matches and
+// find allocate nothing (noalloc), so one Regex serves a loop that calls
+// them inside a pool per line.
+
+import "collections.gx"
+
+pub const ERE = 0   // extended syntax (the default)
+pub const BRE = 1   // basic syntax
+pub const ICASE = 2 // ASCII letters match in either case
+pub const WORD = 4  // a match must not touch a word byte on either side (grep -w)
+pub const LINE = 8  // a match must be the whole text (grep -x), and wins over WORD
+pub const MAX_INS = 100000
+const DUP_MAX = 32767
+
+// the program: three numbers an instruction, jumps relative to it
+const OP_CHAR = 0 // x: the byte
+const OP_ANY = 1
+const OP_SET = 2    // x: where the 256-byte table starts in sets
+const OP_SPLIT = 3  // continue at pc+x and at pc+y
+const OP_JMP = 4    // continue at pc+x
+const OP_BOL = 5    // at the start of the text
+const OP_EOL = 6    // at the end of the text
+const OP_WORDB = 7  // \b
+const OP_NWORDB = 8 // \B
+const OP_WSTART = 9 // \<
+const OP_WEND = 10  // \>
+const OP_NPW = 11   // no word byte before (WORD)
+const OP_NNW = 12   // no word byte after (WORD)
+const OP_MATCH = 13
+
+pub struct Match {
+	start int
+	end int
+}
+
+pub struct Regex {
+	prog list[int]
+	sets list[u8]
+	n int         // instructions
+	lpc list[int] // two thread lists (pc), n+1 each, and their start positions
+	lst list[int]
+	gen list[int]   // per instruction: the step it was last added in
+	stack list[int] // for following jumps without recursion
+	base int        // gen's numbering moves on a whole text's length each search
+	steps int       // threads stepped, over the Regex's life
+	ms int          // the last search's match
+	me int
+	first list[u8]  // per byte: can a match begin with it (assertions taken as true)
+	skip bool       // no match is empty, so first can be used to skip ahead
+	warns list[int] // what compiling warned of: kind, byte, kind, byte ...
+}
+
+struct Parser {
+	pat string
+	i int
+	ere bool
+	icase bool
+	sets list[u8]
+	keep_first bool // BRE: after a leading ^, a * is still literal (a second ^ is not an anchor)
+	warns list[int] // see Regex.warns
+}
+
+// ---- parsing: each piece gives its instructions ----
+
+fn ins(op int, x int, y int) []int {
+	return [op, x, y]
+}
+
+fn (p &Parser) at_alt() bool {
+	if p.i >= p.pat.len {
+		return false
+	}
+	if p.ere {
+		return p.pat[p.i] == '|'
+	}
+	return p.pat[p.i] == '\\' && p.i + 1 < p.pat.len && p.pat[p.i + 1] == '|'
+}
+
+fn (p &Parser) at_close() bool {
+	if p.i >= p.pat.len {
+		return false
+	}
+	if p.ere {
+		return p.pat[p.i] == ')'
+	}
+	return p.pat[p.i] == '\\' && p.i + 1 < p.pat.len && p.pat[p.i + 1] == ')'
+}
+
+// what GNU grep warns of, for Regex.warnings: kind 1, a stray backslash before
+// the byte; kind 2, a repetition operator with nothing before it
+fn (mut p &Parser) warn(kind int, c u8) {
+	p.warns.push(kind)
+	p.warns.push(int(c))
+}
+
+// whether \c, outside a bracket, means nothing special (and so is warned of
+// as stray): GNU's own list, the escapes it knows and the operators
+fn quiet_escape(c u8, ext bool) bool {
+	known := if ext { "$'()*+-.<>?BSW[\\]^`bsw{|}" } else { "$'*-.<>BSW[\\]^`bsw|}" }
+	return collections.contains(known.bytes(), c)
+}
+
+// ERE: whether a valid interval starts at p.i, at a {: {m} {m,} {,n} {m,n} {,}
+fn (p &Parser) interval_ahead() bool {
+	mut j := p.i + 1
+	mut digits := 0
+	for j < p.pat.len && p.pat[j] >= '0' && p.pat[j] <= '9' {
+		j++
+		digits++
+	}
+	mut comma := false
+	if j < p.pat.len && p.pat[j] == ',' {
+		comma = true
+		j++
+		for j < p.pat.len && p.pat[j] >= '0' && p.pat[j] <= '9' {
+			j++
+			digits++
+		}
+	}
+	return j < p.pat.len && p.pat[j] == '}' && (digits > 0 || comma)
+}
+
+fn (p &Parser) op_len() int {
+	return if p.ere { 1 } else { 2 }
+}
+
+// instructions: the pattern may not grow the program past MAX_INS
+fn check_size(ints int) ! {
+	if ints > MAX_INS * 3 {
+		return error(ErrorKind.Invalid, "Regular expression too big")
+	}
+}
+
+// branches joined by |
+fn (mut p &Parser) alt(depth int) ![]int {
+	mut all := list[int]{}
+	mut lens := list[int]{}
+	for {
+		code := p.concat(depth)?
+		all.extend(code)
+		lens.push(code.len)
+		if p.at_alt() {
+			p.i += p.op_len()
+			continue
+		}
+		break
+	}
+	return join(all, lens)
+}
+
+// branches (their code one after the other in all, lens long each) as one
+// alternation: a SPLIT before each but the last, a JMP to the end after it
+fn join(all list[int], lens list[int]) ![]int {
+	if lens.len == 1 {
+		return all.clone()
+	}
+	mut total := 0
+	for k, l in lens {
+		total += l
+		if k + 1 < lens.len {
+			total += 6 // a SPLIT before the branch, a JMP after it
+		}
+	}
+	check_size(total)?
+	mut out := list[int]{}
+	mut from := 0
+	for k, l in lens {
+		if k + 1 < lens.len {
+			out.extend(ins(OP_SPLIT, 1, l / 3 + 2))
+			out.extend(all[from..from + l])
+			out.extend(ins(OP_JMP, total / 3 - out.len / 3, 0))
+		} else {
+			out.extend(all[from..from + l])
+		}
+		from += l
+	}
+	return out.take()
+}
+
+// pieces one after the other, up to | or the end of the group
+fn (mut p &Parser) concat(depth int) ![]int {
+	mut out := list[int]{}
+	mut first := true         // the start of a branch: BRE's ^ is an anchor and * a literal
+	mut after_anchor := false // BRE: just after that ^, a * is a literal too
+	for p.i < p.pat.len {
+		if p.at_alt() {
+			break
+		}
+		if p.at_close() {
+			if depth > 0 {
+				break
+			}
+			if !p.ere {
+				return error(ErrorKind.Invalid, "Unmatched ) or \\)")
+			}
+		}
+		start := p.i
+		mut atom := p.atom(first, after_anchor, depth)?
+		first = false
+		after_anchor = p.keep_first
+		if p.keep_first {
+			p.keep_first = false
+			out.extend(atom)
+			continue
+		}
+		if p.ere && p.pat[start] == '^' && p.i < p.pat.len && atom.len == 3 && atom[0] == OP_BOL {
+			c := p.pat[p.i]
+			if c == '*' || c == '+' || c == '?' || c == '{' && p.interval_ahead() {
+				p.warn(2, c) // GNU: a repetition just after ^ is "at start of expression"
+			}
+		}
+		piece := p.postfix(atom)?
+		check_size(out.len + piece.len)?
+		out.extend(piece)
+	}
+	return out.take()
+}
+
+fn word_byte(c u8) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+fn (mut p &Parser) set_of(mut m list[u8]) []int {
+	off := p.sets.len
+	p.sets.extend(m)
+	return ins(OP_SET, off, 0)
+}
+
+// a literal byte, in both cases under ICASE
+fn (mut p &Parser) literal(c u8) []int {
+	if p.icase && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+		mut m := list([]u8.zero(256))
+		m[c] = 1
+		m[c ^ 0x20] = 1
+		return p.set_of(m)
+	}
+	return ins(OP_CHAR, int(c), 0)
+}
+
+fn (mut p &Parser) atom(first bool, after_anchor bool, depth int) ![]int {
+	c := p.pat[p.i]
+	if p.ere {
+		if c == '(' {
+			p.i++
+			code := p.alt(depth + 1)?
+			if !p.at_close() {
+				return error(ErrorKind.Invalid, "Unmatched ( or \\(")
+			}
+			p.i++
+			return code
+		}
+		if c == '*' || c == '+' || c == '?' { // nothing to repeat: GNU ignores it, and warns
+			p.warn(2, c)
+			p.i++
+			return []int{}
+		}
+		if c == '{' {
+			if p.interval_ahead() {
+				p.warn(2, c)
+				p.i++
+				return p.interval([]int{})
+			}
+			p.i++
+			return p.literal('{') // not an interval: a brace
+		}
+		if c == '^' {
+			p.i++
+			return ins(OP_BOL, 0, 0)
+		}
+		if c == '$' {
+			p.i++
+			return ins(OP_EOL, 0, 0)
+		}
+	} else {
+		if c == '\\' && p.i + 1 < p.pat.len {
+			d := p.pat[p.i + 1]
+			if d == '(' {
+				p.i += 2
+				code := p.alt(depth + 1)?
+				if !p.at_close() {
+					return error(ErrorKind.Invalid, "Unmatched ( or \\(")
+				}
+				p.i += 2
+				return code
+			}
+			if d == '{' || d == '+' || d == '?' { // nothing to repeat: literal, and GNU warns
+				p.warn(1, d)
+				p.i += 2
+				return p.literal(d)
+			}
+		}
+		if c == '*' && (first || after_anchor) {
+			p.i++
+			return p.literal('*')
+		}
+		if c == '^' && first {
+			p.i++
+			p.keep_first = true
+			return ins(OP_BOL, 0, 0)
+		}
+		if c == '$' {
+			end := p.i + 1 == p.pat.len
+			if end || p.pat[p.i + 1] == '\\' && p.i + 2 < p.pat.len && (p.pat[p.i + 2] == ')' || p.pat[p.i + 2] == '|') {
+				p.i++
+				return ins(OP_EOL, 0, 0)
+			}
+		}
+	}
+	if c == '.' {
+		p.i++
+		return ins(OP_ANY, 0, 0)
+	}
+	if c == '[' {
+		return p.bracket()
+	}
+	if c == '\\' {
+		return p.escape()
+	}
+	p.i++
+	return p.literal(c)
+}
+
+// \w \W \s \S \b \B \< \> \` \' and escaped literals; at p.i, the backslash
+fn (mut p &Parser) escape() ![]int {
+	if p.i + 1 >= p.pat.len {
+		return error(ErrorKind.Invalid, "Trailing backslash")
+	}
+	c := p.pat[p.i + 1]
+	p.i += 2
+	if c >= '1' && c <= '9' {
+		return error(ErrorKind.Invalid, "Invalid back reference")
+	}
+	if c == 'w' || c == 'W' || c == 's' || c == 'S' {
+		mut m := list([]u8.zero(256))
+		for b in 0..256 {
+			inside := if c == 'w' || c == 'W' { word_byte(u8(b)) } else { in_class("space", u8(b)) }
+			if inside == (c == 'w' || c == 's') {
+				m[b] = 1
+			}
+		}
+		return p.set_of(m)
+	}
+	if c == 'b' {
+		p.keep_first = !p.ere // BRE: a * after a word assertion is a literal
+		return ins(OP_WORDB, 0, 0)
+	}
+	if c == 'B' {
+		p.keep_first = !p.ere // BRE: a * after a word assertion is a literal
+		return ins(OP_NWORDB, 0, 0)
+	}
+	if c == '<' {
+		p.keep_first = !p.ere // BRE: a * after a word assertion is a literal
+		return ins(OP_WSTART, 0, 0)
+	}
+	if c == '>' {
+		p.keep_first = !p.ere // BRE: a * after a word assertion is a literal
+		return ins(OP_WEND, 0, 0)
+	}
+	if c == '`' {
+		return ins(OP_BOL, 0, 0)
+	}
+	if c == '\'' {
+		return ins(OP_EOL, 0, 0)
+	}
+	if !quiet_escape(c, p.ere) {
+		p.warn(1, c)
+	}
+	return p.literal(c)
+}
+
+fn in_class(name string, c u8) bool {
+	return match name {
+		"alpha" { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+		"digit" { c >= '0' && c <= '9' }
+		"alnum" { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }
+		"upper" { c >= 'A' && c <= 'Z' }
+		"lower" { c >= 'a' && c <= 'z' }
+		"space" { c == ' ' || c >= 9 && c <= 13 }
+		"blank" { c == ' ' || c == 9 }
+		"punct" { c > 32 && c < 127 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') }
+		"print" { c >= 32 && c < 127 }
+		"graph" { c > 32 && c < 127 }
+		"cntrl" { c < 32 || c == 127 }
+		"xdigit" { c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+		else { false }
+	}
+}
+
+fn valid_class(name string) bool {
+	return name == "alpha" || name == "digit" || name == "alnum" || name == "upper" || name == "lower" ||
+		name == "space" || name == "blank" || name == "punct" || name == "print" || name == "graph" ||
+		name == "cntrl" || name == "xdigit"
+}
+
+// One item of a bracket expression, at p.i: a byte (0 to 255), or -1 when it
+// was a class, which is added to m.
+fn (mut p &Parser) bracket_item(mut m list[u8]) !int {
+	c := p.pat[p.i]
+	if c == '[' && p.i + 1 < p.pat.len && (p.pat[p.i + 1] == ':' || p.pat[p.i + 1] == '=' || p.pat[p.i + 1] == '.') {
+		kind := p.pat[p.i + 1]
+		mut end := -1
+		for k in p.i + 2..p.pat.len - 1 {
+			if p.pat[k] == kind && p.pat[k + 1] == ']' {
+				end = k
+				break
+			}
+		}
+		if end < 0 {
+			return error(ErrorKind.Invalid, "Unmatched [, [^, [:, [., or [=")
+		}
+		name := p.pat[p.i + 2..end]
+		p.i = end + 2
+		if kind == ':' {
+			if !valid_class(name) {
+				return error(ErrorKind.Invalid, "Invalid character class name")
+			}
+			for b in 0..256 {
+				if in_class(name, u8(b)) {
+					m[b] = 1
+				}
+			}
+			return -1
+		}
+		if name.len != 1 {
+			return error(ErrorKind.Invalid, "Invalid collation character")
+		}
+		return int(name[0])
+	}
+	p.i++
+	return int(c)
+}
+
+// [...], at p.i
+fn (mut p &Parser) bracket() ![]int {
+	p.i++
+	mut m := list([]u8.zero(256))
+	mut neg := false
+	if p.i < p.pat.len && p.pat[p.i] == '^' {
+		neg = true
+		p.i++
+	}
+	mut first := true
+	for {
+		if p.i >= p.pat.len {
+			if first { // GNU says so when nothing at all follows the [ or [^
+				return error(ErrorKind.Invalid, "Invalid regular expression")
+			}
+			return error(ErrorKind.Invalid, "Unmatched [, [^, [:, [., or [=")
+		}
+		if p.pat[p.i] == ']' && !first {
+			p.i++
+			break
+		}
+		first = false
+		lo := p.bracket_item(m)?
+		if lo < 0 { // a class can't start a range
+			if p.i + 1 < p.pat.len && p.pat[p.i] == '-' && p.pat[p.i + 1] != ']' {
+				return error(ErrorKind.Invalid, "Invalid range end")
+			}
+			continue
+		}
+		if p.i + 1 < p.pat.len && p.pat[p.i] == '-' && p.pat[p.i + 1] != ']' {
+			p.i++
+			hi := p.bracket_item(m)?
+			if hi < lo {
+				return error(ErrorKind.Invalid, "Invalid range end")
+			}
+			for b in lo..hi + 1 {
+				m[b] = 1
+			}
+		} else {
+			m[lo] = 1
+		}
+	}
+	if p.icase {
+		for b in 'a'..'z' + 1 {
+			if m[b] != 0 || m[b ^ 0x20] != 0 {
+				m[b] = 1
+				m[b ^ 0x20] = 1
+			}
+		}
+	}
+	if neg {
+		for b in 0..256 {
+			m[b] = 1 - m[b]
+		}
+	}
+	return p.set_of(m)
+}
+
+// repetition operators after an atom
+fn (mut p &Parser) postfix(mut atom []int) ![]int {
+	mut cur := atom
+	for p.i < p.pat.len {
+		c := p.pat[p.i]
+		mut kind := 0 // 1 *, 2 +, 3 ?, 4 {m,n}
+		if c == '*' {
+			kind = 1
+			p.i++
+		} else if p.ere && c == '+' {
+			kind = 2
+			p.i++
+		} else if p.ere && c == '?' {
+			kind = 3
+			p.i++
+		} else if p.ere && c == '{' && p.interval_ahead() {
+			kind = 4
+			p.i++
+		} else if !p.ere && c == '\\' && p.i + 1 < p.pat.len {
+			d := p.pat[p.i + 1]
+			if d == '+' {
+				kind = 2
+			} else if d == '?' {
+				kind = 3
+			} else if d == '{' {
+				kind = 4
+			}
+			if kind > 0 {
+				p.i += 2
+			}
+		}
+		if kind == 0 {
+			break
+		}
+		cur = match kind {
+			1 { repeat(cur, 0, -1)? }
+			2 { repeat(cur, 1, -1)? }
+			3 { repeat(cur, 0, 1)? }
+			else { p.interval(cur)? }
+		}
+	}
+	return cur
+}
+
+// the count in {m}, {m,} or {m,n}, just after the opening
+fn (mut p &Parser) number() !int {
+	mut n := -1
+	for p.i < p.pat.len && p.pat[p.i] >= '0' && p.pat[p.i] <= '9' {
+		if n < 0 {
+			n = 0
+		}
+		n = n * 10 + int(p.pat[p.i] - '0')
+		if n > DUP_MAX {
+			return error(ErrorKind.Invalid, "Regular expression too big")
+		}
+		p.i++
+	}
+	return n
+}
+
+fn (mut p &Parser) interval(atom []int) ![]int {
+	mut lo := p.number()?
+	if lo < 0 {
+		if p.i >= p.pat.len || p.pat[p.i] != ',' {
+			return error(ErrorKind.Invalid, "Invalid content of \\{\\}")
+		}
+		lo = 0 // {,n} is {0,n}, as GNU reads it
+	}
+	mut hi := lo
+	if p.i < p.pat.len && p.pat[p.i] == ',' {
+		p.i++
+		hi = p.number()?
+	}
+	// the close: } for ERE, \} for BRE
+	if p.ere {
+		if p.i >= p.pat.len || p.pat[p.i] != '}' {
+			return error(ErrorKind.Invalid, if p.i >= p.pat.len { "Unmatched \\{" } else { "Invalid content of \\{\\}" })
+		}
+		p.i++
+	} else {
+		if p.i + 1 >= p.pat.len || p.pat[p.i] != '\\' || p.pat[p.i + 1] != '}' {
+			return error(ErrorKind.Invalid, if p.i >= p.pat.len { "Unmatched \\{" } else { "Invalid content of \\{\\}" })
+		}
+		p.i += 2
+	}
+	if hi >= 0 && hi < lo {
+		return error(ErrorKind.Invalid, "Invalid content of \\{\\}")
+	}
+	return repeat(atom, lo, hi)
+}
+
+// atom repeated lo times and up to hi (-1: without end)
+fn repeat(atom []int, lo int, hi int) ![]int {
+	m := atom.len / 3
+	if hi == 0 {
+		return []int{}
+	}
+	copies := if lo > 1 { lo } else { 1 }
+	extra := if hi < 0 { 2 } else { hi - lo }
+	check_size(atom.len * (copies + extra) + 6)?
+	mut out := list[int]{}
+	if hi < 0 {
+		if lo == 0 { // x*
+			out.extend(ins(OP_SPLIT, 1, m + 2))
+			out.extend(atom)
+			out.extend(ins(OP_JMP, -(m + 1), 0))
+			return out.take()
+		}
+		for k in 0..lo { // lo - 1 copies, then x+
+			out.extend(atom)
+			if k + 1 == lo {
+				out.extend(ins(OP_SPLIT, -m, 1))
+			}
+		}
+		return out.take()
+	}
+	for k in 0..lo {
+		out.extend(atom)
+	}
+	opt := hi - lo
+	for j in 0..opt { // x? nested: each skips to the end of them all
+		out.extend(ins(OP_SPLIT, 1, (opt - j) * (m + 1)))
+		out.extend(atom)
+	}
+	return out.take()
+}
+
+// ---- compiling ----
+
+// Fills first with the bytes a match can begin with: those the instructions
+// reachable from the start by jumps and assertions (all taken as true) can
+// consume. False if a match can be empty, when any position can start one.
+fn first_bytes(prog list[int], sets list[u8], n int, mut first list[u8]) bool {
+	mut seen := list([]u8.zero(n))
+	mut stack := list[int]{}
+	stack.push(0)
+	for stack.len > 0 {
+		pc := stack.pop() or { break }
+		if seen[pc] != 0 {
+			continue
+		}
+		seen[pc] = 1
+		op := prog[pc * 3]
+		if op == OP_SPLIT {
+			stack.push(pc + prog[pc * 3 + 1])
+			stack.push(pc + prog[pc * 3 + 2])
+		} else if op == OP_JMP {
+			stack.push(pc + prog[pc * 3 + 1])
+		} else if op >= OP_BOL && op <= OP_NNW {
+			stack.push(pc + 1)
+		} else if op == OP_MATCH {
+			return false
+		} else if op == OP_CHAR {
+			first[prog[pc * 3 + 1]] = 1
+		} else if op == OP_ANY {
+			for b in 0..256 {
+				first[b] = 1
+			}
+		} else {
+			for b in 0..256 {
+				if sets[prog[pc * 3 + 1] + b] != 0 {
+					first[b] = 1
+				}
+			}
+		}
+	}
+	return true
+}
+
+// A Regex of a finished program.
+fn build(keep mut prog list[int], keep mut sets list[u8], keep mut warns list[int]) Regex {
+	n := prog.len / 3
+	mut first := list([]u8.zero(256))
+	skip := first_bytes(prog, sets, n, first)
+	return Regex{prog: prog, sets: sets, n: n, lpc: list([]int.zero(2 * (n + 1))), lst: list([]int.zero(2 * (n + 1))), gen: list([]int.zero(n)), stack: list([]int.zero(2 * n + 2)), base: 1, steps: 0, ms: -1, me: -1, first: first, skip: skip, warns: warns}
+}
+
+// body as WORD or LINE ask: between assertions that no word byte touches the
+// match, or that it is the whole text
+fn wrap(body []int, flags int) []int {
+	if flags & (WORD | LINE) == 0 {
+		return body
+	}
+	mut out := list[int]{}
+	out.extend(if flags & LINE != 0 { ins(OP_BOL, 0, 0) } else { ins(OP_NPW, 0, 0) })
+	out.extend(body)
+	out.extend(if flags & LINE != 0 { ins(OP_EOL, 0, 0) } else { ins(OP_NNW, 0, 0) })
+	return out.take()
+}
+
+// The program for pat. flags: ERE (0) or BRE, with ICASE, WORD and LINE. The
+// errors are GNU's messages ("Unmatched ( or \(", "Invalid range end", ...).
+pub fn compile(pat string, flags int) !Regex {
+	return compile_many([pat], flags)
+}
+
+// One program for several patterns, a match of any of them (grep -e A -e B),
+// each parsed on its own, so an error is that pattern's and a \| or an
+// unclosed group can't run into the next. No patterns match nothing.
+pub fn compile_many(pats []string, flags int) !Regex {
+	mut prog := list[int]{}
+	mut sets := list[u8]{}
+	mut warns := list[int]{}
+	pool {
+		mut all := list[int]{}
+		mut lens := list[int]{}
+		for pat in pats {
+			mut p := Parser{pat: pat, i: 0, ere: flags & BRE == 0, icase: flags & ICASE != 0, sets: sets, keep_first: false, warns: warns}
+			code := p.alt(0)?
+			all.extend(code)
+			lens.push(code.len)
+		}
+		if pats.len == 0 { // a set no byte is in
+			off := sets.len
+			sets.extend(list([]u8.zero(256)))
+			all.extend(ins(OP_SET, off, 0))
+			lens.push(3)
+		}
+		body := join(all, lens)?
+		check_size(body.len)?
+		prog.extend(wrap(body, flags))
+		prog.extend(ins(OP_MATCH, 0, 0))
+	}
+	return build(prog, sets, warns)
+}
+
+// One program for several fixed strings (grep -F): every byte is itself.
+pub fn compile_fixed(pats []string, flags int) !Regex {
+	mut prog := list[int]{}
+	mut sets := list[u8]{}
+	mut warns := list[int]{}
+	pool {
+		mut p := Parser{pat: "", i: 0, ere: true, icase: flags & ICASE != 0, sets: sets, keep_first: false, warns: warns}
+		mut all := list[int]{}
+		mut lens := list[int]{}
+		for pat in pats {
+			mut code := list[int]{}
+			for c in pat {
+				code.extend(p.literal(c))
+			}
+			check_size(code.len)?
+			all.extend(code)
+			lens.push(code.len)
+		}
+		if pats.len == 0 {
+			off := sets.len
+			sets.extend(list([]u8.zero(256)))
+			all.extend(ins(OP_SET, off, 0))
+			lens.push(3)
+		}
+		body := join(all, lens)?
+		check_size(body.len)?
+		prog.extend(wrap(body, flags))
+		prog.extend(ins(OP_MATCH, 0, 0))
+	}
+	return build(prog, sets, warns)
+}
+
+// ---- matching ----
+
+// whether the assertion op holds at position pos of s
+noalloc fn holds(op int, s string, pos int) bool {
+	if op == OP_BOL {
+		return pos == 0
+	}
+	if op == OP_EOL {
+		return pos == s.len
+	}
+	prev := pos > 0 && word_byte(s[pos - 1])
+	next := pos < s.len && word_byte(s[pos])
+	if op == OP_WORDB {
+		return prev != next
+	}
+	if op == OP_NWORDB {
+		return prev == next
+	}
+	if op == OP_WSTART {
+		return !prev && next
+	}
+	if op == OP_NPW {
+		return !prev
+	}
+	if op == OP_NNW {
+		return !next
+	}
+	return prev && !next
+}
+
+// Adds the threads reached from pc0 at position pos, following jumps and
+// the assertions that hold, to the list at off (cnt long, as step id's): one
+// thread per instruction, the first to arrive, which has the earliest start.
+noalloc fn (mut re &Regex) add(off int, cnt int, pc0 int, st int, pos int, id int, s string) int {
+	mut c := cnt
+	mut sp := 1
+	re.stack[0] = pc0
+	for sp > 0 {
+		sp--
+		pc := re.stack[sp]
+		if re.gen[pc] == id {
+			continue
+		}
+		re.gen[pc] = id
+		op := re.prog[pc * 3]
+		if op == OP_SPLIT {
+			re.stack[sp] = pc + re.prog[pc * 3 + 1]
+			re.stack[sp + 1] = pc + re.prog[pc * 3 + 2]
+			sp += 2
+		} else if op == OP_JMP {
+			re.stack[sp] = pc + re.prog[pc * 3 + 1]
+			sp++
+		} else if op >= OP_BOL && op <= OP_NNW {
+			if holds(op, s, pos) {
+				re.stack[sp] = pc + 1
+				sp++
+			}
+		} else {
+			re.lpc[off + c] = pc
+			re.lst[off + c] = st
+			c++
+		}
+	}
+	return c
+}
+
+// One pass over s from from: every thread advances a byte at a time; a new
+// one starts at each position until some thread has matched. Threads are in
+// order of start, so the first to reach an instruction has the earliest
+// start and the others are dropped. After a match, threads that began
+// later are dropped; the earlier ones may still match, and win; the same
+// start goes on to its longest end. any: stop at the first match found.
+noalloc fn (mut re &Regex) run(s string, from int, any bool) bool {
+	n := s.len
+	base := re.base
+	re.base += n + 3
+	mut cn := 0
+	mut c_off := 0
+	mut n_off := re.n + 1
+	mut best_s := -1
+	mut best_e := -1
+	mut i := from
+	for i <= n {
+		if best_s < 0 && cn == 0 && re.skip { // nothing alive: on to a byte a match can begin with
+			for i < n && re.first[int(s[i])] == 0 {
+				i++
+			}
+			if i >= n {
+				break
+			}
+		}
+		id := base + i
+		if best_s < 0 {
+			cn = re.add(c_off, cn, 0, i, i, id, s)
+		}
+		if cn == 0 && best_s >= 0 {
+			break
+		}
+		mut nn := 0
+		for k in 0..cn {
+			pc := re.lpc[c_off + k]
+			st := re.lst[c_off + k]
+			if best_s >= 0 && st > best_s {
+				continue
+			}
+			re.steps++
+			op := re.prog[pc * 3]
+			if op == OP_MATCH {
+				if best_s < 0 || st < best_s || st == best_s && i > best_e {
+					best_s = st
+					best_e = i
+				}
+				if any {
+					re.ms = st
+					re.me = i
+					return true
+				}
+				continue
+			}
+			if i < n {
+				c := int(s[i])
+				ok := if op == OP_CHAR {
+					re.prog[pc * 3 + 1] == c
+				} else if op == OP_ANY {
+					true
+				} else {
+					re.sets[re.prog[pc * 3 + 1] + c] != 0
+				}
+				if ok {
+					nn = re.add(n_off, nn, pc + 1, st, i + 1, id + 1, s)
+				}
+			}
+		}
+		t := c_off
+		c_off = n_off
+		n_off = t
+		cn = nn
+		i++
+	}
+	if best_s < 0 {
+		return false
+	}
+	re.ms = best_s
+	re.me = best_e
+	return true
+}
+
+// The leftmost match at or after from, and the longest of those that start
+// there; none if there is no match (or from is outside s). ^ matches only
+// at 0 of s, whatever from is.
+pub noalloc fn (mut re &Regex) find(s string, from int) ?Match {
+	if from < 0 || from > s.len {
+		return none
+	}
+	if !re.run(s, from, false) {
+		return none
+	}
+	return Match{start: re.ms, end: re.me}
+}
+
+// Whether any match exists: stops at the first.
+pub noalloc fn (mut re &Regex) matches(s string) bool {
+	return re.run(s, 0, true)
+}
+
+// What compiling warned of, as GNU grep words it (the text after "warning: "):
+// "stray \\ before a" for a backslash before a byte with no meaning, "* at start
+// of expression" for an operator with nothing to repeat (ignored, as GNU does).
+pub fn (re &Regex) warnings() []string {
+	mut out := list[string]{}
+	mut i := 0
+	for i + 1 < re.warns.len {
+		kind := re.warns[i]
+		c := u8(re.warns[i + 1])
+		if kind == 1 {
+			out.push(if c == ' ' || c >= 9 && c <= 13 { "stray \\ before white space" } else { "stray \\ before ${string([c])}" })
+		} else {
+			out.push(if c == '{' { "{...} at start of expression" } else { "${string([c])} at start of expression" })
+		}
+		i += 2
+	}
+	return out.take()
+}
+
+// Threads stepped so far, over this Regex's life: the cost, in a number that
+// doesn't depend on the machine.
+pub fn (re &Regex) cost() int {
+	return re.steps
+}
+
+// ---- tests ----
+
+// "start-end", "none", or "error: message"
+fn span(pat string, flags int, s string) string {
+	mut re := compile(pat, flags) or { return "error: ${err.msg}" }
+	m := re.find(s, 0) or { return "none" }
+	return "${m.start}-${m.end}"
+}
+
+fn ere(pat string, s string) string {
+	return span(pat, ERE, s)
+}
+
+fn bre(pat string, s string) string {
+	return span(pat, BRE, s)
+}
+
+test "literals, any byte, and where the leftmost match is" {
+	assert_eq(ere("abc", "xxabcxx"), "2-5")
+	assert_eq(ere("abc", "ab"), "none")
+	assert_eq(ere("a.c", "a\nc abc"), "0-3")
+	assert_eq(ere("a.c", "a\nc"), "0-3")
+	assert_eq(ere("", "abc"), "0-0")
+	assert_eq(ere("b", "abcb"), "1-2")
+}
+
+test "alternation and grouping, the longest of the leftmost" {
+	assert_eq(ere("a|ab", "xab"), "1-3")
+	assert_eq(ere("ab|a", "xab"), "1-3")
+	assert_eq(ere("(a|ab)(c|bcd)(d*)", "abcd"), "0-4")
+	assert_eq(ere("a(b|c)*d", "xabcbd"), "1-6")
+	assert_eq(ere("(ab|cd)+", "abcdabx"), "0-6")
+	assert_eq(ere("a|", "b"), "0-0")
+	assert_eq(ere("()", "b"), "0-0")
+	assert_eq(ere("x|y|z", "aaz"), "2-3")
+}
+
+test "repetition: * + ? and counts" {
+	assert_eq(ere("a*", "aaab"), "0-3")
+	assert_eq(ere("a*", "baaa"), "0-0")
+	assert_eq(ere("a+", "baaa"), "1-4")
+	assert_eq(ere("ab?c", "xacx abc"), "1-3")
+	assert_eq(ere("a{2}", "aaaa"), "0-2")
+	assert_eq(ere("a{2,}", "aaaa"), "0-4")
+	assert_eq(ere("a{2,3}", "aaaa"), "0-3")
+	assert_eq(ere("a{0}b", "ab"), "1-2")
+	assert_eq(ere("a{0,1}b", "aab"), "1-3")
+	assert_eq(ere("(ab){2}", "ababab"), "0-4")
+	assert_eq(ere("a{,2}", "aaa"), "0-2")
+	assert_eq(ere("a{,}", "aaa"), "0-3")
+	assert_eq(bre("a\\{,2\\}", "aaa"), "0-2")
+	assert_eq(ere("a**", "aa"), "0-2")
+	assert_eq(ere("(a*)*b", "aaab"), "0-4")
+	assert_eq(ere("(a|aa)+$", "aaaaa"), "0-5")
+}
+
+test "anchors" {
+	assert_eq(ere("^a", "ba"), "none")
+	assert_eq(ere("a$", "ab"), "none")
+	assert_eq(ere("^$", ""), "0-0")
+	assert_eq(ere("^abc$", "abc"), "0-3")
+	assert_eq(ere("a^b", "a^b"), "none")
+}
+
+test "bracket expressions" {
+	assert_eq(ere("[abc]+", "xxbcax"), "2-5")
+	assert_eq(ere("[^abc]+", "abxyc"), "2-4")
+	assert_eq(ere("[a-c]+", "zzabc"), "2-5")
+	assert_eq(ere("[]a]+", "x]a]"), "1-4")
+	assert_eq(ere("[^]a]+", "]ab]"), "2-3")
+	assert_eq(ere("[a-]+", "x-a-"), "1-4")
+	assert_eq(ere("[[:digit:]]+", "ab123c"), "2-5")
+	assert_eq(ere("[[:alpha:][:digit:]_]+", "--ab_9--"), "2-6")
+	assert_eq(ere("[[:upper:]]", "abC"), "2-3")
+	assert_eq(ere("[[.a.]]", "ba"), "1-2")
+	assert_eq(ere("[[=a=]]", "ba"), "1-2")
+	assert_eq(ere("[.]", "a.b"), "1-2")
+	assert_eq(ere("[\\]", "a\\b"), "1-2")
+	assert_eq(ere("[^a]", "\n"), "0-1")
+}
+
+test "escapes and GNU's word assertions" {
+	assert_eq(ere("a\\.b", "axb a.b"), "4-7")
+	assert_eq(ere("\\w+", "--ab_1--"), "2-6")
+	assert_eq(ere("\\W+", "ab--cd"), "2-4")
+	assert_eq(ere("\\s+", "a \t b"), "1-4")
+	assert_eq(ere("\\S+", "  ab  "), "2-4")
+	assert_eq(ere("\\bab\\b", "cab ab"), "4-6")
+	assert_eq(ere("\\Bb", "ab b"), "1-2")
+	assert_eq(ere("\\<ab", "cab ab"), "4-6")
+	assert_eq(ere("ab\\>", "abc ab"), "4-6")
+	assert_eq(ere("\\`a", "ba"), "none")
+	assert_eq(ere("a\\'", "ab"), "none")
+	assert_eq(ere("a\\{", "a{"), "0-2")
+}
+
+test "basic syntax" {
+	assert_eq(bre("a\\(b\\|c\\)*d", "xabcbd"), "1-6")
+	assert_eq(bre("a+", "a+"), "0-2")
+	assert_eq(bre("a\\+", "aaa"), "0-3")
+	assert_eq(bre("ab\\?c", "ac"), "0-2")
+	assert_eq(bre("a\\{2,3\\}", "aaaa"), "0-3")
+	assert_eq(bre("a|b", "a|b"), "0-3")
+	assert_eq(bre("(a)", "(a)"), "0-3")
+	assert_eq(bre("*a", "x*a"), "1-3")
+	assert_eq(bre("\\(*a\\)", "*a"), "0-2")
+	assert_eq(bre("^*a", "*a"), "0-2")
+	assert_eq(bre("^^a", "^a"), "0-2") // only the first ^ is an anchor
+	assert_eq(bre("\\b*", "a*"), "1-2")
+	assert_eq(bre("\\<*a", "*a"), "none")
+	assert_eq(bre("x\\<*", "x*"), "none")
+	assert_eq(bre("a^b", "a^b"), "0-3")
+	assert_eq(bre("a$b", "a$b"), "0-3")
+	assert_eq(bre("a$", "ba"), "1-2")
+	assert_eq(bre("\\(a$\\)", "ba"), "1-2")
+	assert_eq(bre("x\\(^a\\)", "x^a"), "none")
+	assert_eq(bre("a{2}", "a{2}"), "0-4")
+}
+
+test "icase folds ASCII letters" {
+	assert_eq(span("abc", ERE | ICASE, "xABc"), "1-4")
+	assert_eq(span("[a-c]+", ERE | ICASE, "xxBCA"), "2-5")
+	assert_eq(span("[^a]", ERE | ICASE, "Ab"), "1-2")
+	assert_eq(span("\\(a\\)", BRE | ICASE, "A"), "0-1")
+	assert_eq(span("1a", ERE | ICASE, "1A"), "0-2")
+}
+
+test "what is wrong is an error with GNU's message" {
+	assert_eq(ere("(a", ""), "error: Unmatched ( or \\(")
+	assert_eq(ere("a)", "xa)"), "1-3") // a lone ) in an ERE is a literal, as in GNU grep
+	assert_eq(bre("\\(a", ""), "error: Unmatched ( or \\(")
+	assert_eq(bre("a\\)", ""), "error: Unmatched ) or \\)")
+	assert_eq(ere("[a", ""), "error: Unmatched [, [^, [:, [., or [=")
+	assert_eq(ere("[z-a]", ""), "error: Invalid range end")
+	assert_eq(ere("[[:alpha:]-c]", ""), "error: Invalid range end")
+	assert_eq(ere("[a-[:alpha:]]", ""), "error: Invalid range end")
+	assert_eq(ere("[[:alpha:]-]", "1-"), "1-2")
+	assert_eq(ere("[[:foo:]]", ""), "error: Invalid character class name")
+	assert_eq(ere("a\\", ""), "error: Trailing backslash")
+	assert_eq(ere("*a", "xa"), "1-2") // GNU ignores an operator with nothing to repeat, and warns
+	assert_eq(ere("a|*b", "b"), "0-1")
+	assert_eq(ere("(+a)", "a"), "0-1")
+	assert_eq(ere("?a", "xa"), "1-2")
+	assert_eq(ere("{1}a", "xa"), "1-2")
+	assert_eq(bre("\\{1\\}", "x{1}"), "1-4") // a literal { in a BRE, with a warning
+	assert_eq(bre("\\+a", "x+a"), "1-3")
+	assert_eq(bre("\\?a", "x?a"), "1-3")
+	assert_eq(ere("a{2,1}", ""), "error: Invalid content of \\{\\}")
+	assert_eq(ere("a{x}", "a{x}"), "0-4") // not an interval: a literal brace
+	assert_eq(ere("a{2", "a{2"), "0-3")
+	assert_eq(ere("{", "a{"), "1-2")
+	assert_eq(ere("a{1,", "a{1,"), "0-4")
+	assert_eq(bre("a\\{2", ""), "error: Unmatched \\{")
+	assert_eq(bre("a\\{x\\}", ""), "error: Invalid content of \\{\\}")
+	assert_eq(ere("[", ""), "error: Invalid regular expression")
+	assert_eq(ere("[^", ""), "error: Invalid regular expression")
+	assert_eq(ere("a[", ""), "error: Invalid regular expression")
+	assert_eq(ere("[]", ""), "error: Unmatched [, [^, [:, [., or [=")
+	assert_eq(ere("(a)\\1", ""), "error: Invalid back reference")
+	assert_eq(ere("a{99999}", ""), "error: Regular expression too big")
+}
+
+// the span of the first match of several patterns
+fn many(pats []string, flags int, s string) string {
+	mut re := compile_many(pats, flags) or { return "error: ${err.msg}" }
+	m := re.find(s, 0) or { return "none" }
+	return "${m.start}-${m.end}"
+}
+
+fn fixed(pats []string, flags int, s string) string {
+	mut re := compile_fixed(pats, flags) or { return "error: ${err.msg}" }
+	m := re.find(s, 0) or { return "none" }
+	return "${m.start}-${m.end}"
+}
+
+test "several patterns: the leftmost of any, the longest there; each parsed alone" {
+	assert_eq(many(["ab", "b"], ERE, "xabc"), "1-3")
+	assert_eq(many(["c", "a"], ERE, "xabc"), "1-2")
+	assert_eq(many(["a\\|b", "c"], BRE, "xc"), "1-2")
+	assert_eq(many(["(a", "b"], ERE, "b"), "error: Unmatched ( or \\(")
+	assert_eq(many(["a\\", "b"], ERE, "b"), "error: Trailing backslash")
+	assert_eq(many(["^a", "b$"], ERE, "xb"), "1-2")
+	assert_eq(many(["*a", "b"], BRE, "*a"), "0-2")
+	assert_eq(many([]string{}, ERE, "abc"), "none")
+	assert_eq(many([""], ERE, "abc"), "0-0")
+	assert_eq(many(["", "b"], ERE, "abc"), "0-0")
+}
+
+test "fixed strings are themselves, in any case when asked" {
+	assert_eq(fixed(["a.c", "x*"], 0, "abc a.c"), "4-7")
+	assert_eq(fixed(["a.c"], 0, "abc"), "none")
+	assert_eq(fixed(["[a"], 0, "x[a"), "1-3")
+	assert_eq(fixed(["A.C"], ICASE, "xa.c"), "1-4")
+	assert_eq(fixed([]string{}, 0, "abc"), "none")
+	assert_eq(fixed([""], 0, "abc"), "0-0")
+	assert_eq(fixed(["ab", "abc"], 0, "xabcd"), "1-4")
+}
+
+test "WORD: no word byte touches the match; the longest end that fits" {
+	assert_eq(many(["ab"], ERE | WORD, "cab ab"), "4-6")
+	assert_eq(many(["ab"], ERE | WORD, "cab"), "none")
+	assert_eq(many(["a.*"], ERE | WORD, "xa b c"), "none")
+	assert_eq(many(["a.*"], ERE | WORD, "a bc"), "0-4")
+	assert_eq(many(["a+"], ERE | WORD, "aaa-aa"), "0-3")
+	assert_eq(many(["-"], ERE | WORD, "a-b"), "none") // a is a word byte before it
+	assert_eq(many(["-"], ERE | WORD, "a - b"), "2-3")
+	assert_eq(many(["a", "ab"], ERE | WORD, "abc a"), "4-5")
+	assert_eq(many(["a*"], ERE | WORD, "bb"), "none")
+	assert_eq(many([""], ERE | WORD, "ab  cd"), "3-3")
+}
+
+test "LINE: the match is the whole text, and wins over WORD" {
+	assert_eq(many(["ab"], ERE | LINE, "ab"), "0-2")
+	assert_eq(many(["ab"], ERE | LINE, "abc"), "none")
+	assert_eq(many(["a|ab"], ERE | LINE, "ab"), "0-2")
+	assert_eq(many(["a", "b"], ERE | LINE, "b"), "0-1")
+	assert_eq(many([""], ERE | LINE, ""), "0-0")
+	assert_eq(many([""], ERE | LINE, "a"), "none")
+	assert_eq(many(["ab"], ERE | LINE | WORD, "abc"), "none")
+}
+
+test "stacked repetition grows the program by a constant each, not by doubling" {
+	mut b := list[u8]{}
+	b.push('a')
+	for i in 0..3000 {
+		b.push('+')
+		b.push('*')
+		b.push('?')
+	}
+	pat := string(b)
+	mut re := compile(pat, ERE)?
+	assert(re.matches("aaa"), "matches")
+	assert(re.n < 3000 * 5 + 10, "program size ${re.n}")
+}
+
+// the warnings compiling gave, one a line
+fn warned(pat string, flags int) string {
+	re := compile(pat, flags) or { return "error: ${err.msg}" }
+	return re.warnings().join("|")
+}
+
+test "warnings, as GNU grep words them" {
+	assert_eq(warned("abc", ERE), "")
+	assert_eq(warned("\\a", ERE), "stray \\ before a")
+	assert_eq(warned("a\\/b\\-c\\.", ERE), "stray \\ before /")
+	assert_eq(warned("\\ ", ERE), "stray \\ before white space")
+	assert_eq(warned("\\wx\\b\\<\\>\\B\\s\\S\\W\\`\\'", ERE), "")
+	assert_eq(warned("\\(\\)\\{\\}\\+\\?\\|", ERE), "")
+	assert_eq(warned("\\(a\\)", BRE), "")
+	assert_eq(warned("\\{1", BRE), "stray \\ before {")
+	assert_eq(warned("\\+a", BRE), "stray \\ before +")
+	assert_eq(warned("\\?a", BRE), "stray \\ before ?")
+	assert_eq(warned("*a", ERE), "* at start of expression")
+	assert_eq(warned("a|+b", ERE), "+ at start of expression")
+	assert_eq(warned("(?a)", ERE), "? at start of expression")
+	assert_eq(warned("{2}a", ERE), "{...} at start of expression")
+	assert_eq(warned("^*a", ERE), "* at start of expression")
+	assert_eq(warned("*a", BRE), "")
+	assert_eq(warned("\\a\\b\\c", BRE), "stray \\ before a|stray \\ before c")
+	assert_eq(warned("a{x", ERE), "")
+}
+
+test "a pattern that would make the program too big is refused" {
+	assert_eq(ere("a{1000}{1000}", ""), "error: Regular expression too big")
+	assert_eq(ere("(a{400}){300}", ""), "error: Regular expression too big")
+	assert_eq(ere("a{3000}", "").starts_with("error"), false)
+}
+
+test "find continues from a position; ^ stays at the start of the text" {
+	mut re := compile("a", ERE)?
+	m := re.find("abab", 1) or { return }
+	assert_eq("${m.start}-${m.end}", "2-3")
+	assert(re.find("abab", 4) == none, "no match past the last a")
+	assert(re.find("abab", 5) == none, "from past the end")
+	mut re2 := compile("^a", ERE)?
+	assert(re2.find("aa", 1) == none, "^ only at 0")
+	mut re3 := compile("\\<b", ERE)?
+	n := re3.find("ab b", 1) or { return }
+	assert_eq("${n.start}-${n.end}", "3-4")
+}
+
+test "matches says whether, and leaves find right" {
+	mut re := compile("a(b|c)+d", ERE)?
+	assert(re.matches("xxabcd"), "matches")
+	assert(!re.matches("xxad"), "no match")
+	m := re.find("xxabcd", 0) or { return }
+	assert_eq("${m.start}-${m.end}", "2-6")
+}
+
+test "skipping to a byte a match can begin with changes no answer" {
+	assert_eq(ere("x*", "abc"), "0-0") // can be empty: no skipping
+	assert_eq(ere("a|", "bbb"), "0-0")
+	assert_eq(ere("\\<b", "ab b"), "3-4") // an assertion before the first byte
+	assert_eq(ere("^b", "ab"), "none")
+	assert_eq(ere("(^|x)b", "ab xb"), "3-5")
+	assert_eq(span("B", ERE | ICASE, "xxb"), "2-3")
+	assert_eq(span("[^a]b", ERE, "acb"), "1-3")
+	assert_eq(ere("zq+", "aaaazqqqq"), "4-9")
+	assert_eq(ere("a$", "ba"), "1-2")
+	assert_eq(ere("$", "abc"), "3-3")
+}
+
+test "a text with no byte a match can begin with costs nothing" {
+	mut b := list[u8]{}
+	for i in 0..1000 {
+		b.push('a')
+	}
+	mut re := compile("zq+", ERE)?
+	assert(re.find(string(b), 0) == none, "none")
+	assert_eq(re.cost(), 0)
+}
+
+test "time grows with the text and the program, whatever the nesting" {
+	mut re := compile("(a*)*b", ERE)?
+	mut b := list[u8]{}
+	for i in 0..5000 {
+		b.push('a')
+	}
+	text := string(b)
+	assert(re.find(text, 0) == none, "no b")
+	steps := re.cost()
+	assert(steps < 5000 * 12 * 2, "linear: ${steps}")
+	mut re2 := compile("(a|aa)+$", ERE)?
+	assert(re2.find(text + "c", 0) == none, "c at the end")
+	assert(re2.cost() < 5000 * 12 * 3, "linear: ${re2.cost()}")
+}

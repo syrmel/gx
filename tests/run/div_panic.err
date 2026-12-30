@@ -1,0 +1,1 @@
+tests/run/div_panic.gx:2: panic: integer division by zero

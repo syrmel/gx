@@ -1,0 +1,49 @@
+// From the Benchmarks Game. Copyright © 2004-2008 Brent Fulgham,
+// 2005-2024 Isaac Gouy. Revised BSD licence: see THIRD-PARTY.
+// trees N: the binary-trees benchmark, one thread. Nodes are &Node{...} in
+// an arena; each short-lived tree is built and checked in a pool of its
+// own, so freeing it is one step, not one per node.
+import "lib/os.gx"
+
+struct Node {
+	left ?&Node
+	right ?&Node
+}
+
+fn make(d int) &Node {
+	if d == 0 {
+		return &Node{left: none, right: none}
+	}
+	return &Node{left: make(d - 1), right: make(d - 1)}
+}
+
+fn check(n &Node) int {
+	l := n.left or { return 1 }
+	r := n.right or { return 1 }
+	return 1 + check(l) + check(r)
+}
+
+fn main() {
+	a := os.args()
+	mut max := if a.len > 1 { a[1].parse_int() or { 18 } } else { 18 }
+	if max < 6 {
+		max = 6
+	}
+	pool {
+		println("stretch tree of depth ${max + 1}\t check: ${check(make(max + 1))}")
+	}
+	long_lived := make(max)
+	mut d := 4
+	for d <= max {
+		iters := 1 << (max - d + 4)
+		mut sum := 0
+		for _ in 0..iters {
+			pool {
+				sum += check(make(d))
+			}
+		}
+		println("${iters}\t trees of depth ${d}\t check: ${sum}")
+		d += 2
+	}
+	println("long lived tree of depth ${max}\t check: ${check(long_lived)}")
+}

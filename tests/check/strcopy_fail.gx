@@ -1,0 +1,10 @@
+// string(b) copies into the pool: it can't be stored outside it
+fn main() {
+	mut out := ""
+	pool {
+		mut b := list[u8]{}
+		b.push(104)
+		out = string(b)
+	}
+	println(out)
+}

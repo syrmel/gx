@@ -1,0 +1,1 @@
+tests/check/matchelse_fail.gx:4:3: error: the else arm must be the last one [E1283]

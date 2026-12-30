@@ -1,0 +1,66 @@
+// Interfaces' rules: a &T fits when T has every method, with the same
+// type; a T (not a pointer) doesn't convert; interface values have no ==,
+// no method values, don't go through channels, and convert to no other
+// interface; a constraint is checked at each use
+interface Sink {
+	fn (mut) write(s string) !
+	fn flush() !
+}
+
+interface Other {
+	fn (mut) write(s string) !
+	fn flush() !
+}
+
+struct Half {
+	n int
+}
+
+fn (mut h &Half) write(s string) ! {
+	h.n += s.len
+}
+
+struct Wrong {
+	n int
+}
+
+fn (w &Wrong) write(s string) int {
+	return s.len
+}
+
+fn (w &Wrong) flush() ! {}
+
+struct Full {
+	n int
+}
+
+fn (mut f &Full) write(s string) ! {
+	f.n += s.len
+}
+
+fn (f &Full) flush() ! {}
+
+fn use(s Sink) {}
+
+fn fill[W: Sink](w &W) {}
+
+fn main() {
+	mut h := Half{n: 0}
+	use(&h)
+	mut w := Wrong{n: 0}
+	use(&w)
+	f := Full{n: 0}
+	use(f)
+	mut n := 5
+	use(&n)
+	mut a := Sink(&Full{n: 1})
+	b := Sink(&Full{n: 2})
+	println("${a == b}")
+	g := a.write
+	ch := chan[Sink](1)
+	o := Other(a)
+	a.close()
+	var := ?Sink(none)
+	var.write("x") or {}
+	fill(&h)
+}

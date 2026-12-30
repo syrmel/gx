@@ -1,0 +1,66 @@
+// json FILE N: parse FILE with lib/json.gx N times, each parse in a pool
+// of its own, and print what the last tree holds (nodes, deepest nesting,
+// bytes of strings and keys). The pilot's third program (README.md).
+import "lib/json.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Stats {
+	nodes int
+	depth int
+	str_bytes int
+	key_bytes int
+}
+
+fn walk(v &json.Json, depth int, mut st &Stats) {
+	st.nodes++
+	if depth > st.depth {
+		st.depth = depth
+	}
+	match *v {
+		Null {}
+		Bool(b) {}
+		Num(n) {}
+		Str(s) {
+			st.str_bytes += s.s.len
+		}
+		Arr(a) {
+			for item in a.items {
+				walk(item, depth + 1, st)
+			}
+		}
+		Obj(o) {
+			for k, item in o.fields {
+				st.key_bytes += k.len
+				walk(item, depth + 1, st)
+			}
+		}
+	}
+}
+
+fn main() int {
+	a := os.args()
+	if a.len != 3 {
+		eprintln("usage: json FILE N")
+		return 2
+	}
+	src := io.read_file(a[1]) or {
+		eprintln("json: ${err.msg}")
+		return 1
+	}
+	n := a[2].parse_int() or { 1 }
+	mut st := Stats{nodes: 0, depth: 0, str_bytes: 0, key_bytes: 0}
+	for _ in 0..n {
+		pool {
+			mut s := &Stats{nodes: 0, depth: 0, str_bytes: 0, key_bytes: 0}
+			doc := json.parse(src) or {
+				eprintln("json: ${err.msg}")
+				return 1
+			}
+			walk(doc, 1, s)
+			st = *s
+		}
+	}
+	println("nodes ${st.nodes} depth ${st.depth} strings ${st.str_bytes} keys ${st.key_bytes}")
+	return 0
+}

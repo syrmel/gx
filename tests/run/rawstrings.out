@@ -1,0 +1,5 @@
+usage: tool [-v] FILE
+	prints "things"
+	costs $5 and ${not} interpolated\n|
+28 ab \x41
+matched raw

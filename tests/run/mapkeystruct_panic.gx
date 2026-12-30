@@ -1,0 +1,10 @@
+struct Pt {
+	x int
+	y int
+}
+
+fn main() {
+	m := map[string]Pt{"a": Pt{x: 1, y: 2}}
+	println("${m["a"].x}")
+	println("${m["b"].x}")
+}

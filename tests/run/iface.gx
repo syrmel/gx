@@ -1,0 +1,167 @@
+// Interfaces: a &T fits interface I when T has I's methods (on T or &T),
+// with nothing declared; a value of I holds the pointer and T's table.
+// Values of I go where any value goes (arguments, returns, fields,
+// elements, ?I), calls go through the table; the same interface as a
+// constraint, [W: I], is compiled per type with direct calls.
+import "lib/io.gx"
+
+interface Sink {
+	fn (mut) write(keep s string) !
+	fn written() int
+}
+
+interface Named {
+	fn name() string
+}
+
+struct Counter {
+	n int
+}
+
+fn (mut c &Counter) write(s string) ! {
+	c.n += s.len
+}
+
+fn (c Counter) written() int {
+	return c.n
+}
+
+fn (c Counter) name() string {
+	return "counter"
+}
+
+// keeps what it is given, in its own arena-owned slice
+struct Recorder {
+	lines list[string]
+	limit int
+}
+
+fn (mut r &Recorder) write(keep s string) ! {
+	if r.lines.len == r.limit {
+		return error(ErrorKind.TooLarge, "recorder full")
+	}
+	r.lines.push(s)
+}
+
+fn (r &Recorder) written() int {
+	mut n := 0
+	for l in r.lines {
+		n += l.len
+	}
+	return n
+}
+
+fn (r &Recorder) name() string {
+	return "recorder"
+}
+
+struct Tee {
+	a Sink
+	b ?Sink
+}
+
+fn (mut t &Tee) write(keep s string) ! {
+	t.a.write(s)?
+	if b := t.b {
+		b.write(s)?
+	}
+}
+
+fn (t &Tee) written() int {
+	return t.a.written()
+}
+
+fn greet(w Sink, who string) ! {
+	w.write("hello, ${who}\n")?
+}
+
+fn pick(mut c &Counter, mut r &Recorder, first bool) Sink {
+	if first {
+		return c
+	}
+	return r
+}
+
+fn total(sinks []Sink) int {
+	mut n := 0
+	for s in sinks {
+		n += s.written()
+	}
+	return n
+}
+
+// the constraint: one copy per type, calls direct
+fn fill[W: Sink](mut w &W, n int) ! {
+	for i in 0..n {
+		w.write("line ${i}\n")?
+	}
+}
+
+fn describe(x ?Named) string {
+	n := x or { return "nobody" }
+	return n.name()
+}
+
+// a call through a local made from one type is checked against that
+// type's method alone: Counter keeps nothing, so pool data may go in,
+// though Recorder (which keeps it) is a Sink too
+fn count_in_pools() int {
+	w := Sink(&Counter{n: 0})
+	for i in 0..3 {
+		pool {
+			w.write("line ${i}") or {}
+		}
+	}
+	return w.written()
+}
+
+fn main() {
+	println("pools ${count_in_pools()}")
+	// pointers to locals: as arguments only (G keeps a local's address out
+	// of memory), so a call is fine
+	mut local := Counter{n: 0}
+	greet(&local, "zed") or {}
+	println("local ${local.n}")
+	// what is stored (fields, elements) is allocated: &T{...}
+	mut c := &Counter{n: 0}
+	mut r := &Recorder{lines: list[string]{}, limit: 2}
+	greet(c, "ann") or { println("failed: ${err.msg}") }
+	greet(r, "bob") or { println("failed: ${err.msg}") }
+	println("counter ${c.n}, recorder ${r.lines.len} line(s)")
+	// a slice of different types
+	sinks := [Sink(c), Sink(r)]
+	println("total ${total(sinks)}")
+	// chosen at run time
+	pick(c, r, true).write("x") or {}
+	pick(c, r, false).write("y") or {}
+	println("counter ${c.n}, recorder ${r.lines.len} line(s)")
+	// an error through the table
+	pick(c, r, false).write("z") or { println("recorder: ${err.msg}") }
+	// fields, and ?I
+	mut c2 := &Counter{n: 0}
+	mut t := &Tee{a: c, b: c2}
+	greet(t, "cy") or {}
+	println("tee: ${t.written()} and ${c2.n}")
+	greet(&Tee{a: c2, b: none}, "di") or {}
+	println("tee without b: ${c2.n}")
+	// nested: a Tee is a Sink too
+	greet(&Tee{a: t, b: none}, "ed") or {}
+	println("nested: ${c.n} ${c2.n}")
+	// a constraint
+	mut c3 := Counter{n: 0}
+	fill(&c3, 3) or {}
+	println("filled ${c3.n}")
+	// another interface over the same types
+	println("${describe(c)} ${describe(r)} ${describe(none)}")
+	// a type from another module: &io.File fits through File.write
+	out := io.stdout()
+	greet2(&out) or {}
+}
+
+interface Out {
+	fn (mut) write(keep s string) !
+}
+
+fn greet2(w Out) ! {
+	w.write("hello through &File\n")?
+}

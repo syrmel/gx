@@ -1,0 +1,10 @@
+// a field C's struct doesn't have
+#include <time.h>
+
+struct C.tm {
+	tm_year i32
+	tm_yearday i32
+}
+
+fn main() {
+}

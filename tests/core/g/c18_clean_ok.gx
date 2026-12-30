@@ -1,0 +1,25 @@
+// c18: a local made in the pool, holding only what was made for it, can be given to into and keep (tests/run/poolclean.gx)
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+fn note(into p &N) {
+	if q := p.g {
+		q.g = &N{g: none, x: 7}
+	}
+}
+
+fn keepone(keep mut q &N, mut p &N) {
+	p.g = q
+}
+
+fn main() {
+	pool {
+		mut x := &N{g: &N{g: none, x: 1}, x: 5}
+		note(x)
+		keepone(&N{g: none, x: 2}, x)
+		println("${x.x}")
+	}
+}

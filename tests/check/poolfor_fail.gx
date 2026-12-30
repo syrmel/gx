@@ -1,0 +1,8 @@
+struct N { v int }
+fn f() &N {
+	for pool {
+		n := &N{v: 1}
+		return n
+	}
+	return &N{v: 0}
+}

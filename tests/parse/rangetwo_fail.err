@@ -1,0 +1,1 @@
+tests/parse/rangetwo_fail.gx:2:6: error: a range loop has one variable, not two ('i', 'j'): for i in a..b [E0042]

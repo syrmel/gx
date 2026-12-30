@@ -1,0 +1,73 @@
+// gjq: parse JSON, pick a path, print it.
+//   gjq [-c] [PATH] [FILE]    PATH like .users[0].name (default: .), FILE default stdin
+
+import "lib/flag.gx"
+import "lib/io.gx"
+import "lib/json.gx"
+import "lib/os.gx"
+
+// .a.b[2].c -> the value there
+fn pick(mut root &json.Json, path string) !&json.Json {
+	mut cur := root
+	mut i := 0
+	for i < path.len {
+		c := path[i]
+		if c == '.' {
+			i++
+			mut j := i
+			for j < path.len && path[j] != '.' && path[j] != '[' {
+				j++
+			}
+			if j == i {
+				continue // "." alone, or ".."
+			}
+			key := path[i..j]
+			mut fields := json.obj_fields(cur) or { return error("${path[..i - 1]} is not an object") }
+			cur = fields.get(key) or { return error("no key \"${key}\" at ${path[..j]}") }
+			i = j
+		} else if c == '[' {
+			close := path[i..].index("]") or { return error("missing ']' in path") }
+			n := path[i + 1..i + close].parse_int() or { return error("bad index in ${path[..i + close + 1]}") }
+			mut items := json.arr_items(cur) or { return error("${path[..i]} is not an array") }
+			if n < 0 || n >= items.len {
+				return error("index ${n} out of range at ${path[..i + close + 1]} (length ${items.len})")
+			}
+			cur = items[n]
+			i += close + 1
+		} else {
+			return error("bad path '${path}' (expected .key or [index])")
+		}
+	}
+	return cur
+}
+
+fn main() int {
+	p := flag.parse([flag.Opt{short: 'c', long: "compact", arg: flag.NONE}], os.args()) or {
+		eprintln("gjq: ${err.msg}")
+		return 2
+	}
+	compact := p.opts.len > 0
+	mut path := "."
+	mut file := ""
+	for a in p.args {
+		if a.starts_with(".") {
+			path = a
+		} else {
+			file = a
+		}
+	}
+	src := (if file.len > 0 { io.read_file(file) } else { io.read_all(io.stdin()) }) or {
+		eprintln("gjq: ${if file.len > 0 { "" } else { "stdin: " }}${err.msg}") // read_file's names the path
+		return 1
+	}
+	mut doc := json.parse(src) or {
+		eprintln("gjq: ${if file.len > 0 { file } else { "stdin" }}: ${err.msg}")
+		return 1
+	}
+	mut v := pick(doc, path) or {
+		eprintln("gjq: ${err.msg}")
+		return 1
+	}
+	println(json.encode(v, !compact))
+	return 0
+}

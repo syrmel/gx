@@ -1,0 +1,7 @@
+struct P { x int }
+fn (p P) get() int { return p.x }
+fn (p &P) set(v int) { p.x = v }
+fn main() {
+	mut p := P{x: 1}
+	p.set(p.get() + 1)
+}

@@ -1,0 +1,1 @@
+tests/parse/fmtprec_fail.gx:2:17: error: expected digits after '.' in format spec [E0027]

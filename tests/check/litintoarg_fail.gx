@@ -1,0 +1,20 @@
+// a literal argument that holds an older pointer is not made here: the callee may store through it
+// into the older memory, so it is refused (the literal is fresh only if all of it is)
+struct N {
+	g ?&N
+	x int
+}
+
+fn deep(into p &N) {
+	if q := p.g {
+		q.g = &N{g: none, x: 1}
+	}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	mut inner := &N{g: outer, x: 0}
+	pool {
+		deep(&N{g: inner, x: 0})
+	}
+}

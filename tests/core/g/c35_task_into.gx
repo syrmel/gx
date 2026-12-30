@@ -1,0 +1,23 @@
+// c35: a task is a call in a pool placed at its group: what it makes dies with the task, so it may not store
+// it through an argument, which is older (into)
+// expect: refused E2011
+struct Leaf {
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+fn fill(into p &N) {
+	p.l = &Leaf{x: 1}
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	taskgroup {
+		spawn fill(a)
+	}
+}

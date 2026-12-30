@@ -1,0 +1,16 @@
+# a literal bound in a pool is the model's static string, so a task may take it as a keep argument; gxc takes it as made in the pool (E2027, CORE 7 item 21)
+# expect: ok
+fn f(keep p0 str) {
+    let y = new T{}
+    pool {
+        y.s = lift(p0)
+    }
+}
+fn main() {
+    taskgroup {
+        pool {
+            let v = "s"
+            spawn f(v)
+        }
+    }
+}

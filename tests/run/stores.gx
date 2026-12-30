@@ -1,0 +1,32 @@
+// Escape summaries are per parameter (after milestone 19): render stores into
+// its out argument only, so calling it with outer data from inside a pool is
+// fine; storing into a parameter still is not (see check/storeparam_fail).
+struct Node {
+	name string
+	kids []&Node
+}
+
+fn render(keep mut n &Node, mut out list[string]) {
+	out.push(n.name)
+	for mut k in n.kids {
+		render(k, out)
+	}
+}
+
+fn encode(keep mut n &Node) string {
+	mut out := list[string]{}
+	render(n, out)
+	return out.join(",")
+}
+
+fn main() {
+	mut tree := &Node{name: "root", kids: [&Node{name: "a", kids: []&Node{}}, &Node{name: "b", kids: []&Node{}}]}
+	mut total := 0
+	for i in 0..3 {
+		pool {
+			s := encode(tree) // tree is outer: encode only stores into its own local
+			total += int(s.len) + i
+		}
+	}
+	println("${encode(tree)} ${total}")
+}

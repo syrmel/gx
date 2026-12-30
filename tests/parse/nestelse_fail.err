@@ -1,0 +1,1 @@
+tests/parse/nestelse_fail.gx:506:16: error: nested too deeply (more than 256 levels of expressions, blocks, types, else ifs or operators in a row): split it up [E0083]

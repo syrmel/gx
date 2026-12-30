@@ -1,0 +1,24 @@
+#include <limits.h>
+#link m
+#include <math.h>
+
+const C.INT_MAX i32
+const C.CHAR_BIT i32
+fn C.sqrt(x f64) f64
+fn C.strchr(s &C.char, c i32) ?&C.char
+
+fn main() {
+	println("int max ${C.INT_MAX}, char bits ${C.CHAR_BIT}")
+	println("sqrt ${C.sqrt(2.0)}")
+	mut flags := u32(0)
+	flags |= 0x5
+	flags &= ~u32(1)
+	flags ^= 0xc
+	flags <<= 2
+	flags >>= 1
+	println("flags ${flags}")
+	hit := C.strchr("glang", 'a') or { panic("no a") }
+	println("strchr: ${string(hit)}")
+	miss := C.strchr("glang", 'z')
+	println("strchr miss: ${miss == none}")
+}

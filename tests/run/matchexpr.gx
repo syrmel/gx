@@ -1,0 +1,93 @@
+// match as an expression: an arm per line, one expression each, one type (a
+// none arm makes it ?T); only the chosen arm runs; return match passes a !T on
+enum Shape {
+	Circle { r f64 }
+	Square { side f64 }
+	Dot
+}
+
+enum Kind {
+	Plain
+	Csv
+	Json
+}
+
+fn area(s Shape) f64 {
+	return match s {
+		Circle(c) { 3.0 * c.r * c.r }
+		Square(q) { q.side * q.side }
+		Dot { 0.0 }
+	}
+}
+
+fn ext(k Kind) string {
+	x := match k {
+		Plain { "txt" }
+		Csv { "csv" }
+		Json { "json" }
+	}
+	return "." + x
+}
+
+fn code(s string) ?int {
+	return match s {
+		"one" { 1 }
+		"two" { 2 }
+		else { none }
+	}
+}
+
+fn width(n int) i32 {
+	w := match n {
+		0 { 1 }
+		1, 2, 3 { i32(n) * 2 }
+		else { 9 }
+	}
+	return w
+}
+
+struct Count {
+	n int
+}
+
+fn seen(mut c &Count, v string) string {
+	c.n++
+	return v
+}
+
+fn digits(s string) !i64 {
+	return s.parse_int()
+}
+
+// arms giving the function's own !T: passed on, as return f() is
+fn parse(s string) !i64 {
+	return match s {
+		"x" { digits("not a number") }
+		else { digits(s) }
+	}
+}
+
+// ? inside an arm: only that arm's call can fail out of the function
+fn twice(s string) !i64 {
+	n := match s.len {
+		0 { i64(0) }
+		else { s.parse_int()? }
+	}
+	return n * 2
+}
+
+fn main() {
+	println("${area(Shape.Circle{r: 1.0})} ${area(Shape.Square{side: 2.0})} ${area(Shape.Dot)}")
+	println("${ext(Kind.Csv)} ${ext(Kind.Json)}")
+	println("${code("two") or { 0 }} ${code("nine") or { -1 }}")
+	println("${width(0)} ${width(2)} ${width(7)}")
+	mut c := &Count{n: 0}
+	r := match 2 {
+		1 { seen(c, "one") }
+		2 { seen(c, "two") }
+		else { seen(c, "other") }
+	}
+	println("${r} ${c.n}")
+	println("${parse("12") or { -1 }} ${parse("x") or { -2 }} ${twice("21") or { -1 }} ${twice("") or { -1 }} ${twice("q") or { -3 }}")
+	println("${match true { true { "yes" }; false { "no" } }}")
+}

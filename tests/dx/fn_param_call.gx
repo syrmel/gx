@@ -1,0 +1,14 @@
+// dx: a function value's type says what it writes: calling it needs nothing more
+struct S { n int }
+fn (mut s &S) inc() {
+	s.n++
+}
+fn apply(f fn (mut)()) {
+	f()
+}
+fn main() {
+	mut s := &S{n: 0}
+	apply(s.inc)
+	println("${s.n}")
+}
+// out: 1

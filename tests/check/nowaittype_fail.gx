@@ -1,0 +1,33 @@
+// nowait in types: a function that may wait doesn't
+// fit a nowait fn type; an interface's nowait method needs a nowait one
+interface Sink {
+	nowait fn (mut) put(x int)
+	fn (mut) flush()
+}
+
+struct Slow {
+	n int
+}
+
+fn (mut s &Slow) put(x int) {
+	yield()
+	s.n += x
+}
+
+fn (mut s &Slow) flush() {}
+
+fn wait_some(x int) int {
+	sleep(1) or {}
+	return x
+}
+
+nowait fn apply(f nowait fn(int) int, x int) int {
+	return f(x)
+}
+
+fn main() {
+	println("${apply(wait_some, 1)}")
+	mut s := &Slow{n: 0}
+	sk := Sink(s)
+	sk.flush()
+}

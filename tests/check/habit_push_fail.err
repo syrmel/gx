@@ -1,0 +1,1 @@
+tests/check/habit_push_fail.gx:3:2: error: expression statement must be a call (to add to a list, call xs.push(v)) [E0038]

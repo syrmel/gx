@@ -1,0 +1,10 @@
+struct Ctr {
+	n u8
+}
+
+fn main() {
+	mut c := Ctr{n: 254}
+	c.n++
+	println("${c.n}")
+	c.n++
+}

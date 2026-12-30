@@ -1,0 +1,4 @@
+type C.visit_fn fn(&void, int) int
+fn C.visit(ctx &void, i int) int {
+	return i
+}

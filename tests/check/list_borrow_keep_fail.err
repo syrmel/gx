@@ -1,0 +1,1 @@
+tests/check/list_borrow_keep_fail.gx:9:9: error: a view of the list 'l' can't be kept by the function it is given to: it is a borrow, and lives in locals and arguments (l.take() gives the elements as a slice of their own, .clone() a copy) [E2001]

@@ -1,0 +1,34 @@
+// bind(f, x) and method values: what the checker refuses
+struct Counter {
+	n int
+}
+
+fn (mut c &Counter) add(k int) int {
+	c.n += k
+	return c.n
+}
+
+fn none_taken() int {
+	return 1
+}
+
+fn first(x int, s string) bool {
+	return s.len > x
+}
+
+fn takes_ptr(p &Counter, x int) int {
+	return p.n + x
+}
+
+fn main() {
+	f := first
+	a := bind(f, 1)          // not a function's name
+	b := bind(none_taken, 1) // nothing to bind
+	d := bind(first, "x")    // the wrong type
+	e := bind(first)         // one argument
+	c := Counter{n: 1}
+	g := c.add // a &T method needs a mutable place
+	mut cs := [Counter{n: 1}]
+	h := bind(takes_ptr, &cs[0]) // an element's address can't be kept
+	x := lift(first)             // keep can't copy a function value
+}

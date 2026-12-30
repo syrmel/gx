@@ -1,0 +1,26 @@
+// rule 22 for what a function value is bound to (its context, always kept): a
+// value bound to outer memory, called with memory of an inner pool, shares
+// what it holds with it
+struct Box {
+	s string
+	xs list[string]
+}
+
+fn bcopy(keep mut b &Box, mut a &Box) {
+	a.xs = b.xs
+}
+
+fn add(mut b &Box, keep s string) {
+	b.xs.push(s)
+}
+
+fn main() {
+	mut outer := &Box{s: "o", xs: list[string]{}}
+	f := bind(bcopy, outer)
+	pool {
+		mut inner := &Box{s: "p", xs: list[string]{}}
+		f(inner)
+		add(inner, "x${outer.s}")
+	}
+	println(outer.xs.join(","))
+}

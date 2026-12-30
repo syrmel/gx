@@ -1,0 +1,192 @@
+// head: the first part of files (GNU coreutils' options).
+//   head [-c [-]N] [-n [-]N] [-qvz] [FILE]...   also the old form head -N
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Opts {
+	bytes bool   // -c, else lines
+	all_but bool // -N: all but the last N
+	n u64
+	delim u8 // '\n', or 0 with -z
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'c', long: "bytes", arg: flag.REQUIRED},
+		flag.Opt{short: 'n', long: "lines", arg: flag.REQUIRED},
+		flag.Opt{short: 'q', long: "quiet", arg: flag.NONE},
+		flag.Opt{short: 'q', long: "silent", arg: flag.NONE},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+		flag.Opt{short: 'z', long: "zero-terminated", arg: flag.NONE},
+	]
+	mut p := flag.parse(specs, old_form(os.args())) or { return common.usage(err.msg) }
+	mut o := Opts{bytes: false, all_but: false, n: 10, delim: '\n'}
+	mut headers := 0 // -1 never (-q), 1 always (-v), 0 for several files
+	for f in p.opts {
+		match f.name {
+			"bytes", "lines" {
+				o.bytes = f.name == "bytes"
+				mut v := f.value
+				o.all_but = v.starts_with("-")
+				if v.starts_with("-") || v.starts_with("+") {
+					v = v[1..]
+				}
+				o.n = flag.count(v) or {
+					what := if o.bytes { "bytes" } else { "lines" }
+					shown := common.q(if f.value.starts_with("-") { f.value[1..] } else { f.value })
+					if err.kind == ErrorKind.TooLarge {
+						common.warn("invalid number of ${what}: ${shown}: ${err.msg}")
+					} else {
+						common.warn("invalid number of ${what}: ${shown}")
+					}
+					return 1
+				}
+			}
+			"quiet", "silent" {
+				headers = -1
+			}
+			"verbose" {
+				headers = 1
+			}
+			"zero-terminated" {
+				o.delim = 0
+			}
+			else {}
+		}
+	}
+	mut files := p.args
+	if files.len == 0 {
+		files = ["-"]
+	}
+	show := headers == 1 || (headers == 0 && files.len > 1)
+	mut first := true
+	mut status := 0
+	for name in files pool { // each file's reader and names freed with it: many operands stay flat
+		label := if name == "-" { "standard input" } else { name }
+		file := if name == "-" { io.stdin() } else {
+			io.open(name) or {
+				common.warn("cannot open ${common.qa(name)} for reading: ${err.msg}")
+				status = 1
+				continue
+			}
+		}
+		if show {
+			print(if first { "==> ${label} <==\n" } else { "\n==> ${label} <==\n" })
+		}
+		first = false
+		mut r := io.reader(file)
+		if o.bytes && o.all_but {
+			drop_bytes(&r, o.n)
+		} else if o.bytes {
+			first_bytes(&r, o.n)
+		} else if o.all_but {
+			drop_lines(&r, o.n, o.delim)
+		} else {
+			first_lines(&r, o.n, o.delim)
+		}
+		if msg := r.error() {
+			common.warn("error reading ${common.qa(name)}: ${msg.msg}")
+			status = 1
+		}
+		if name != "-" {
+			file.close() or {}
+		}
+	}
+	return status
+}
+
+// head -N[cl] as the first argument means head -n N (or -c N)
+fn old_form(mut a []string) []string {
+	if a.len < 2 || a[1].len < 2 || a[1][0] != '-' || a[1][1] < '0' || a[1][1] > '9' {
+		return a
+	}
+	mut digits := a[1][1..]
+	mut opt := "-n"
+	last := digits[digits.len - 1]
+	if last == 'c' || last == 'l' {
+		opt = if last == 'c' { "-c" } else { "-n" }
+		digits = digits[..digits.len - 1]
+	}
+	mut out := list[string]{a[0], opt, digits}
+	out.extend(a[2..])
+	return out.take()
+}
+
+fn first_bytes(mut r &io.Reader, left u64) {
+	for left > 0 pool {
+		s := r.chunk() or { break }
+		if u64(s.len) > left {
+			print(s[..left])
+			left = 0
+		} else {
+			print(s)
+			left -= u64(s.len)
+		}
+	}
+}
+
+fn first_lines(mut r &io.Reader, left u64, delim u8) {
+	for left > 0 pool {
+		for _ in 0..256 {
+			if left == 0 {
+				break
+			}
+			line := r.until(delim) or {
+				left = 0
+				break
+			}
+			print(line)
+			left--
+		}
+	}
+}
+
+// all but the last n bytes: the latest n wait in a ring
+fn drop_bytes(mut r &io.Reader, n u64) {
+	mut ring := list[u8]{}
+	mut pos := 0
+	for pool {
+		s := r.chunk() or { break }
+		if n == 0 {
+			print(s)
+			continue
+		}
+		mut out := list[u8]{}
+		for c in s {
+			if u64(ring.len) < n {
+				ring.push(c)
+				continue
+			}
+			out.push(ring[pos])
+			ring[pos] = c
+			pos++
+			if pos == ring.len {
+				pos = 0
+			}
+		}
+		print(out)
+	}
+}
+
+// all but the last n lines: the latest n wait in a ring, a map so that each
+// line's copy is freed when it is replaced
+fn drop_lines(mut r &io.Reader, n u64, delim u8) {
+	mut ring := map[u64]string{}
+	mut i := u64(0)
+	for pool {
+		line := r.until(delim) or { break }
+		if n == 0 {
+			print(line)
+			continue
+		}
+		slot := i % n
+		if i >= n {
+			print(ring[slot])
+		}
+		ring[slot] = line
+		i++
+	}
+}

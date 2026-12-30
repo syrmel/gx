@@ -1,0 +1,21 @@
+// a local, an if or a match of fn values takes the join of
+// their marks
+struct Box { names list[string] }
+fn put(mut b &Box, keep s string) {
+	b.names.push(s)
+}
+fn mput(into b &Box, s string) {
+	b.names.push("m: ${s}")
+}
+fn main() {
+	mut b := &Box{names: list[string]{}}
+	f := if b.names.len == 0 { bind(put, b) } else { bind(mput, b) }
+	f("a")
+	g := match b.names.len { 0 { bind(put, b) }; else { bind(mput, b) } }
+	g("b")
+	mut h := bind(put, b)
+	h("c")
+	h = bind(mput, b)
+	h("d")
+	println("${b.names.len} ${b.names[3]}")
+}

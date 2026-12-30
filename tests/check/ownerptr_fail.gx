@@ -1,0 +1,38 @@
+// what an owner keeps as it is still needs keep (0.22.0 copies only strings
+// and slices of plain data): a pointer into a slab or map entry, pointers
+// extended onto a list, a string pushed onto a list
+struct N {
+	v int
+}
+
+struct P {
+	n &N
+}
+
+fn addp(mut sl slab[P], mut p &N) id[P] {
+	return sl.add(P{n: p})
+}
+
+fn putp(mut m map[int]P, mut p &N) {
+	m[0] = P{n: p}
+}
+
+fn ext(mut l list[&N], xs []&N) {
+	l.extend(xs)
+}
+
+fn push(mut l list[string], s string) {
+	l.push(s)
+}
+
+fn main() {
+	mut sl := slab[P]()
+	mut m := map[int]P{}
+	mut l := list[&N]{}
+	mut ls := list[string]{}
+	mut n := &N{v: 1}
+	addp(sl, n)
+	putp(m, n)
+	ext(l, [n])
+	push(ls, "a")
+}

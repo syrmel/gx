@@ -1,0 +1,17 @@
+// dx: a local of function type holds any of the values given to it
+struct Box { names list[string] }
+fn put(mut b &Box, keep s string) {
+	b.names.push(s)
+}
+fn mput(into b &Box, s string) {
+	b.names.push("m: ${s}")
+}
+fn main() {
+	mut b := &Box{names: list[string]{}}
+	mut f := bind(put, b)
+	f("a")
+	f = bind(mput, b)
+	f("b")
+	println("${b.names.len} ${b.names[1]}")
+}
+// out: 2 m: b

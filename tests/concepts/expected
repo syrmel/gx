@@ -1,0 +1,127 @@
+== p01
+ok
+out: 1 10
+== p02
+ok
+out: 9 4 4
+== p03
+ok
+out: 1 7
+== p04
+refused
+error 8
+== p05
+ok
+out: x10
+alloc make yes
+== p06
+ok
+out: 3 3
+alloc make yes
+== p07
+refused
+error 6
+== p08
+ok
+out: v11
+alloc make yes
+== p09
+refused
+error 3
+== p10
+ok
+out: 3
+alloc inc no
+== p11
+refused
+error 3
+== p12
+refused
+error 4
+== p13
+refused
+error 9
+== p14
+ok
+out: 3
+alloc add no
+== p15
+refused
+error 7
+== p16
+ok
+out: hi!hi!
+alloc shout no
+== p17
+ok
+out: body
+out: a0
+out: b0
+out: a1
+out: b1
+out: done
+alloc worker no
+== p18
+refused
+error 8
+== p19
+ok
+out: item 1 x 2 2
+alloc label yes
+alloc clean no
+alloc count no
+alloc score no
+== p20
+ok
+warning 8
+out: 5780
+== p21
+ok
+warning 17
+out: 7999
+alloc total no
+== p22
+ok
+warning 10
+out: 2501
+== p23
+ok
+out: 5 alpha
+alloc namelen no
+alloc name yes
+== p24
+ok
+out: alpha 0
+== p25
+ok
+exit 2
+out: -128 250
+out: tests/concepts/p25.gx:6: panic: integer conversion out of range
+== p26
+refused
+error 10
+== p27
+ok
+out: 2
+out: 4
+alloc peek no
+alloc poke no
+alloc work no
+== p28
+refused
+error 3
+== p29
+ok
+out: 3
+out: 7
+alloc peek no
+alloc poke no
+== p30
+refused
+error 5
+== p31
+refused
+error 4
+== p32
+refused
+error 10

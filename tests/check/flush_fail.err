@@ -1,0 +1,1 @@
+tests/check/flush_fail.gx:3:2: error: unhandled result from flush: use or { } or ? [E1237]

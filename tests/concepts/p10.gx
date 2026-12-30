@@ -1,0 +1,6 @@
+fn inc(mut p &int) { *p = *p + 1 }
+fn main() {
+	mut xs := [1, 2, 3]
+	inc(&xs[1])
+	println("${xs[1]}")
+}

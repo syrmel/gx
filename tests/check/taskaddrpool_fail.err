@@ -1,0 +1,1 @@
+tests/check/taskaddrpool_fail.gx:14:15: error: 'y' is declared inside the taskgroup, so the task could outlive it [E1316]

@@ -1,0 +1,2 @@
+tests/check/nowaittype_fail.gx:29:19: error: cannot use fn(int) int as nowait fn(int) int in argument to apply [E1087]
+tests/check/nowaittype_fail.gx:31:13: error: &Slow doesn't fit Sink: its method put isn't nowait, which Sink's put promises (declare it nowait fn) [E1110]

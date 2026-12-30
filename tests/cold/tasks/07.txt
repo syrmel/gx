@@ -1,0 +1,3 @@
+Write fn fill(...) that sets the fields of a struct Config{name string, port int} that the caller made: name "svc", port 8080. main makes a zero Config, calls fill, prints "svc:8080" built from the fields.
+Expected output:
+svc:8080

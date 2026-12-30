@@ -1,0 +1,9 @@
+# gcron test crontab: minute hour day-of-month month day-of-week job
+*/15 * * * *          tick
+0 1 * * *             nightly   backup
+30 0-2/2 * * *        even-hours
+0 0 1 * 4             first-or-thursday
+15 0 2 * 4            thursday-or-2nd
+45 0 1 * 0            first-or-sunday
+20 0 * * 0,7          sundays-only
+10 0 * 2-12 *         not-january

@@ -1,0 +1,19 @@
+// make check-udp: a datagram over IPv6 loopback (::1), from a socket that also
+// takes IPv4. Any failure is a failure: tests/udp.sh decides whether this host
+// has a ::1 at all, and skips this program when it has none.
+// e2e: a network namespace of its own
+import "lib/net.gx"
+
+fn main() {
+	s := net.listen_udp(0) or { panic(err.msg) }
+	c := net.listen_udp(0) or { panic(err.msg) }
+	to := net.addr("[::1]:${s.port}") or { panic(err.msg) }
+	c.send_to(to, "six") or { panic("send_to: ${err.msg}") }
+	s.timeouts(2000, 0)
+	p := s.recv() or { panic("recv: ${err.msg}") }
+	println("${p.data} from ${p.from.ip} on port ${p.from.port == c.port}")
+	s.send_to(p.from, "back") or { panic(err.msg) }
+	c.timeouts(2000, 0)
+	q := c.recv() or { panic("recv: ${err.msg}") }
+	println(q.data)
+}

@@ -1,0 +1,147 @@
+// lib/net's Unix datagram sockets: a reply to a sender that bound a path, a
+// sender with none, the socket file (a stale one replaced, a file, a link or a
+// directory at the path refused and left alone, the file removed by close
+// but not a newer server's), a send that waits for room until write_ms, and paths refused (too long, a control byte,
+// nothing there to dial).
+import "lib/io.gx"
+import "lib/net.gx"
+import "lib/os.gx"
+
+fn kind(k ErrorKind) string {
+	return if k == ErrorKind.Exists {
+		"Exists"
+	} else if k == ErrorKind.NotFound {
+		"NotFound"
+	} else if k == ErrorKind.Invalid {
+		"Invalid"
+	} else if k == ErrorKind.TimedOut {
+		"TimedOut"
+	} else {
+		"other"
+	}
+}
+
+fn listen_kind(path string) string {
+	d := net.listen_unixgram(path) or {
+		return if err.msg.contains("in use") { "refused: in use" } else { "refused: ${kind(err.kind)}" }
+	}
+	d.close()
+	return "listened"
+}
+
+fn exists(path string) bool {
+	os.lstat(path) or { return false }
+	return true
+}
+
+// sends to a server that never reads until a send has to wait: with a write
+// timeout it fails TimedOut, after some had gone through
+fn fill(c net.Dgram) string {
+	mut n := 0
+	for n < 1000000 {
+		pool {
+			c.send("0123456789abcdef0123456789abcdef") or { return "stopped by ${kind(err.kind)}, some sent ${n > 0}" }
+		}
+		n++
+	}
+	return "never stopped"
+}
+
+fn main() {
+	// a name of its own: runs of this test overlap (make -j, emut), and a live
+	// server at a shared path is not replaced
+	stem := io.temp("/tmp", "unixgram.") or { panic(err.msg) }
+	stem.file.close() or {}
+	dir := "${stem.path}.d"
+	os.mkdir(dir, 0o700) or { panic(err.msg) }
+	sp := "${dir}/server"
+	cp := "${dir}/client"
+
+	s := net.listen_unixgram(sp) or { panic(err.msg) }
+	anon := net.dial_unixgram(sp) or { panic(err.msg) }
+	anon.send("from nobody") or { panic(err.msg) }
+	p := s.recv() or { panic(err.msg) }
+	println("${p.data}: sender has a path ${p.from.path.len > 0}, ${p.from.string()}")
+
+	c := net.listen_unixgram(cp) or { panic(err.msg) }
+	to := net.addr("unix:${sp}") or { panic(err.msg) }
+	c.send_to(to, "ping") or { panic(err.msg) }
+	q := s.recv() or { panic(err.msg) }
+	println("${q.data} from ${q.from.string() == "unix:${cp}"}")
+	s.send_to(q.from, "pong") or { panic(err.msg) }
+	r := c.recv() or { panic(err.msg) }
+	println(r.data)
+	c.timeouts(20, 0)
+	c.recv() or { println("silence: ${kind(err.kind)}, timed_out ${c.timed_out()}") }
+	c.close()
+	println("client file removed: ${!exists(cp)}")
+
+	// a live server at the path is not replaced; a socket file nobody listens on
+	// (here: the live server's file moved away, then the server closed) is
+	println("a live server: ${listen_kind(sp)}")
+	stale := "${dir}/stale"
+	os.rename(sp, stale) or { panic(err.msg) }
+	s.close() // finds nothing at sp: stale stays
+	println("stale file left: ${exists(stale)}")
+	s3 := net.listen_unixgram(stale) or { panic(err.msg) }
+	anon.close()
+	d0 := net.dial_unixgram(stale) or { panic(err.msg) }
+	d0.send("to the replacement") or { panic(err.msg) }
+	t0 := s3.recv() or { panic(err.msg) }
+	println(t0.data)
+	d0.close()
+	s3.close()
+	println("replacement's file removed at close: ${!exists(stale)}")
+
+	// a server whose file was deleted and made again by a newer one must leave
+	// the newer one's file alone when it closes
+	s1 := net.listen_unixgram(sp) or { panic(err.msg) }
+	os.unlink(sp) or { panic(err.msg) }
+	s2 := net.listen_unixgram(sp) or { panic(err.msg) }
+	s1.close()
+	println("newer server's file kept: ${exists(sp)}")
+	d := net.dial_unixgram(sp) or { panic(err.msg) }
+	d.send("to the newer") or { panic(err.msg) }
+	t := s2.recv() or { panic(err.msg) }
+	println(t.data)
+	d.close()
+	s2.close()
+	s2.close()
+	println("file removed at close: ${!exists(sp)}")
+
+	// what is not a socket is not ours to remove
+	f := io.create(sp) or { panic(err.msg) }
+	f.close() or {}
+	println("a file: ${listen_kind(sp)}, still there ${exists(sp)}")
+	os.unlink(sp) or {}
+	os.symlink("elsewhere", sp) or { panic(err.msg) }
+	println("a link: ${listen_kind(sp)}, still there ${exists(sp)}")
+	os.unlink(sp) or {}
+	os.mkdir(sp, 0o700) or { panic(err.msg) }
+	println("a directory: ${listen_kind(sp)}, still there ${exists(sp)}")
+	os.rmdir(sp) or {}
+
+	// a full socket: a send waits for room, and write_ms bounds the wait
+	idle := net.listen_unixgram(sp) or { panic(err.msg) }
+	w := net.dial_unixgram(sp) or { panic(err.msg) }
+	w.timeouts(0, 50)
+	println("a server that never reads: ${fill(w)}")
+	w.close()
+	idle.close()
+
+	mut x := "x"
+	for i in 0..9 {
+		x = x + x // 512
+	}
+	long := "${dir}/${x}"
+	println("too long: ${listen_kind(long)}")
+	// sun_path holds 108 bytes, the last for the NUL: 107 is the longest path
+	room := 107 - dir.len - 1 // the name that makes the whole path 107 bytes
+	println("107 bytes: ${listen_kind("${dir}/${x[..room]}")}, 108 bytes: ${listen_kind("${dir}/${x[..room + 1]}")}")
+	println("a control byte: ${listen_kind("${dir}/a\nb")}")
+	println("empty: ${listen_kind("")}")
+	net.dial_unixgram(long) or { println("too long to dial: ${kind(err.kind)}") }
+	net.dial_unixgram("${dir}/nobody") or { println("nobody there: ${kind(err.kind)}") }
+	os.rmdir(dir) or { println("directory not empty: ${dir}") }
+	os.unlink(stem.path) or {}
+}

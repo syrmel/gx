@@ -1,0 +1,18 @@
+# a use before an assignment in the text, in a loop: the second time round x is p, which is not keep
+# expect: refused
+# fault-under: var-flow
+fn f(mut o &N, keep q &N, p &N) {
+    var x = q
+    loop {
+        o.g = x
+        x = p
+    }
+}
+fn main() {
+    let a = new N{}
+    let b = new N{}
+    pool {
+        let c = new N{}
+        f(a, b, c)
+    }
+}

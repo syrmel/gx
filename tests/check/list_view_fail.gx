@@ -1,0 +1,4 @@
+fn main() {
+	mut xs := [1, 2]
+	_ := xs.pop() or { 0 } // a view has no pop
+}

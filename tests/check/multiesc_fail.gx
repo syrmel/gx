@@ -1,0 +1,11 @@
+fn f() &int {
+	mut x := 1
+	return &x
+}
+
+fn g() {
+	mut out := list[string]{}
+	pool {
+		out.push("a" + "b")
+	}
+}

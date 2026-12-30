@@ -1,0 +1,9 @@
+len=13 total=456
+[100 2 3 0]
+[3 0 10] len=3
+alias sees write: -2
+parent after push to view: 20
+backup: 1 tags
+rotate: 2 tags
+grid=5
+empty=0

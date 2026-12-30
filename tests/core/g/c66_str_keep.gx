@@ -1,0 +1,20 @@
+// c66: a callee stores a string parameter, which must be keep
+// expect: refused E2026
+
+struct T {
+	s string
+	x int
+}
+
+fn put(mut o &T, s string) {
+	o.s = s
+}
+
+fn main() {
+	mut o := &T{s: "", x: 0}
+	pool {
+		a := "f${1}"
+		put(o, a)
+	}
+	println(o.s)
+}

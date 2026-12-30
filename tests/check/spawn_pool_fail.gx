@@ -1,0 +1,14 @@
+// a value made in a pool inside the taskgroup could be freed while the task runs
+fn show(s string) {
+	println(s)
+}
+
+fn main() {
+	taskgroup {
+		pool {
+			s := "made in a pool"
+			spawn show(lift(s)) // fine: kept outside the pool
+			spawn show("${s}!")
+		}
+	}
+}

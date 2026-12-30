@@ -1,0 +1,16 @@
+# a call through a function value is checked against the marks of its type: run's body may
+# not store through a parameter without into, whichever function it is given
+# expect: refused
+# fault-under: valmarks
+fn setl(into p &F) {
+    p.l = new Leaf{}
+}
+fn run(f fn(into &F), a &F) {
+    f(a)
+}
+fn main() {
+    let outer = new F{}
+    pool {
+        run(setl, outer)
+    }
+}

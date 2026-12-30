@@ -1,0 +1,139 @@
+// timeout: run a command, and signal it if it runs too long (GNU coreutils'
+// timeout).
+//   timeout [-v] [-s SIGNAL] [-k DURATION] [--preserve-status] [--foreground]
+//           DURATION COMMAND [ARG]...
+// DURATION as sleep's; 0 runs the command without a limit. As GNU's, it
+// leads a process group of its own (not with --foreground) and signals the
+// whole group, itself included (so SIGKILL ends it too); signals it gets
+// (INT, QUIT, HUP, TERM and SIGNAL) are passed on the same way. Exits with
+// 124 if the command timed out (unless --preserve-status), 125 if timeout
+// failed, 126 or 127 if the command couldn't be run; else as the command
+// did, dying by the same signal if a signal (not timeout's) ended it.
+import "lib/flag.gx"
+import "lib/proc.gx"
+import "common.gx"
+import "lib/os.gx"
+
+const TIMED_OUT = 124
+const FAILED = 125
+
+struct Opts {
+	sig int
+	kill_after f64 // 0: none
+	foreground bool
+	preserve bool
+	verbose bool
+}
+
+fn usage(msg string) int {
+	common.usage(msg)
+	return FAILED
+}
+
+// milliseconds for a wait of s seconds; -1 (no limit) for 0 and huge ones
+fn ms(s f64) int {
+	return if s <= 0 || s >= 9e15 { -1 } else { int(s * 1000 + 0.999) }
+}
+
+// send sig to the command and, outside --foreground, to the group (which
+// ignores it here first, so timeout survives it unless it is KILL)
+fn send(o &Opts, pid int, sig int, command string) {
+	if o.verbose {
+		pool { // timeout may forward any number of signals
+			common.warn("sending signal ${proc.signal_name(sig)} to command ${common.q(command)}")
+		}
+	}
+	proc.kill(pid, sig) or {}
+	if !o.foreground {
+		proc.ignore(sig)
+		proc.kill(0, sig) or {}
+		if sig != proc.SIGKILL && sig != 18 { // nor SIGCONT: a stopped command wakes to take it
+			proc.kill(pid, 18) or {}
+			proc.ignore(18)
+			proc.kill(0, 18) or {}
+		}
+	}
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 's', long: "signal", arg: flag.REQUIRED},
+		flag.Opt{short: 'k', long: "kill-after", arg: flag.REQUIRED},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+		flag.Opt{short: 0, long: "foreground", arg: flag.NONE},
+		flag.Opt{short: 0, long: "preserve-status", arg: flag.NONE},
+	]
+	p := flag.parse_posix(specs, os.args()) or { return usage(err.msg) }
+	mut o := Opts{sig: proc.SIGTERM, kill_after: 0, foreground: false, preserve: false, verbose: false}
+	for f in p.opts {
+		match f.name {
+			"signal" {
+				o.sig = proc.signal(f.value) or { return usage("${common.q(f.value)}: invalid signal") }
+			}
+			"kill-after" {
+				o.kill_after = common.duration(f.value) or {
+					return usage("invalid time interval ${common.q(f.value)}")
+				}
+			}
+			"verbose" { o.verbose = true }
+			"foreground" { o.foreground = true }
+			else { o.preserve = true }
+		}
+	}
+	if p.args.len < 2 {
+		return usage("")
+	}
+	limit := common.duration(p.args[0]) or { return usage("invalid time interval ${common.q(p.args[0])}") }
+	command := p.args[1..]
+	if !o.foreground {
+		proc.new_group() or {} // fails only if already a group leader, which is as good
+	}
+	for s in [proc.SIGINT, proc.SIGQUIT, proc.SIGHUP, proc.SIGTERM, o.sig] {
+		if s != 0 && s != proc.SIGKILL {
+			proc.watch(s) or {}
+		}
+	}
+	proc.ignore(proc.SIGTTIN) // the command, not timeout, reads the terminal
+	proc.ignore(proc.SIGTTOU)
+	pid := proc.start(command, false) or {
+		common.warn("failed to run command ${common.q(command[0])}: ${err.msg}")
+		return if err.kind == ErrorKind.NotFound { 127 } else { 126 }
+	}
+	mut timed_out := false
+	mut wait := ms(limit)
+	mut next := o.sig // what to send when the time is up: the signal, then KILL after -k
+	mut kill_after := o.kill_after
+	for {
+		got := proc.wait_for(pid, wait) or {
+			common.warn("error waiting for command: ${err.msg}")
+			return FAILED
+		}
+		match got {
+			Ended(e) {
+				s := e.status
+				if s.exited {
+					return if timed_out && !o.preserve { TIMED_OUT } else { s.code }
+				}
+				if !timed_out {
+					proc.die_by(s.signal) // as the command died
+				}
+				return if o.preserve || s.signal == proc.SIGKILL { 128 + s.signal } else { TIMED_OUT }
+			}
+			TimeUp {
+				timed_out = true
+				send(&o, pid, next, command[0])
+			}
+			Signal(g) {
+				send(&o, pid, g.n, command[0])
+			}
+		}
+		if kill_after > 0 { // after the first signal: KILL once this is up too
+			wait = ms(kill_after)
+			kill_after = 0
+			next = proc.SIGKILL
+		} else {
+			wait = -1
+		}
+	}
+	return 0
+}

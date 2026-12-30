@@ -1,0 +1,1 @@
+tests/parse/blockstwice_fail.gx:1:8: error: blocks twice [E0080]

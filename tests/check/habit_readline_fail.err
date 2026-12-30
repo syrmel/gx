@@ -1,0 +1,1 @@
+tests/check/habit_readline_fail.gx:3:11: error: undefined: read_line (since 0.43.0 it is io.read_line(): import "lib/io.gx") [E1105]

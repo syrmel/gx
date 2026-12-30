@@ -1,0 +1,1 @@
+tests/check/fmtpad_fail.gx:2:13: error: zero padding needs a number, got string [E1232]

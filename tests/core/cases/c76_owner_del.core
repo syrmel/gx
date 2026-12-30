@@ -1,0 +1,10 @@
+# deleting an entry frees its copy, unless a name still reads it (3.20)
+# expect: ok
+# fault-under: owner-nopin
+fn main() {
+    let o = new P_Str{}
+    o.add("b")
+    let x = o[1]
+    o.del(1)
+    o.add(x)
+}

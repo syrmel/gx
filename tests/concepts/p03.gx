@@ -1,0 +1,8 @@
+struct Bag { xs []int; n int }
+fn main() {
+	mut a := Bag{xs: [1, 2], n: 1}
+	mut b := a
+	b.n = 5
+	b.xs[0] = 7
+	println("${a.n} ${a.xs[0]}")
+}

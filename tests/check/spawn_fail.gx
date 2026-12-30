@@ -1,0 +1,27 @@
+fn work(x int) {
+	println("${x}")
+}
+
+fn value(x int) int {
+	return x
+}
+
+fn failing(x int) ! { // may be spawned: its taskgroup must then be handled
+	if x > 0 {
+		return error("no")
+	}
+}
+
+fn main() {
+	spawn work(1)
+	taskgroup {
+		spawn value(2)
+		spawn failing(3)
+		spawn println("x")
+		f := work
+		spawn f(4)
+		defer {
+			spawn work(5)
+		}
+	}
+}

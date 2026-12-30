@@ -1,0 +1,58 @@
+// A task waiting on a descriptor stays waiting where it is while the
+// runtime's table of descriptors grows (another task waits on a high
+// number), and its time running out takes it off cleanly: a later byte
+// wakes nobody who has gone. (make check-san runs this under ASan: the
+// waiter once kept a pointer into the table's old copy.)
+#include <unistd.h>
+fn C.pipe(fds &i32) i32
+fn C.dup2(old i32, new i32) i32
+fn C.write(fd i32, p &void, n usize) i64
+
+struct Pipe {
+	r i32
+	w i32
+}
+
+fn pipe() Pipe {
+	mut fds := [i32(0), i32(0)]
+	assert(C.pipe(&fds[0]) == 0)
+	return Pipe{r: fds[0], w: fds[1]}
+}
+
+fn waiter(fd i32) {
+	wait_read_for(fd, 20) or {
+		println("waiter: ${err.msg}")
+		// still running, and waiting elsewhere as the byte arrives
+		sleep(40) or { return }
+		println("waiter: done")
+		return
+	}
+	println("waiter: ready")
+}
+
+// waits on numbers that grow the table past 64, 128, ... 1024
+fn grower(p Pipe) {
+	for fd in [i32(70), 140, 300, 600, 900] {
+		assert(C.dup2(p.r, fd) == fd)
+		wait_read_for(fd, 0) or {}
+	}
+	println("grower: grown")
+}
+
+fn main() {
+	p := pipe()
+	q := pipe()
+	taskgroup {
+		spawn waiter(p.r)
+		sleep(1) or { return }
+		spawn grower(q)
+		sleep(40) or { return }
+		assert(C.write(p.w, "x".cstr(), 1) == 1)
+		wait_read_for(p.r, 1000) or {
+			println("main: ${err.msg}")
+			return
+		}
+		println("main: ready")
+	}
+	println("end")
+}

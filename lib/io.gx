@@ -1,0 +1,729 @@
+// io: files by descriptor, and reading them in chunks or lines.
+//   import "lib/io.gx"
+//   f := io.open(path) or { ... }        // err.msg: "No such file or directory", err.kind: NotFound
+//   mut r := io.reader(f)
+//   for {
+//       pool {
+//           line := r.line() or { break }  // a copy, in this pool
+//           ...
+//       }
+//   }
+//   msg := r.error() or { "" }             // why reading stopped, if not the end
+// A Reader starts with a small buffer and doubles it, up to 128 KB a read,
+// while reads fill it. Its state is numbers and a byte buffer it only extends, so its
+// methods can be called inside a pool; what they return is copied into the
+// current arena. Errors are C's errno; strerror gives the message.
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+C {
+	static int64_t gxio_open(const char *path, int64_t how)
+	{
+		int flags = how == 0 ? O_RDONLY : how == 1 ? O_WRONLY | O_CREAT | O_TRUNC : O_WRONLY | O_CREAT | O_APPEND;
+		int fd;
+
+		do
+			fd = open(path, flags, 0666);
+		while (fd < 0 && errno == EINTR);
+		return fd < 0 ? -errno : fd;
+	}
+
+	/* created with mode (cut by the umask) if missing, emptied if not;
+	 * excl: fail if it exists */
+	static int64_t gxio_create(const char *path, int64_t mode, int64_t excl)
+	{
+		int fd;
+
+		do
+			fd = open(path, O_WRONLY | O_CREAT | (excl ? O_EXCL : O_TRUNC), (mode_t)mode);
+		while (fd < 0 && errno == EINTR);
+		return fd < 0 ? -errno : fd;
+	}
+
+	static int64_t gxio_read(int64_t fd, char *buf, int64_t n)
+	{
+		ssize_t r;
+
+		do
+			r = read((int)fd, buf, (size_t)n);
+		while (r < 0 && errno == EINTR);
+		return r < 0 ? -errno : (int64_t)r;
+	}
+
+	/* all n bytes, or -errno */
+	static int64_t gxio_write(int64_t fd, const char *p, int64_t n)
+	{
+		while (n > 0) {
+			ssize_t w = write((int)fd, p, (size_t)n);
+
+			if (w < 0 && errno == EINTR)
+				continue;
+			if (w < 0)
+				return -errno;
+			p += w;
+			n -= (int64_t)w;
+		}
+		return 0;
+	}
+
+	static int64_t gxio_close(int64_t fd)
+	{
+		return close((int)fd) < 0 ? -errno : 0;
+	}
+
+	/* the offset of the first c in p[0..n), or -1 */
+	static int64_t gxio_index(const char *p, int64_t n, int64_t c)
+	{
+		const char *q = n > 0 ? memchr(p, (int)c, (size_t)n) : NULL;
+
+		return q ? (int64_t)(q - p) : -1;
+	}
+
+	/* a new file made from template (ending in XXXXXX, replaced), open for
+	 * reading and writing: the descriptor, or -errno */
+	static int64_t gxio_temp(char *template)
+	{
+		int fd = mkstemp(template);
+
+		return fd < 0 ? -errno : fd;
+	}
+
+	static int64_t gxio_remove(const char *path)
+	{
+		return unlink(path) < 0 ? -errno : 0;
+	}
+
+	static int64_t gxio_seek(int64_t fd, int64_t pos)
+	{
+		return lseek((int)fd, (off_t)pos, SEEK_SET) < 0 ? -errno : 0;
+	}
+
+	static void gxio_move(char *dst, const char *src, int64_t n)
+	{
+		memmove(dst, src, (size_t)n);
+	}
+
+	/* the size of a regular file, else 0 (a hint for the first buffer) */
+	static int64_t gxio_size(int64_t fd)
+	{
+		struct stat sb;
+
+		return fstat((int)fd, &sb) == 0 && S_ISREG(sb.st_mode) ? (int64_t)sb.st_size : 0;
+	}
+
+	/* a line of stdin (stdio's, as C code reading it shares): its length
+	 * without the newline, -1 at the end, -2 on an error; the bytes in
+	 * gxio_line() until the next call */
+	static GXR_TLS char *gxio_lbuf;
+	static GXR_TLS size_t gxio_lcap;
+	static int64_t gxio_getline(void)
+	{
+		size_t n = 0;
+		int ch, got = 0;
+
+		while ((ch = getchar()) != EOF) {
+			got = 1;
+			if (ch == '\n')
+				break;
+			if (n + 1 >= gxio_lcap) {
+				size_t ncap = gxio_lcap ? gxio_lcap * 2 : 128;
+				char *q = realloc(gxio_lbuf, ncap);
+
+				if (!q)
+					return -2;
+				gxio_lbuf = q;
+				gxio_lcap = ncap;
+			}
+			gxio_lbuf[n++] = (char)ch;
+		}
+		if (ch == EOF && ferror(stdin))
+			return -2;
+		if (!got)
+			return -1;
+		if (!gxio_lbuf) {
+			gxio_lbuf = malloc(128);
+			if (!gxio_lbuf)
+				return -2;
+			gxio_lcap = 128;
+		}
+		gxio_lbuf[n] = '\0';
+		return (int64_t)n;
+	}
+	static const char *gxio_line(void) { return gxio_lbuf; }
+
+	static const char *gxio_strerror(int64_t e)
+	{
+		return strerror((int)e);
+	}
+}
+
+// the helpers take and give G ints (int64_t), converting for C
+fn C.gxio_open(path &C.char, how i64) i64
+fn C.gxio_create(path &C.char, mode i64, excl i64) i64
+fn C.gxio_read(fd i64, buf &C.char, n i64) i64
+fn C.gxio_write(fd i64, p &C.char, n i64) i64
+fn C.gxio_close(fd i64) i64
+fn C.gxio_index(p &C.char, n i64, c i64) i64
+fn C.gxio_move(dst &C.char, src &C.char, n i64)
+fn C.gxio_size(fd i64) i64
+fn C.gxio_getline() i64
+fn C.gxio_line() &C.char
+fn C.gxio_temp(template &C.char) i64
+fn C.gxio_remove(path &C.char) i64
+fn C.gxio_seek(fd i64, pos i64) i64
+fn C.gxio_strerror(e i64) &C.char
+
+// The message for an errno value: "No such file or directory".
+fn strerror(e int) string {
+	return string(C.gxio_strerror(e))
+}
+
+pub struct File {
+	fd int
+}
+
+pub fn stdin() File {
+	return File{fd: 0}
+}
+
+pub fn stdout() File {
+	return File{fd: 1}
+}
+
+// path opened for reading
+pub fn open(path string) !File {
+	return opened(C.gxio_open(path.cstr(), 0))
+}
+
+// path opened for writing and emptied, made if missing (mode 0666 less the umask)
+pub fn create(path string) !File {
+	return opened(C.gxio_open(path.cstr(), 1))
+}
+
+// path opened for writing at its end, made if missing (mode 0666 less the umask)
+pub fn append(path string) !File {
+	return opened(C.gxio_open(path.cstr(), 2))
+}
+
+// path opened for writing and emptied, or made with mode (less the umask)
+// if missing
+pub fn create_mode(path string, mode u32) !File {
+	return opened(C.gxio_create(path.cstr(), i64(mode), 0))
+}
+
+// path made with mode (less the umask) and opened for writing; fails if it exists
+pub fn create_new(path string, mode u32) !File {
+	return opened(C.gxio_create(path.cstr(), i64(mode), 1))
+}
+
+fn opened(fd i64) !File {
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, strerror(-fd))
+	}
+	return File{fd: int(fd)}
+}
+
+// all of s, or the error
+pub fn (f File) write(s string) ! {
+	if s.len == 0 {
+		return
+	}
+	e := C.gxio_write(f.fd, s.cstr(), s.len)
+	if e < 0 {
+		return error(ErrorKind.System, -e, strerror(-e))
+	}
+}
+
+// what one read gives into buf: the count, 0 at the end
+pub fn (f File) read(mut buf []u8) !int {
+	n := C.gxio_read(f.fd, buf.cptr(), buf.len)
+	if n < 0 {
+		return error(ErrorKind.System, -n, strerror(-n))
+	}
+	return n
+}
+
+// all of b, or the error (a []u8: a const one can't be given to C, which
+// has no read-only pointers here)
+pub fn (f File) write_bytes(mut b []u8) ! {
+	if b.len == 0 {
+		return
+	}
+	e := C.gxio_write(f.fd, b.cptr(), b.len)
+	if e < 0 {
+		return error(ErrorKind.System, -e, strerror(-e))
+	}
+}
+
+// A new, empty file in dir, open for reading and writing; its path is in
+// TempFile. The caller removes it (os.unlink) when done.
+pub struct TempFile {
+	file File
+	path string
+}
+
+pub fn temp(dir string, prefix string) !TempFile {
+	mut t := list[u8]{}
+	t.extend("${dir}/${prefix}XXXXXX")
+	t.push(0)
+	fd := C.gxio_temp(t.cptr())
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, strerror(-fd))
+	}
+	return TempFile{file: File{fd: fd}, path: string(t[..t.len - 1])}
+}
+
+fn remove(path string) ! {
+	e := C.gxio_remove(path.cstr())
+	if e < 0 {
+		return error(ErrorKind.System, -e, strerror(-e))
+	}
+}
+
+// the next read or write at pos, counted from the start; past the end is
+// allowed (a write there leaves zeros before it), a negative pos or a pipe
+// fails
+pub fn (f File) seek(pos int) ! {
+	e := C.gxio_seek(f.fd, pos)
+	if e < 0 {
+		return error(ErrorKind.System, -e, strerror(-e))
+	}
+}
+
+// back to the start, to read what was written
+pub fn (f File) rewind() ! {
+	f.seek(0)?
+}
+
+pub fn (f File) close() ! {
+	e := C.gxio_close(f.fd)
+	if e < 0 {
+		return error(ErrorKind.System, -e, strerror(-e))
+	}
+}
+
+const CHUNK = 131072 // the most one read asks for, once the input proves large
+const FIRST = 4096   // what a new reader starts with: small files stay small
+
+pub struct Reader {
+	f File
+	buf list[u8] // buf[start..end] is read and not yet returned; buf only grows
+	start int
+	end int
+	eof bool
+	errno int // why reading stopped, if not the end; 0 otherwise
+	over int  // until_max's limit, once a piece went past it; 0 otherwise
+	bytes u64 // read so far
+}
+
+pub fn reader(f File) Reader {
+	return Reader{f: f, buf: list([]u8.zero(FIRST + 1)), start: 0, end: 0, eof: false, errno: 0, over: 0, bytes: 0}
+}
+
+// Why reading stopped, if not the end of the input: the system's error
+// (kind and errno as C gave it), or TooLarge after until_max's limit.
+pub fn (r &Reader) error() ?Error {
+	if r.over > 0 {
+		return error(ErrorKind.TooLarge, "line longer than ${r.over - 1} bytes")
+	}
+	if r.errno == 0 {
+		return none
+	}
+	return error(ErrorKind.System, r.errno, strerror(r.errno))
+}
+
+// Reads more after what is buffered, moving it to the front or growing the
+// buffer as needed: false at the end of the input or on an error.
+fn (mut r &Reader) fill() bool {
+	if r.eof {
+		return false
+	}
+	if r.start > 0 && r.start == r.end {
+		r.start = 0
+		r.end = 0
+	}
+	half := (r.buf.len - 1) / 2
+	if r.buf.len - 1 - r.end < half {
+		if r.start > 0 {
+			n := r.end - r.start
+			C.gxio_move(r.buf.cptr(), r.buf[r.start..r.end].cptr(), n)
+			r.start = 0
+			r.end = n
+		}
+		if r.buf.len - 1 - r.end < half { // a long line: room for more of it
+			r.buf.extend(r.buf[..r.buf.len]) // doubles; the copy of old bytes is never read, and no temporary is allocated
+		}
+	}
+	want := r.buf.len - 1 - r.end
+	n := C.gxio_read(r.f.fd, r.buf[r.end..].cptr(), want)
+	if n <= 0 {
+		r.eof = true
+		if n < 0 {
+			r.errno = -n
+		}
+		return false
+	}
+	r.end += n
+	r.bytes += u64(n)
+	if n == want && r.buf.len - 1 < CHUNK { // the read filled it: a large input, read more at once
+		r.buf.extend(r.buf[..r.buf.len - 1])
+	}
+	return true
+}
+
+// The next bytes of the input as they come (a copy, at most what one read
+// gives); none at the end or on an error.
+pub fn (mut r &Reader) chunk() ?string {
+	if r.start == r.end && !r.fill() {
+		return none
+	}
+	s := string(r.buf[r.start..r.end])
+	r.start = r.end
+	return s
+}
+
+// The next n bytes of the input, not taken (a copy; fewer at the end of the
+// input or after an error): to look at what is coming, a file's first
+// bytes, say, before reading it by lines.
+pub fn (mut r &Reader) ahead(n int) string {
+	for r.end - r.start < n && r.fill() {
+	}
+	mut m := r.end - r.start
+	if m > n {
+		m = n
+	}
+	return string(r.buf[r.start..r.start + m])
+}
+
+// The next line, with its terminator (a copy); the last line lacks it if
+// the input doesn't end in one. none at the end or on an error.
+pub fn (mut r &Reader) line() ?string {
+	return r.until('\n')
+}
+
+// The next piece of input ending in sep (included), as line() for '\n'.
+pub fn (mut r &Reader) until(sep u8) ?string {
+	return r.piece(sep, -1)
+}
+
+// The next line, as line(), but at most max bytes with its terminator: a
+// longer one stops the reader (none, and error() says TooLarge) after reading
+// no more than about max bytes of it, not all of it.
+pub fn (mut r &Reader) line_max(max int) ?string {
+	return r.piece('\n', max)
+}
+
+// The next piece, as until(sep), but at most max bytes with sep (see line_max).
+pub fn (mut r &Reader) until_max(sep u8, max int) ?string {
+	return r.piece(sep, max)
+}
+
+// max < 0: no limit
+fn (mut r &Reader) piece(sep u8, max int) ?string {
+	if r.over > 0 {
+		return none
+	}
+	mut from := r.start
+	for {
+		if r.end > from {
+			i := C.gxio_index(r.buf[from..].cptr(), r.end - from, i64(sep))
+			if i >= 0 {
+				stop := from + i + 1
+				if max >= 0 && stop - r.start > max {
+					r.over = max + 1 // (max may be 0: over is "a limit was passed")
+					return none
+				}
+				s := string(r.buf[r.start..stop])
+				r.start = stop
+				return s
+			}
+		}
+		if max >= 0 && r.end - r.start > max {
+			r.over = max + 1
+			return none
+		}
+		from = r.end - r.start // after fill() moves the data, the offset from start
+		if !r.fill() {
+			if r.start == r.end {
+				return none
+			}
+			s := string(r.buf[r.start..r.end])
+			r.start = r.end
+			return s
+		}
+		from += r.start
+	}
+}
+
+// A whole file by name. Fails (kind and errno as C gave them) with
+// "cannot open PATH: REASON" or "cannot read PATH: REASON".
+pub fn read_file(path string) !string {
+	fd := C.gxio_open(path.cstr(), 0)
+	if fd < 0 {
+		return error(ErrorKind.System, -fd, "cannot open ${path}: ${strerror(-fd)}")
+	}
+	hint := C.gxio_size(fd)
+	// one buffer of the file's size and a byte more (to see the end); a pipe, or a
+	// file that grew, goes on in a list
+	mut data := []u8.zero(if hint > 0 { hint + 1 } else { 65536 })
+	mut n := 0
+	mut rest := list[u8]{}
+	mut failed := 0
+	for {
+		if n == data.len {
+			rest.extend(data)
+			n = 0
+		}
+		got := C.gxio_read(fd, data[n..].cptr(), data.len - n)
+		if got < 0 {
+			failed = -got
+			break
+		}
+		if got == 0 {
+			break
+		}
+		n += got
+	}
+	C.gxio_close(fd)
+	if failed != 0 {
+		return error(ErrorKind.System, failed, "cannot read ${path}: ${strerror(failed)}")
+	}
+	if rest.len == 0 {
+		return string(data[..n])
+	}
+	rest.extend(data[..n])
+	return string(rest)
+}
+
+// A line of standard input without its newline (a copy); none at the end.
+// A read error panics. stdin is C's stdio, so C code reading it sees the
+// same bytes; io.reader(io.stdin()) reads the descriptor and must not be
+// mixed with it.
+pub fn read_line() ?string {
+	n := C.gxio_getline()
+	if n == -1 {
+		return none
+	}
+	if n < 0 {
+		panic("error reading stdin")
+	}
+	return string(C.gxio_line(), n)
+}
+
+// All the input of f from where it is, as one string (a copy). A read
+// error fails the call, as does nothing short of the end of the input.
+pub fn read_all(f File) !string {
+	mut r := reader(f)
+	mut b := list[u8]{}
+	for {
+		s := r.chunk() or { break }
+		b.extend(s)
+	}
+	if r.errno != 0 {
+		return error(ErrorKind.System, r.errno, strerror(r.errno))
+	}
+	return string(b)
+}
+
+// Anything text can be written to: a File (held by value), a &BufWriter,
+// a net.Conn, a &strings.Builder, a &hash.Hasher, or a type of your own
+// with this method.
+pub interface Writer {
+	fn (mut) write(s string) !
+}
+
+// A buffered writer: write() copies into a buffer of BUF bytes, written out
+// when full and by flush(). Its state is numbers and a buffer written in
+// place, so write can be called inside pools. Errors: errno, as Reader;
+// once one happens it stays, and every later write fails with it.
+pub struct BufWriter {
+	f File
+	buf []u8
+	fill int
+	errno int
+}
+
+const BUF = 65536
+
+pub fn writer(f File) BufWriter {
+	return BufWriter{f: f, buf: []u8.zero(BUF), fill: 0, errno: 0}
+}
+
+// s, buffered; fails once a write has failed (the first failure's errno)
+pub fn (mut w &BufWriter) write(s string) ! {
+	if w.errno != 0 {
+		return error(ErrorKind.System, w.errno, strerror(w.errno))
+	}
+	if w.fill + s.len > w.buf.len {
+		w.flush() or {}
+	}
+	if s.len >= w.buf.len {
+		e := C.gxio_write(w.f.fd, s.cstr(), s.len)
+		if e < 0 {
+			w.errno = -e
+			return error(ErrorKind.System, w.errno, strerror(w.errno))
+		}
+		return
+	}
+	if w.errno != 0 { // the flush above failed
+		return error(ErrorKind.System, w.errno, strerror(w.errno))
+	}
+	if s.len > 0 {
+		C.gxio_move(w.buf[w.fill..].cptr(), s.cstr(), s.len)
+		w.fill += s.len
+	}
+}
+
+// what is buffered, written out; fails with the first write error, which
+// stays (every later write and flush fails with it)
+pub fn (mut w &BufWriter) flush() ! {
+	if w.fill > 0 && w.errno == 0 {
+		e := C.gxio_write(w.f.fd, w.buf.cptr(), w.fill)
+		if e < 0 {
+			w.errno = -e
+		}
+	}
+	w.fill = 0
+	if w.errno != 0 {
+		return error(ErrorKind.System, w.errno, strerror(w.errno))
+	}
+}
+
+// The first write error, if there was one.
+pub fn (w &BufWriter) error() ?Error {
+	if w.errno == 0 {
+		return none
+	}
+	return error(ErrorKind.System, w.errno, strerror(w.errno))
+}
+
+test "ahead shows what is coming and takes nothing" {
+	t := temp("/tmp", "iotest")?
+	defer remove(t.path) or {}
+	t.file.write("first line\nsecond\nthird")?
+	t.file.rewind()?
+	mut r := reader(t.file)
+	assert_eq(r.ahead(5), "first")
+	assert_eq(r.ahead(5), "first")
+	assert_eq(r.line() or { "" }, "first line\n")
+	assert_eq(r.ahead(100), "second\nthird")
+	assert_eq(r.line() or { "" }, "second\n")
+	assert_eq(r.ahead(0), "")
+	assert_eq(r.line() or { "" }, "third")
+	assert_eq(r.ahead(3), "")
+	t.file.close()?
+}
+
+test "ahead reaches past the first read" {
+	t := temp("/tmp", "iotest")?
+	defer remove(t.path) or {}
+	mut b := list[u8]{}
+	for i in 0..100000 {
+		b.push(u8(97 + i % 26))
+	}
+	b.push(0)
+	t.file.write(string(b))?
+	t.file.rewind()?
+	mut r := reader(t.file)
+	head := r.ahead(100001)
+	assert_eq(head.len, 100001)
+	assert_eq(int(head[100000]), 0)
+	assert_eq(r.ahead(10), "abcdefghij")
+	t.file.close()?
+}
+
+test "read_all reads to the end, and says when it can't" {
+	t := temp("/tmp", "iotest")?
+	defer remove(t.path) or {}
+	assert_eq(read_all(t.file)?, "")
+	mut b := list[u8]{}
+	for i in 0..200000 {
+		b.push(u8(97 + i % 26))
+	}
+	t.file.write(string(b))?
+	t.file.rewind()?
+	got := read_all(t.file)?
+	assert_eq(got.len, 200000)
+	assert_eq(got, string(b))
+	assert_eq(read_all(t.file)?, "") // at the end already
+	t.file.close()?
+	dir := open("/tmp")?
+	read_all(dir) or {
+		assert_eq(err.code, 21) // EISDIR
+		return
+	}
+	assert(false, "read_all of a directory succeeded")
+}
+
+test "line_max stops a long line and says why" {
+	t := temp("/tmp", "iotest")?
+	defer remove(t.path) or {}
+	t.file.write("abc\ndefgh\nij")?
+	t.file.rewind()?
+	mut r := reader(t.file)
+	assert_eq(r.line_max(4) or { "" }, "abc\n") // 4 bytes with the terminator: at the limit
+	assert(r.line_max(4) == none)
+	e := r.error() or { error(ErrorKind.Other, "no error") }
+	assert_eq(e.kind == ErrorKind.TooLarge, true)
+	assert(r.line_max(100) == none) // the reader has stopped
+	t.file.close()?
+}
+
+test "until_max: the last piece without a terminator, a limit of exactly its length" {
+	t := temp("/tmp", "iotest")?
+	defer remove(t.path) or {}
+	t.file.write("ab;cd")?
+	t.file.rewind()?
+	mut r := reader(t.file)
+	assert_eq(r.until_max(';', 3) or { "" }, "ab;")
+	assert_eq(r.until_max(';', 2) or { "" }, "cd") // 2 bytes, no terminator: fits
+	assert(r.until_max(';', 2) == none)
+	assert(r.error() == none)
+	t.file.close()?
+}
+
+test "line_max reads little of a huge line" {
+	t := temp("/tmp", "iotest")?
+	defer remove(t.path) or {}
+	mut b := list[u8]{}
+	for i in 0..1000000 {
+		b.push(97)
+	}
+	t.file.write(string(b))?
+	t.file.rewind()?
+	mut r := reader(t.file)
+	assert(r.line_max(1000) == none)
+	assert(r.bytes < 400000) // not the megabyte
+	t.file.close()?
+}
+
+test "read_file reads a whole file, and says why it can't" {
+	t := temp("/tmp", "iotest")?
+	defer remove(t.path) or {}
+	assert_eq(read_file(t.path)?, "")
+	mut b := list[u8]{}
+	for i in 0..200000 {
+		b.push(u8(97 + i % 26))
+	}
+	t.file.write(string(b))?
+	assert_eq(read_file(t.path)?, string(b))
+	read_file("/nonexistent/x") or {
+		assert_eq(err.msg, "cannot open /nonexistent/x: No such file or directory")
+		assert_eq(err.kind == ErrorKind.NotFound, true)
+		return
+	}
+	assert(false, "read_file of a missing file succeeded")
+}
+
+test "read_file of a directory fails on the read" {
+	read_file("/tmp") or {
+		assert_eq(err.msg, "cannot read /tmp: Is a directory")
+		return
+	}
+	assert(false, "read_file of a directory succeeded")
+}

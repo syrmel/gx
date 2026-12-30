@@ -1,0 +1,1 @@
+tests/run/index_panic.gx:3: panic: string index 3 out of range (len 3)

@@ -1,0 +1,24 @@
+// an if expression giving a result must be handled where it stands
+fn a(x int) !int {
+	return x
+}
+
+fn kept(c bool) {
+	x := if c { a(1) } else { a(2) }
+	println("${x}")
+}
+
+fn mixed(c bool) {
+	y := (if c { a(1) } else { 5 }) or { 0 }
+	println("${y}")
+}
+
+fn passed(c bool) {
+	println("${if c { a(1) } else { a(2) }}")
+}
+
+fn main() {
+	kept(true)
+	mixed(true)
+	passed(true)
+}

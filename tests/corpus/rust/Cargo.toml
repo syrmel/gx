@@ -1,0 +1,22 @@
+[package]
+name = "corpus"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0 AND 0BSD AND BSD-3-Clause AND MIT AND Zlib"
+
+# std, a few extern "C" declarations where the original calls libc
+# (src/cffi.rs), and an arena where a program has many objects freed together
+# (tinyexpr)
+[dependencies]
+bumpalo = { version = "3", features = ["collections"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

@@ -1,0 +1,21 @@
+# the address of a slot stored in a younger object: refused by judge's parity alone. Loaded again it passes for an
+# arena's pointer, and lift takes it out of the pool that holds the slot
+# expect: refused
+# fault-under: odd
+fn main() {
+    pool {
+        let m = new N{}
+        pool {
+            let y = Leaf{x=7}
+            let o2 = new N{}
+            pool {
+                let n = new N{}
+                n.l = &y
+                o2.l = lift(n.l)
+            }
+            let t = o2.l
+            m.l = lift(t)
+        }
+        let z = m.l
+    }
+}

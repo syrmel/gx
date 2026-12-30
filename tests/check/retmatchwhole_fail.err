@@ -1,0 +1,2 @@
+tests/check/retmatchwhole_fail.gx:8:12: error: map[string]int can't be copied whole out of what is read-only: the copy could write what it shares (a map, channel, function or interface value, or a writable slice or pointer in a struct); read its parts in place (x.f, x[i], x.len) [E1015]
+tests/check/retmatchwhole_fail.gx:6:10: note: 'v' isn't mut, so it is read-only: declare it `mut v &Json` to write through it or hand it to a writer (gx fix writes it)

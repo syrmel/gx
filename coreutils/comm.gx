@@ -1,0 +1,226 @@
+// comm: compare two sorted files line by line (GNU coreutils' options, C locale).
+//   comm [-123z] [--check-order | --nocheck-order] [--output-delimiter=STR]
+//        [--total] FILE1 FILE2
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Opts {
+	show1 bool
+	show2 bool
+	show3 bool
+	check int // 0 when unpairable lines were seen (GNU's default), 1 always, -1 never
+	delim string
+	total bool
+	eol u8
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: '1', long: "", arg: flag.NONE},
+		flag.Opt{short: '2', long: "", arg: flag.NONE},
+		flag.Opt{short: '3', long: "", arg: flag.NONE},
+		flag.Opt{short: 0, long: "check-order", arg: flag.NONE},
+		flag.Opt{short: 0, long: "nocheck-order", arg: flag.NONE},
+		flag.Opt{short: 0, long: "output-delimiter", arg: flag.REQUIRED},
+		flag.Opt{short: 0, long: "total", arg: flag.NONE},
+		flag.Opt{short: 'z', long: "zero-terminated", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut o := Opts{show1: true, show2: true, show3: true, check: 0, delim: "\t", total: false, eol: '\n'}
+	mut delim_set := false
+	for f in p.opts {
+		match f.name {
+			"1" {
+				o.show1 = false
+			}
+			"2" {
+				o.show2 = false
+			}
+			"3" {
+				o.show3 = false
+			}
+			"check-order" {
+				o.check = 1
+			}
+			"nocheck-order" {
+				o.check = -1
+			}
+			"output-delimiter" {
+				if delim_set && f.value != o.delim {
+					common.warn("multiple output delimiters specified")
+					return 1
+				}
+				o.delim = if f.value == "" { "\x00" } else { f.value } // empty means a NUL byte
+				delim_set = true
+			}
+			"total" {
+				o.total = true
+			}
+			"zero-terminated" {
+				o.eol = 0
+			}
+			else {}
+		}
+	}
+	a := p.args
+	if a.len == 0 {
+		return common.usage("missing operand")
+	}
+	if a.len == 1 {
+		return common.usage("missing operand after ${common.q(a[0])}")
+	}
+	if a.len > 2 {
+		return common.usage("extra operand ${common.q(a[2])}")
+	}
+	f1 := open(a[0]) or {
+		common.warn("${common.qf(a[0])}: ${err.msg}")
+		return 1
+	}
+	f2 := open(a[1]) or {
+		common.warn("${common.qf(a[1])}: ${err.msg}")
+		return 1
+	}
+	mut r1 := io.reader(f1)
+	mut r2 := io.reader(f2)
+	return compare(&r1, &r2, o, a)
+}
+
+fn open(name string) !io.File {
+	if name == "-" {
+		return io.stdin()
+	}
+	return io.open(name)
+}
+
+// The two current lines, and each file's previous one (for the order
+// check), last across pools: cells, which free each copy when it is replaced
+// (lift() would keep them all).
+fn compare(mut r1 &io.Reader, mut r2 &io.Reader, o Opts, names []string) int {
+	mut cur1 := cell("")
+	mut cur2 := cell("")
+	mut prev1 := cell("")
+	mut prev2 := cell("")
+	mut has1 := next(r1, o.eol, cur1)
+	mut has2 := next(r2, o.eol, cur2)
+	if failed(r1, r2, names) {
+		return 1
+	}
+	mut unpaired := false
+	mut warned1 := false
+	mut warned2 := false
+	mut n1 := u64(0)
+	mut n2 := u64(0)
+	mut n3 := u64(0)
+	mut status := 0
+	for has1 || has2 {
+		pool {
+			mut order := 0
+			if !has1 {
+				order = 1
+			} else if !has2 {
+				order = -1
+			} else {
+				x := cur1[]
+				y := cur2[]
+				order = if x < y { -1 } else if x > y { 1 } else { 0 }
+			}
+			if order == 0 {
+				n3++
+				if o.show3 {
+					print(prefix(o, 3) + cur2[] + string(o.eol))
+				}
+			} else {
+				unpaired = true
+				if order < 0 {
+					n1++
+					if o.show1 {
+						print(cur1[] + string(o.eol))
+					}
+				} else {
+					n2++
+					if o.show2 {
+						print(prefix(o, 2) + cur2[] + string(o.eol))
+					}
+				}
+			}
+			if order <= 0 {
+				prev1[] = cur1[]
+				has1 = next(r1, o.eol, cur1)
+				if has1 && !warned1 && checking(o, unpaired) && prev1[] > cur1[] {
+					warned1 = true
+					if out_of_order(o, 1) {
+						status = 1
+					}
+				}
+			}
+			if order >= 0 {
+				prev2[] = cur2[]
+				has2 = next(r2, o.eol, cur2)
+				if has2 && !warned2 && checking(o, unpaired) && prev2[] > cur2[] {
+					warned2 = true
+					if out_of_order(o, 2) {
+						status = 1
+					}
+				}
+			}
+		}
+		if status != 0 {
+			return status
+		}
+		if failed(r1, r2, names) {
+			return 1
+		}
+	}
+	if o.total {
+		print("${n1}${o.delim}${n2}${o.delim}${n3}${o.delim}total${string(o.eol)}")
+	}
+	if warned1 || warned2 {
+		common.warn("input is not in sorted order")
+		return 1
+	}
+	return 0
+}
+
+// a read error ends the run, as in GNU
+fn failed(r1 &io.Reader, r2 &io.Reader, names []string) bool {
+	msg1 := (r1.error() or { error(ErrorKind.Other, "") }).msg
+	msg2 := (r2.error() or { error(ErrorKind.Other, "") }).msg
+	if msg1 == "" && msg2 == "" {
+		return false
+	}
+	flush() or {} // for the order of output; a failed write is reported at exit
+	common.warn(if msg1 != "" { "${common.qf(names[0])}: ${msg1}" } else { "${common.qf(names[1])}: ${msg2}" })
+	return true
+}
+
+fn checking(o Opts, unpaired bool) bool {
+	return o.check == 1 || (o.check == 0 && unpaired)
+}
+
+// GNU: with --check-order the first disorder ends the run, else a warning
+fn out_of_order(o Opts, file int) bool {
+	flush() or {}
+	common.warn("file ${file} is not in sorted order")
+	return o.check == 1
+}
+
+// the next line of r, without its end, into cur
+fn next(mut r &io.Reader, eol u8, mut cur cell[string]) bool {
+	line := r.until(eol) or { return false }
+	cur[] = if line.len > 0 && line[line.len - 1] == eol { line[..line.len - 1] } else { line }
+	return true
+}
+
+fn prefix(o Opts, col int) string {
+	mut s := ""
+	if o.show1 {
+		s += o.delim
+	}
+	if col == 3 && o.show2 {
+		s += o.delim
+	}
+	return s
+}

@@ -1,0 +1,661 @@
+// gx bind: G declarations for C, read from the headers by clang.
+//   gx bind [-l LIB] [CFLAG...] HEADER NAME...
+// HEADER is <stdio.h> or a path; each NAME is a function, struct tag,
+// typedef, enum constant or macro, or a prefix ending in '*' (sqlite3_*).
+// CFLAGs (-I, -D, ...) go to clang. Prints fn C. / const C. / struct C. /
+// type C. declarations; what it can't map becomes a comment.
+// Pointer results are ?&T (C may return NULL), pointer parameters &T
+// (make one ?&T where C accepts NULL; void * is ?&void), and T ** parameters &?&T (C may
+// store NULL through them). Function pointer typedefs become callback types
+// (type C.name fn(...) R), whose pointer parameters are ?&T: C may pass
+// NULL. Integer widths are this platform's (long is i64 on LP64).
+import "lib/json.gx"
+import "lib/os.gx"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+C {
+	/* the output of a shell command, NUL-terminated (never freed: one run) */
+	static char *hb_run(const char *cmd, int *status)
+	{
+		FILE *f = popen(cmd, "r");
+		size_t n = 0, cap = 1 << 16, r;
+		char *buf = malloc(cap);
+
+		if (!f || !buf) {
+			free(buf);
+			if (f)
+				pclose(f);
+			*status = -1;
+			return NULL;
+		}
+		while ((r = fread(buf + n, 1, cap - n - 1, f)) > 0) {
+			n += r;
+			if (cap - n - 1 == 0) {
+				cap *= 2;
+				buf = realloc(buf, cap);
+				if (!buf) {
+					*status = -1;
+					return NULL;
+				}
+			}
+		}
+		buf[n] = '\0';
+		*status = pclose(f);
+		return buf;
+	}
+}
+
+fn C.hb_run(cmd &C.char, status &i32) ?&C.char
+
+struct Request {
+	name string
+	prefix bool
+	used bool
+}
+
+struct Out {
+	includes list[string]
+	types list[string] // struct C. / type C. declarations
+	consts list[string]
+	fns list[string]
+	tags map[string]bool   // struct tags declared (or pending: false)
+	fnptrs map[string]bool // function pointer typedefs declared (or pending: false)
+	done map[string]bool   // names already emitted
+}
+
+// A C function type, split: "int (*)(void *, char *)" -> "int", "void *, char *"
+struct FnSig {
+	ret string
+	params string
+}
+
+fn sh_quote(s string) string {
+	mut parts := list[string]{}
+	for p in s.split("'") {
+		parts.push(p)
+	}
+	return "'" + parts.join("'\\''") + "'"
+}
+
+fn run(cmd string) !string {
+	mut st := i32(0)
+	p := C.hb_run(cmd.cstr(), &st) or { return error("cannot run: ${cmd}") }
+	if st != 0 {
+		return error("command failed (status ${st}): ${cmd}")
+	}
+	return string(p)
+}
+
+fn wanted(mut reqs list[Request], name string) bool {
+	mut hit := false
+	for i, r in reqs {
+		if (r.prefix && name.starts_with(r.name)) || (!r.prefix && name == r.name) {
+			hit = true
+			reqs[i] = Request{name: r.name, prefix: r.prefix, used: true}
+		}
+	}
+	return hit
+}
+
+fn is_keyword(s string) bool {
+	return match s {
+		"break", "chan", "const", "continue", "defer", "else", "enum", "false", "fn", "for", "if", "import",
+		"in", "interface", "map", "match", "mut", "none", "or", "pool", "pub", "return", "select", "spawn", "struct", "taskgroup", "true", "type",
+		"C" { true }
+		else { false }
+	}
+}
+
+fn trim_quals(t string) string {
+	mut s := t.trim()
+	for {
+		if s.starts_with("const ") {
+			s = s[6..].trim()
+		} else if s.starts_with("volatile ") {
+			s = s[9..].trim()
+		} else if s.ends_with(" const") {
+			s = s[..s.len - 6].trim()
+		} else if s.ends_with(" restrict") {
+			s = s[..s.len - 9].trim()
+		} else if s.ends_with("*const") {
+			s = s[..s.len - 5].trim()
+		} else if s.ends_with("*restrict") {
+			s = s[..s.len - 8].trim()
+		} else {
+			return s
+		}
+	}
+	return s
+}
+
+fn scalar(t string) ?string {
+	return match t {
+		"int", "signed", "signed int" { "i32" }
+		"unsigned", "unsigned int" { "u32" }
+		"short", "short int", "signed short" { "i16" }
+		"unsigned short", "unsigned short int" { "u16" }
+		"char", "signed char" { "i8" }
+		"unsigned char" { "u8" }
+		"long", "long int", "signed long", "long long", "long long int" { "i64" }
+		"unsigned long", "unsigned long int", "unsigned long long", "unsigned long long int" { "u64" }
+		"float" { "f32" }
+		"double" { "f64" }
+		"_Bool", "bool" { "bool" }
+		"size_t" { "usize" }
+		"ssize_t", "ptrdiff_t", "intptr_t", "int64_t", "off_t" { "i64" }
+		"uintptr_t", "uint64_t" { "u64" }
+		"int8_t" { "i8" }
+		"int16_t" { "i16" }
+		"int32_t" { "i32" }
+		"uint8_t" { "u8" }
+		"uint16_t" { "u16" }
+		"uint32_t" { "u32" }
+		else { none }
+	}
+}
+
+fn is_ident(s string) bool {
+	if s.len == 0 {
+		return false
+	}
+	for i, c in s {
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i > 0 && c >= '0' && c <= '9')
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// the G spelling of C type t ("" for void), or an error saying why not
+fn map_type(t0 string, typedefs map[string]string, mut out &Out, depth int) !string {
+	t := trim_quals(t0)
+	if depth > 20 {
+		return error("typedef chain too deep: ${t0}")
+	}
+	if t == "void" {
+		return ""
+	}
+	if t.contains("(") {
+		return error("function pointers are not mapped: ${t0}")
+	}
+	if t.ends_with("]") { // an array (in a parameter or field): decays to a pointer
+		at := t.index("[") or { return error("bad type ${t0}") }
+		return map_type(t[..at].trim() + " *", typedefs, out, depth + 1)
+	}
+	if t.ends_with("*") {
+		base := trim_quals(t[..t.len - 1])
+		if base == "void" {
+			return "&void"
+		}
+		if base == "char" {
+			return "&C.char"
+		}
+		if base.starts_with("struct ") || base.starts_with("union ") {
+			tag := base[(base.index(" ") or { 0 }) + 1..]
+			if !is_ident(tag) {
+				return error("anonymous struct pointer: ${t0}")
+			}
+			if !out.tags.has(tag) {
+				out.tags[tag] = false // declare the tag (no fields) unless asked for
+			}
+			return "&C.${tag}"
+		}
+		if base.starts_with("enum ") {
+			return "&int"
+		}
+		if scalar(base) == none && is_ident(base) {
+			// a typedef: a pointer to a struct keeps the typedef name (&C.FILE)
+			d := typedefs.get(base) or { return "&C.${base}" }
+			if trim_quals(d).starts_with("struct ") || trim_quals(d).starts_with("union ") {
+				return "&C.${base}"
+			}
+		}
+		inner := map_type(base, typedefs, out, depth + 1)?
+		if inner.starts_with("&") {
+			return "&?" + inner // T **: C may store NULL through it (out-parameters)
+		}
+		return if inner == "" { "&void" } else { "&" + inner }
+	}
+	if t.starts_with("enum ") {
+		return "i32"
+	}
+	if t.starts_with("struct ") || t.starts_with("union ") {
+		tag := t[(t.index(" ") or { 0 }) + 1..]
+		if !is_ident(tag) {
+			return error("anonymous struct by value: ${t0}")
+		}
+		if !out.tags.has(tag) {
+			out.tags[tag] = false
+		}
+		return "C.${tag}"
+	}
+	if sc := scalar(t) {
+		return sc
+	}
+	if t == "long double" {
+		return error("long double has no G type")
+	}
+	d := typedefs.get(t) or { return error("unknown type ${t0}") }
+	if fn_sig(d, typedefs) != none { // a callback type, declared once it's used
+		if !out.fnptrs.has(t) {
+			out.fnptrs[t] = false
+		}
+		return "C.${t}"
+	}
+	dt := trim_quals(d)
+	if dt.starts_with("struct ") || dt.starts_with("union ") || dt == t {
+		return "C.${t}" // a struct typedef, used by value
+	}
+	return map_type(d, typedefs, out, depth + 1)
+}
+
+// The function type a typedef's type d points to: "R (*)(params)", or
+// "F *" where F is a typedef of a function type "R (params)".
+fn fn_sig(d string, typedefs map[string]string) ?FnSig {
+	t := trim_quals(d)
+	if at := t.index("(*)") {
+		rest := t[at + 3..].trim()
+		if !rest.starts_with("(") || !rest.ends_with(")") {
+			return none
+		}
+		return FnSig{ret: t[..at].trim(), params: rest[1..rest.len - 1]}
+	}
+	if !t.ends_with("*") {
+		return none
+	}
+	f := typedefs.get(trim_quals(t[..t.len - 1]))?
+	ret := result_of(f)?
+	inner := f[ret.len..].trim()
+	if inner.starts_with("(") && !inner.starts_with("(*") {
+		return FnSig{ret: ret, params: inner[1..inner.len - 1]}
+	}
+	return none
+}
+
+// type C.name fn(...) R for the function pointer typedef name
+fn callback(name string, typedefs map[string]string, mut out &Out) string {
+	sig := fn_sig(typedefs[name], typedefs) or { return "// ${name}: not a function pointer" }
+	mut ps := list[string]{}
+	ptext := sig.params.trim()
+	if ptext.len > 0 && ptext != "void" {
+		if ptext.contains("(") {
+			return "// ${name}: function pointer parameters are not mapped: ${typedefs[name]}"
+		}
+		for p in ptext.split(",") {
+			if p.trim() == "..." {
+				return "// ${name}: variadic callbacks are not mapped"
+			}
+			m := map_type(p, typedefs, out, 0) or { return "// ${name}: ${err.msg}" }
+			if m.starts_with("C.") && !out.fnptrs.has(m[2..]) {
+				return "// ${name}: struct by value: ${p.trim()}"
+			}
+			ps.push(if m.starts_with("&") { "?" + m } else { m }) // C may pass NULL
+		}
+	}
+	r := map_type(sig.ret, typedefs, out, 0) or { return "// ${name}: result: ${err.msg}" }
+	if r.starts_with("C.") {
+		return "// ${name}: result by value: ${sig.ret}"
+	}
+	return "type C.${name} fn(${ps.join(", ")})${if r == "" { "" } else { " " + r }}"
+}
+
+fn param_name(s string, i int) string {
+	for s.starts_with("_") {
+		s = s[1..]
+	}
+	if s.len == 0 {
+		return "p${i + 1}"
+	}
+	if is_keyword(s) {
+		return s + "_"
+	}
+	return s
+}
+
+// "char *(const char *, int)" -> "char *"
+fn result_of(ft string) ?string {
+	if !ft.ends_with(")") {
+		return none
+	}
+	mut depth := 0
+	mut i := ft.len
+	for i > 0 {
+		i--
+		c := ft[i]
+		if c == ')' {
+			depth++
+		} else if c == '(' {
+			depth--
+			if depth == 0 {
+				return ft[..i].trim()
+			}
+		}
+	}
+	return none
+}
+
+fn qual(mut v &json.Json) string {
+	mut ty := json.get(v, "type") or { return "" }
+	q := json.get(ty, "qualType") or { return "" }
+	return json.str(q) or { "" }
+}
+
+fn name_of(mut v &json.Json) string {
+	n := json.get(v, "name") or { return "" }
+	return json.str(n) or { "" }
+}
+
+// a node's children ("inner")
+fn kids(mut v &json.Json) []&json.Json {
+	mut xs := json.get(v, "inner") or { return []&json.Json{} }
+	return json.elements(xs) or { []&json.Json{} }
+}
+
+fn kind_of(mut v &json.Json) string {
+	n := json.get(v, "kind") or { return "" }
+	return json.str(n) or { "" }
+}
+
+fn flag(mut v &json.Json, key string) bool {
+	b := json.get(v, key) or { return false }
+	return json.boolean(b) or { false }
+}
+
+fn function(mut v &json.Json, typedefs map[string]string, into out &Out) {
+	name := name_of(v)
+	ret := result_of(qual(v)) or {
+		out.fns.push("// ${name}: unusual type ${qual(v)}")
+		return
+	}
+	r := map_type(ret, typedefs, out, 0) or {
+		out.fns.push("// ${name}: ${err.msg}")
+		return
+	}
+	mut ps := list[string]{}
+	mut i := 0
+	for mut p in kids(v) {
+		if kind_of(p) != "ParmVarDecl" {
+			continue
+		}
+		pt := map_type(qual(p), typedefs, out, 0) or {
+			out.fns.push("// ${name}: parameter ${i + 1}: ${err.msg}")
+			return
+		}
+		// void * parameters are mostly contexts and optional buffers: let callers pass none
+		ps.push("${param_name(name_of(p), i)} ${if pt == "&void" { "?&void" } else { pt }}")
+		i++
+	}
+	if flag(v, "variadic") {
+		ps.push("...")
+	}
+	// results are cast at the call, so unsigned char * can come back as &C.char (for string(p))
+	rr := if r == "&u8" { "&C.char" } else { r }
+	rt := if rr.starts_with("&") { " ?" + rr } else if rr == "" { "" } else { " " + rr }
+	out.fns.push("fn C.${name}(${ps.join(", ")})${rt}")
+}
+
+fn fields_of(mut rec &json.Json, typedefs map[string]string, mut out &Out) []string {
+	mut fs := list[string]{}
+	for mut f in kids(rec) {
+		if kind_of(f) != "FieldDecl" {
+			continue
+		}
+		fname := name_of(f)
+		if fname.len == 0 || is_keyword(fname) {
+			fs.push("\t// field '${fname}' skipped: no usable name")
+			continue
+		}
+		ft := map_type(qual(f), typedefs, out, 0) or {
+			fs.push("\t// ${fname}: ${err.msg}")
+			continue
+		}
+		fs.push("\t${fname} ${if ft == "" { "&void" } else { ft }}")
+	}
+	return fs.take()
+}
+
+fn record(keyword string, name string, fs []string) string {
+	if fs.len == 0 {
+		return "${keyword} {}"
+	}
+	return "${keyword} {\n${fs.join("\n")}\n}"
+}
+
+// #define NAME VALUE lines -> const C.NAME T, for simple literals
+fn macro(line string, mut reqs list[Request], into out &Out) {
+	if !line.starts_with("#define ") {
+		return
+	}
+	rest := line[8..]
+	sp := rest.index(" ") or { return }
+	name := rest[..sp]
+	if name.contains("(") || out.done.has(name) || !wanted(reqs, name) {
+		return
+	}
+	mut v := rest[sp + 1..].trim()
+	for v.starts_with("(") {
+		close := v.index(")") or { break }
+		v = if close + 1 == v.len {
+			v[1..v.len - 1].trim() // (value)
+		} else {
+			v[close + 1..].trim() // (type) value: the cast is the declaration's claim
+		}
+	}
+	if v.starts_with("\"") && v.ends_with("\"") {
+		out.consts.push("const C.${name} &C.char")
+		out.done[name] = true
+		return
+	}
+	mut digits := v
+	if digits.starts_with("-") {
+		digits = digits[1..].trim()
+	}
+	for digits.ends_with("u") || digits.ends_with("U") || digits.ends_with("l") || digits.ends_with("L") {
+		digits = digits[..digits.len - 1]
+	}
+	if digits.len > 0 && digits[0] >= '0' && digits[0] <= '9' {
+		if digits.contains(".") || ((digits.contains("e") || digits.contains("E")) && !digits.starts_with("0x")) {
+			out.consts.push("const C.${name} f64")
+		} else {
+			n := digits.parse_int() or { 0 }
+			big := digits.starts_with("0x") && digits.len > 10
+			out.consts.push(if big || n > 2147483647 { "const C.${name} i64" } else { "const C.${name} i32" })
+		}
+		out.done[name] = true
+		return
+	}
+	out.consts.push("// ${name}: macro '${v}' is not a simple literal")
+	out.done[name] = true
+}
+
+// a typedef of an anonymous struct (typedef struct { ... } div_t): its record's id
+fn anon_record_id(mut td &json.Json) ?string {
+	for mut e in kids(td) {
+		mut owned := json.get(e, "ownedTagDecl") or { continue }
+		if name_of(owned).len == 0 {
+			idv := json.get(owned, "id")?
+			return json.str(idv)
+		}
+	}
+	return none
+}
+
+fn usage() int {
+	eprintln("usage: gx bind [-l LIB] [CFLAG...] HEADER NAME...   (NAME may end in * for a prefix)")
+	eprintln("  e.g. gx bind -l sqlite3 sqlite3.h 'sqlite3_open' 'sqlite3_*' 'SQLITE_*'")
+	return 2
+}
+
+fn main() int {
+	argv := os.args()
+	mut flags := list[string]{}
+	mut libs := list[string]{}
+	mut header := ""
+	mut reqs := list[Request]{}
+	mut i := 1
+	for i < argv.len {
+		a := argv[i]
+		takes_value := a == "-l" || a == "-I" || a == "-D" || a == "-include" || a == "-isystem"
+		if takes_value && i + 1 >= argv.len {
+			return usage()
+		}
+		if a == "-l" {
+			libs.push(argv[i + 1])
+			i += 2
+		} else if takes_value {
+			flags.push(sh_quote(a))
+			flags.push(sh_quote(argv[i + 1]))
+			i += 2
+		} else if a.starts_with("-") {
+			flags.push(sh_quote(a))
+			i++
+		} else if header.len == 0 {
+			header = a
+			i++
+		} else {
+			star := a.ends_with("*")
+			reqs.push(Request{name: if star { a[..a.len - 1] } else { a }, prefix: star, used: false})
+			i++
+		}
+	}
+	if header.len == 0 || reqs.len == 0 {
+		return usage()
+	}
+	angle := header.starts_with("<") && header.ends_with(">")
+	inc := if angle { header[1..header.len - 1] } else { header }
+	cflags := flags.join(" ")
+	base := "clang -x c ${cflags} -include ${sh_quote(inc)}"
+	src := run("${base} -fsyntax-only -Xclang -ast-dump=json /dev/null 2>/dev/null") or {
+		eprintln("gx bind: ${err.msg} (is clang installed, and is the header found?)")
+		return 1
+	}
+	mut doc := json.parse(src) or {
+		eprintln("gx bind: clang's AST: ${err.msg}")
+		return 1
+	}
+	mut top := json.elements(json.get(doc, "inner") or { return 1 }) or { []&json.Json{} }
+
+	mut out := Out{includes: list[string]{}, types: list[string]{}, consts: list[string]{}, fns: list[string]{},
+		tags: map[string]bool{}, fnptrs: map[string]bool{}, done: map[string]bool{}}
+	mut typedefs := map[string]string{}
+	mut anon := map[string]&json.Json{}    // anonymous records by id
+	mut records := map[string]&json.Json{} // complete struct definitions by tag
+	for mut d in top {
+		match kind_of(d) {
+			"TypedefDecl" {
+				name := name_of(d)
+				rid := anon_record_id(d)
+				typedefs[name] = if rid != none { name } else { qual(d) }
+			}
+			"RecordDecl" {
+				if flag(d, "completeDefinition") {
+					if name_of(d).len > 0 {
+						records[name_of(d)] = d
+					} else {
+						key := json.str(json.get(d, "id") or { continue }) or { continue }
+						anon[key] = d
+					}
+				}
+			}
+			else {}
+		}
+	}
+	out.includes.push(if angle { "#include ${header}" } else { "#include \"${header}\"" })
+	for l in libs {
+		out.includes.push("#link ${l}")
+	}
+	for mut d in top {
+		name := name_of(d)
+		if name.len == 0 || out.done.has(kind_of(d) + ":" + name) {
+			continue
+		}
+		match kind_of(d) {
+			"FunctionDecl" {
+				if !flag(d, "isImplicit") && wanted(reqs, name) {
+					out.done[kind_of(d) + ":" + name] = true
+					function(d, typedefs, &out)
+				}
+			}
+			"RecordDecl" {
+				if wanted(reqs, name) && records.has(name) && !out.done.has("struct:" + name) {
+					out.done["struct:" + name] = true
+					out.tags[name] = true
+					out.types.push(record("struct C.${name}", name, fields_of(records[name], typedefs, &out)))
+				}
+			}
+			"TypedefDecl" {
+				if wanted(reqs, name) {
+					out.done[kind_of(d) + ":" + name] = true
+					if rid := anon_record_id(d) {
+						mut rec := anon.get(rid) or { continue }
+						out.types.push(record("type C.${name} struct", name, fields_of(rec, typedefs, &out)))
+					} else if fn_sig(typedefs[name], typedefs) != none {
+						if !out.fnptrs.has(name) {
+							out.fnptrs[name] = false
+						}
+					} else {
+						m := map_type(name, typedefs, &out, 0) or {
+							out.types.push("// ${name}: ${err.msg}")
+							continue
+						}
+						out.types.push("// ${name} is ${m}")
+					}
+				}
+			}
+			"EnumDecl" {
+				for mut k in kids(d) {
+					kn := name_of(k)
+					if kind_of(k) == "EnumConstantDecl" && !out.done.has(kn) && wanted(reqs, kn) {
+						out.done[kn] = true
+						out.consts.push("const C.${kn} i32")
+					}
+				}
+			}
+			else {}
+		}
+	}
+	macros := run("${base} -dM -E /dev/null 2>/dev/null") or { "" }
+	for line in macros.split("\n") {
+		macro(line, reqs, &out)
+	}
+	mut pending := list[string]{}
+	for { // callback types (their parameters may name more of them)
+		pending.clear()
+		for name, declared in out.fnptrs {
+			if !declared {
+				pending.push(name)
+			}
+		}
+		if pending.len == 0 {
+			break
+		}
+		for name in pending {
+			out.fnptrs[name] = true
+			out.types.push(callback(name, typedefs, &out))
+		}
+	}
+	for tag, declared in out.tags {
+		if !declared {
+			out.types.push("struct C.${tag} {}")
+		}
+	}
+	mut missing := 0
+	for r in reqs {
+		if !r.used {
+			eprintln("gx bind: nothing named ${r.name}${if r.prefix { "*" } else { "" }} in ${header}")
+			missing++
+		}
+	}
+	mut all := list[string]{}
+	all.push("// generated by gx bind from ${header}; integer widths are this platform's")
+	for part in [out.includes, out.types, out.consts, out.fns] {
+		for line in part {
+			all.push(line)
+		}
+	}
+	println(all.join("\n"))
+	return if missing > 0 { 1 } else { 0 }
+}

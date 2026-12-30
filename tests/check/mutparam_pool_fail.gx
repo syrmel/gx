@@ -1,0 +1,10 @@
+fn f(s string) string {
+	pool {
+		s = "x" + "y"
+	}
+	return s
+}
+
+fn main() {
+	println(f("a"))
+}

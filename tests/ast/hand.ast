@@ -1,0 +1,11 @@
+(root
+  (include "#include <stdio.h>")
+  (cfn printf ((fmt (& C.char)) ...) int)
+  (fn main () void (block
+    (let mut n 0x2a)
+    (if (&& (>= n 43) (! false)) (block
+      (call (. C printf) "%d\n" n)) (block
+      (+= n 1)))
+    (for-in i 0 10 (block
+      (++ n)))
+    (return))))

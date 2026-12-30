@@ -1,0 +1,19 @@
+// c45: the body gives the list to a callee that may change it
+// expect: refused E2009
+struct N {
+	g ?&N
+	x int
+}
+
+fn grow(into l list[?&N]) {
+	l.push(&N{g: none, x: 1})
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	for mut x in c {
+		if p := x {
+			grow(c)
+		}
+	}
+}

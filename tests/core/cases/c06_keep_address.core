@@ -1,0 +1,18 @@
+# keep with the address of a slot: refused twice, on its own (keep means kept) and by the odd rank in judge
+# expect: refused
+fn put(keep q &Leaf, mut p &F) {
+    p.l = q
+}
+fn main() {
+    let outer = new F{}
+    pool {
+        let y = Leaf{}
+        let m = F{}
+        put(&y, &m)
+        let w = m.l
+        let box = new F{l=w}
+        let lb = lift(box)
+        outer.l = lb.l
+    }
+    let t = outer.l.x
+}

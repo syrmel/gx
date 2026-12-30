@@ -1,0 +1,8 @@
+(root
+  (struct Point (x int) (y f64))
+  (fn f () void (block
+    (let p (lit Point (x 1) (y 2.0)))
+    (let q (lit Point (x 3) (y 4.0)))
+    (if (== (. (lit Point (x 1) (y 0.0)) x) 1) (block
+      (= (. p x) 5)) nil)
+    (for-in i 0 n (block)))))

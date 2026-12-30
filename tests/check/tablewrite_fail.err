@@ -1,0 +1,1 @@
+tests/check/tablewrite_fail.gx:4:2: error: cannot write through read-only []int; copy it with .clone() to change it [E1271]

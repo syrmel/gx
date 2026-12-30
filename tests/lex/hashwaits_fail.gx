@@ -1,0 +1,2 @@
+#waits
+fn C.slow(ms i32) i32

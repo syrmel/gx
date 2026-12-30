@@ -1,0 +1,21 @@
+// Recursion without end: a panic naming where, exit status 2, not a bare
+// SIGSEGV (a handler on a stack of its own recognises the guard region).
+fn r(n int) int {
+	if n == 0 {
+		return 0
+	}
+	v := r(n - 1)
+	return (v ^ (v >> 3)) + n
+}
+
+fn work(i int, n int) int {
+	if i == 2 {
+		return r(1000000000)
+	}
+	return r(100000)
+}
+
+fn main() {
+	rs := parallel(4, work)
+	println("${rs.len}")
+}

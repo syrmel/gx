@@ -1,0 +1,24 @@
+// gxc -P: C writes a pool pointer through &held, past the checker: a slab outside the pool stores pointers as they are, so adding
+// it panics
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Box {
+	s string
+}
+
+fn main() {
+	mut outer := &Box{s: "outer"}
+	mut boxes := slab[&Box]()
+	mut held := outer
+	pool {
+		inner := &Box{s: "inner"}
+		mut raw := []u8.zero(64)
+		C.put(&held, raw.cptr())
+		boxes.add(held)
+		println(inner.s)
+	}
+	println("not caught: slab add")
+}

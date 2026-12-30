@@ -1,0 +1,8 @@
+fn sq(x i32) i32 {
+	return x * x
+}
+
+fn main() {
+	println("${sq(46340)}")
+	println("${sq(46341)}")
+}

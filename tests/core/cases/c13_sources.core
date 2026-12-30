@@ -1,0 +1,15 @@
+# the result of a call is as local as its arguments
+# expect: refused
+# fault-under: sources
+fn id(p &Leaf) &Leaf {
+    return p
+}
+fn f(into o &F) {
+    let y = Leaf{}
+    o.l = id(&y)
+}
+fn main() {
+    let outer = new F{}
+    f(outer)
+    let t = outer.l.x
+}

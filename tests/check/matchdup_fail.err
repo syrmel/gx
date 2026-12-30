@@ -1,0 +1,1 @@
+tests/check/matchdup_fail.gx:5:6: error: variant B is matched twice [E1285]

@@ -1,0 +1,38 @@
+// a result ! ends a line: a struct field, a parameter list's last
+// type and an interface's method
+struct Ops {
+	start fn() !
+	stop fn(int) !
+	n int
+}
+interface Saver {
+	fn save() !
+	nowait fn count() int
+	fn load() !
+	fn name() string
+}
+struct File {
+	id int
+}
+fn (f File) save() ! {}
+nowait fn (f File) count() int { return f.id }
+fn (f File) load() ! {}
+fn (f File) name() string { return "file" }
+fn ok() ! {}
+fn code(n int) ! {
+	if n > 0 { return error("code ${n}") }
+}
+fn run(o Ops) ! {
+	o.start()?
+	o.stop(o.n)?
+}
+fn use(s Saver) ! {
+	s.save()?
+	s.load()?
+	print("${s.name()} ${s.count()}\n")
+}
+fn main() {
+	run(Ops{start: ok, stop: code, n: 0}) or { print("${err.msg}\n") }
+	use(File{id: 3}) or { print("${err.msg}\n") }
+	run(Ops{start: ok, stop: code, n: 7}) or { print("${err.msg}\n") }
+}

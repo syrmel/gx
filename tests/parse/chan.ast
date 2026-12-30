@@ -1,0 +1,6 @@
+(root
+  (fn f ((c (chan int))) void (block
+    (or (call (. c send) 1) (block))))
+  (fn main () void (block
+    (let c (call (chan string) 4))
+    (call (. c close)))))

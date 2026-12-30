@@ -1,0 +1,3 @@
+# which of picky and the plain receiver gets what depends on the order
+s/picky took [ab] .*/picky took X/
+s/plain receiver got .*/plain receiver got X/

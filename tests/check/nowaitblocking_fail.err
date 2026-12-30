@@ -1,0 +1,1 @@
+tests/check/nowaitblocking_fail.gx:9:13: error: quick is nowait, but it may wait here: it calls slow (line 9), which waits at its blocks declaration (line 6) [E2015]

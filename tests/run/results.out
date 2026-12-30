@@ -1,0 +1,12 @@
+error: not a digit: 120
+a=7 b=0
+sum=6
+bad=-1
+sum failed: not a digit: 122
+pos=2 none=99
+p0=2 p1=42
+saved
+caught: save failed
+count=18
+in condition
+n=6

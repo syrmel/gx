@@ -1,0 +1,1 @@
+tests/check/unhandled_stmt_fail.gx:4:2: error: unhandled result from f: use or { } or ? [E1237]

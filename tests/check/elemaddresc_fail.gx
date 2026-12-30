@@ -1,0 +1,39 @@
+// &a[i] lives only for the call (milestone 35); escape errors, one per function
+struct Box { p ?&int }
+
+fn inc(mut p &int) { *p = *p + 1 }
+fn id(mut p &int) &int { return p }
+fn keepit(mut b &Box, keep mut p &int) { b.p = p }
+fn grow(into xs &[]int) { *xs = [1, 2] }
+
+fn returned() {
+	mut xs := [1, 2, 3]
+	q := id(&xs[1])
+}
+
+fn kept() {
+	mut xs := [1, 2, 3]
+	mut b := Box{p: none}
+	keepit(&b, &xs[0])
+}
+
+fn addressed() {
+	mut zs := [1]
+	grow(&zs)
+	inc(&zs[0])
+}
+
+fn through_value() {
+	mut xs := [1, 2, 3]
+	f := id
+	q := f(&xs[0])
+}
+
+fn main() {
+	mut xs := [1, 2, 3]
+	inc(&xs[0])
+	returned()
+	kept()
+	addressed()
+	through_value()
+}

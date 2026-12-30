@@ -1,0 +1,154 @@
+// Timeouts: the _for waits fail with ErrorKind.TimedOut when their time
+// runs out (wait_read_for, wait_write_for, recv_for, send_for), and succeed
+// as the plain waits do when what they wait for comes first; ms <= 0 fails
+// at once unless no wait is needed. taskgroup(timeout) { } cancels its body
+// and tasks when the time runs out (their waits fail with Cancelled) and
+// then fails with TimedOut; with a grace, the body stops at once and the
+// tasks have the grace. A task's failure before the timeout is the group's.
+#include <unistd.h>
+fn C.pipe(fds &i32) i32
+fn C.write(fd i32, p &void, n usize) i64
+
+struct Pipe {
+	r i32
+	w i32
+}
+
+fn pipe() Pipe {
+	mut fds := [i32(0), i32(0)]
+	assert(C.pipe(&fds[0]) == 0)
+	return Pipe{r: fds[0], w: fds[1]}
+}
+
+fn kind(e Error) string {
+	return match e.kind {
+		Cancelled { "Cancelled" }
+		TimedOut { "TimedOut" }
+		else { "other: ${e.msg}" }
+	}
+}
+
+fn later(c chan[int], ms i64, v int) {
+	sleep(ms) or { return }
+	c.send(v) or { return }
+}
+
+fn taker(c chan[int], ms i64) {
+	sleep(ms) or { return }
+	c.recv() or { return } or { return }
+}
+
+fn writer(fd i32, ms i64) {
+	sleep(ms) or { return }
+	C.write(fd, "x".cstr(), 1)
+}
+
+fn got(c chan[int], ms i64) string {
+	v := c.recv_for(ms) or { return kind(err) } or { return "closed" }
+	return "got ${v}"
+}
+
+fn calls() {
+	c := chan[int](0)
+	// recv_for: the time runs out; then a value comes in time; then closed
+	println("recv_for: ${got(c, 10)}")
+	taskgroup {
+		spawn later(c, 5, 7)
+		println("recv_for: ${got(c, 1000)}")
+	}
+	println("recv_for(0) with nothing waiting: ${got(c, 0)}")
+	c.close()
+	println("recv_for when closed: ${got(c, 10)}")
+	// send_for on a full buffered channel: times out, the value not sent
+	b := chan[int](1)
+	b.send(1) or { return }
+	b.send_for(2, 10) or { println("send_for full: ${kind(err)}") }
+	println("buffered holds ${b.len}")
+	taskgroup {
+		spawn taker(b, 5)
+		b.send_for(3, 1000) or { println("send_for: ${kind(err)} (wrong)") }
+		println("send_for: room came in time")
+	}
+	// wait_read_for: a pipe with nothing, then one written to later
+	p := pipe()
+	wait_read_for(p.r, 10) or { println("wait_read_for: ${kind(err)}") }
+	taskgroup {
+		spawn writer(p.w, 5)
+		wait_read_for(p.r, 1000) or { println("wait_read_for: ${kind(err)} (wrong)") }
+		println("wait_read_for: readable in time")
+	}
+	wait_write_for(p.w, 1000) or { println("wait_write_for: ${kind(err)} (wrong)") }
+	println("wait_write_for: writable")
+	// many deadlines met early leave nothing behind in the timer heap
+	for i in 0..10000 {
+		b.recv_for(60000) or { return } or { return }
+		b.send_for(i, 60000) or { return }
+	}
+	println("10000 waits met early")
+}
+
+fn slow(name string, ms i64) {
+	defer println("${name}: defer ran")
+	sleep(ms) or {
+		println("${name}: sleep ${kind(err)}")
+		return
+	}
+	println("${name}: done")
+}
+
+fn fails() ! {
+	sleep(5)?
+	return error(ErrorKind.Invalid, "a task failed")
+}
+
+fn groups() ! {
+	// the time runs out: body and tasks see Cancelled, the group TimedOut
+	taskgroup(20) {
+		spawn slow("task", 60000)
+		sleep(60000) or { println("body: sleep ${kind(err)}") }
+	} or e {
+		println("group: ${kind(e)} (${e.msg})")
+	}
+	// done in time: no failure
+	taskgroup(1000) {
+		spawn slow("quick", 1)
+	} or e {
+		println("quick group: ${kind(e)} (wrong)")
+	}
+	println("quick group: done in time")
+	// a task's failure first is the group's error
+	taskgroup(1000) {
+		spawn fails()
+		spawn slow("sibling", 60000)
+	} or e {
+		println("failing group: ${kind(e)} (${e.msg})")
+	}
+	// with a grace: the body stops at once, quick tasks finish, a slow
+	// one is cancelled when the grace ends
+	taskgroup(20, 500) {
+		spawn slow("graced quick", 40)
+		spawn slow("graced slow", 60000)
+		sleep(60000) or { println("graced body: sleep ${kind(err)}") }
+	} or e {
+		println("graced group: ${kind(e)}")
+	}
+	// nested: the outer timeout reaches an inner group without one
+	taskgroup(20) {
+		taskgroup {
+			spawn slow("inner", 60000)
+		}
+		println("inner group ended")
+	} or e {
+		println("outer group: ${kind(e)}")
+	}
+	// ? passes TimedOut on
+	taskgroup(10) {
+		spawn slow("propagated", 60000)
+	}?
+	println("not reached")
+}
+
+fn main() {
+	calls()
+	groups() or e { println("groups: ${kind(e)}") }
+}

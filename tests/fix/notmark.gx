@@ -1,0 +1,5 @@
+// gx fix stops on an error that isn't a missing mark, writing nothing for it
+fn main() {
+	x := 1
+	y := x + "two"
+}

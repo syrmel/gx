@@ -1,0 +1,15 @@
+// c72: a callee stores a string parameter only into a map: no keep needed, the map copies it
+// expect: ok
+
+fn put(mut o map[int]string, s string) {
+	o[1] = s
+}
+
+fn main() {
+	mut o := map[int]string{0: ""}
+	pool {
+		a := "f${1}"
+		put(o, a)
+	}
+	println(o[1])
+}

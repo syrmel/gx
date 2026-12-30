@@ -1,0 +1,1 @@
+tests/check/mapcfn_fail.gx:1:8: error: C function f can't take map[string]i32 (parameter m): G structs, decimals, slices, maps, options and function values are not allowed (pointers are fine) [E1351]

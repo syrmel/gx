@@ -1,0 +1,9 @@
+// an enum variant with fields can not be in a constant table yet: only E.V
+enum E {
+	A { n int }
+	B
+}
+const T = [E.B, E.A{n: 1}]
+fn main() {
+	println("${T.len}")
+}

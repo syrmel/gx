@@ -1,0 +1,6 @@
+// a product beyond 96 bits panics
+fn main() {
+	big := decimal(79228162514264337593543950335)
+	println("${big + 0}")
+	println("${big * 2}")
+}

@@ -1,0 +1,8 @@
+struct N { next ?&N }
+fn link(mut a &N, keep mut b &N) { a.next = b }
+fn main() {
+	mut f := link
+	mut a := &N{next: none}
+	mut b := N{next: none}
+	f(a, &b)
+}

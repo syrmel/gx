@@ -1,0 +1,1 @@
+tests/check/constuse_fail.gx:3:7: error: constant 10000000000000000000 overflows int [E1032]

@@ -1,0 +1,98 @@
+// Conn.line_max(n): a line of n bytes comes back, one of n+1 or more is none
+// and stays in the connection (so is a line that arrives whole in one read, and
+// the last line with no newline), the lines before it were taken, a later
+// call says none again, and line() (1 MB) still reads what line_max(100) refused;
+// then the edges (see edges()), then skip_line (see skipper()).
+import "lib/net.gx"
+
+fn rep(c string, n int) string {
+	mut b := list[u8]{}
+	for i in 0..n {
+		b.push(c[0])
+	}
+	return string(b)
+}
+
+// what a call gave: its length, or that it gave none
+fn show(l string) string {
+	return if l == "<none>" { "none" } else { "${l.len} bytes" }
+}
+
+fn serve(ln net.Listener) {
+	c := ln.accept() or { return }
+	defer c.close()
+	for i in 0..3 {
+		pool {
+			println("${i}: ${show(c.line_max(100) or { "<none>" })}")
+		}
+	}
+	println("ready ${c.ready()}")
+	println("again: ${show(c.line_max(100) or { "<none>" })}")
+	println("line(): ${show(c.line() or { "<none>" })}")
+	println("then: ${show(c.line_max(100) or { "<none>" })}")
+	println("last: ${show(c.line_max(100) or { "<none>" })}")
+	println("over at the end: ${show(c.line_max(10) or { "<none>" })}")
+	println("rest: ${c.rest().len} bytes")
+}
+
+// the edges, with line_max(5): 5 bytes pass and 6 don't, the CR of a CRLF counts
+// (5 and CRLF need 6), a negative limit is 0, an empty line passes a limit of 0
+fn edges(ln net.Listener) {
+	c := ln.accept() or { return }
+	defer c.close()
+	println("5 bytes: ${show(c.line_max(5) or { "<none>" })}")
+	println("6 bytes: ${show(c.line_max(5) or { "<none>" })}")
+	println("taken by line(): ${show(c.line() or { "<none>" })}")
+	println("5 and CRLF, limit 5: ${show(c.line_max(5) or { "<none>" })}")
+	println("5 and CRLF, limit 6: ${show(c.line_max(6) or { "<none>" })}")
+	println("negative limit: ${show(c.line_max(-1) or { "<none>" })}")
+	println("taken by line(): ${show(c.line() or { "<none>" })}")
+	println("empty line, limit 0: ${show(c.line_max(0) or { "<none>" })}")
+	println("a CR at the end of input stays: ${show(c.line_max(9) or { "<none>" })}")
+}
+
+// skip_line: what line_max refused is passed over, whatever its length (300 KB here:
+// more than a read holds, and none of it is kept), and the connection goes on
+fn skipper(ln net.Listener) {
+	c := ln.accept() or { return }
+	defer c.close()
+	println("refused: ${show(c.line_max(5) or { "<none>" })}, buffered over 5: ${c.buffered() > 5}")
+	println("skipped: ${c.skip_line()}")
+	println("next: ${show(c.line_max(5) or { "<none>" })}")
+	println("a huge line refused: ${show(c.line_max(5) or { "<none>" })}")
+	println("skipped: ${c.skip_line()}")
+	println("then: ${show(c.line_max(10) or { "<none>" })}")
+	println("skip with no newline before the end: ${c.skip_line()}, buffered ${c.buffered()}")
+}
+
+fn main() {
+	ln3 := net.listen(0) or { panic(err.msg) }
+	taskgroup {
+		spawn skipper(ln3)
+		c := net.connect("127.0.0.1", ln3.port) or { panic(err.msg) }
+		c.write("toolongline\nafter\n" + rep("y", 300000) + "\ntail\nno newline at the end") or {}
+		sleep(100) or {}
+		c.close()
+	}
+	ln3.close()
+	ln2 := net.listen(0) or { panic(err.msg) }
+	taskgroup {
+		spawn edges(ln2)
+		c := net.connect("127.0.0.1", ln2.port) or { panic(err.msg) }
+		c.write("12345\n123456\nabcde\r\nx\n\n") or {}
+		c.write("last\r") or {}
+		sleep(100) or {}
+		c.close()
+	}
+	ln2.close()
+	ln := net.listen(0) or { panic(err.msg) }
+	taskgroup {
+		spawn serve(ln)
+		c := net.connect("127.0.0.1", ln.port) or { panic(err.msg) }
+		// one write: a line of 100, then one of 101 (refused), then what follows it
+		c.write(rep("a", 100) + "\n" + rep("b", 5000) + "\nafter\nshort\n" + rep("c", 50)) or {}
+		sleep(100) or {}
+		c.close()
+	}
+	ln.close()
+}

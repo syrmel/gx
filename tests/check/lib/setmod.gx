@@ -1,0 +1,6 @@
+#taskstack 1M
+#maphash fast
+
+pub fn helper() int {
+	return 1
+}

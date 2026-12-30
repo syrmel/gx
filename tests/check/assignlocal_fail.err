@@ -1,0 +1,1 @@
+tests/check/assignlocal_fail.gx:6:7: error: cannot assign a pointer to a local variable ('b'): it could outlive the variable (allocate with &T{...} instead) (sentence 3: borrows don't outlive the call or scope that made them) [E2033]

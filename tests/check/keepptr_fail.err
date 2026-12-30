@@ -1,0 +1,1 @@
+tests/check/keepptr_fail.gx:5:12: error: lift can't copy a pointer (&N); allocate it outside the pool [E1181]

@@ -1,0 +1,24 @@
+// c24: a local bound to g, and nothing else, is called with g's marks. G has no way to give the
+// local a wider type than g's (the core's `let f fn(into &F) = peek`), so this is the plain
+// case: g has no marks, and the call stores nothing
+// expect: ok
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+fn peek(p &F) int {
+	return p.x
+}
+
+fn main() {
+	outer := &F{l: none, x: 7}
+	pool {
+		f := peek
+		println(f(outer))
+	}
+}

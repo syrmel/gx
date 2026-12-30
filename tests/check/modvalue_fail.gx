@@ -1,0 +1,9 @@
+import "lib/io.gx"
+
+fn f() int {
+	return io
+}
+
+fn main() {
+	println("${f()}")
+}

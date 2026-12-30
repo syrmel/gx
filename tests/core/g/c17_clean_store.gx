@@ -1,0 +1,22 @@
+// c17: a local with an older value stored in it is not clean
+// expect: refused E2037
+struct N {
+	g ?&N
+	x int
+}
+
+fn deep(into p &N) {
+	if q := p.g {
+		q.g = &N{g: none, x: 1}
+	}
+}
+
+fn main() {
+	mut inner := &N{g: none, x: 0}
+	mut outer := &N{g: inner, x: 0}
+	pool {
+		mut x := &N{g: none, x: 1}
+		x.g = outer.g
+		deep(x)
+	}
+}

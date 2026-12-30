@@ -1,0 +1,19 @@
+// stage D: gxc warns of a keep nothing needs, but not on a function used
+// as a value (its marks are its type's)
+struct Node { n int }
+struct Box { p ?&Node }
+
+fn look(keep n &Node) int { return n.n }                // warned: only read
+fn hold(mut b &Box, keep mut n &Node) { b.p = n }       // kept
+fn give(keep mut n &Node) &Node { return n }            // warned twice: returned needs neither (item 2)
+fn quiet(keep n &Node) int { return n.n }               // not warned: a value, with give2
+fn give2(keep n &Node) int { return 0 }                 // not warned: a value
+
+fn main() {
+	mut b := Box{p: none}
+	mut n := &Node{n: 1}
+	hold(&b, n)
+	mut f := quiet
+	f = give2
+	println("${look(n)} ${give(n).n} ${f(n)}")
+}

@@ -1,0 +1,4 @@
+fn main() {
+	mut empty := []u8{}
+	p := empty.cptr()
+}

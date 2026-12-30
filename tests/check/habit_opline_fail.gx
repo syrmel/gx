@@ -1,0 +1,7 @@
+fn main() {
+	a := true
+	b := false
+	c := a
+		&& b
+	print(c)
+}

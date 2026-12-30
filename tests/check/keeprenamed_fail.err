@@ -1,0 +1,1 @@
+tests/check/keeprenamed_fail.gx:4:7: error: undefined: keep (keep(x) is lift(x) since 0.18.0: the same copy one pool out) [E1104]

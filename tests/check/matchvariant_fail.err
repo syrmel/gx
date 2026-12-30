@@ -1,0 +1,1 @@
+tests/check/matchvariant_fail.gx:4:3: error: E has no variant 'D' [E1220]

@@ -1,0 +1,18 @@
+const HOUR = 60 * 60
+const LIMIT u8 = 200
+const RATE = 1.5 * 2
+const NEG = -(1 << 62) * 2
+const GREETING = "hello, " + "world"
+const ON = 3 > 2 && !false
+
+fn main() {
+	a := HOUR
+	b := u64(0) + HOUR
+	c := LIMIT
+	d := RATE
+	e := i64(NEG)
+	s := GREETING
+	f := ON
+	for i, ch in s {
+	}
+}

@@ -1,0 +1,1 @@
+tests/check/nonelet_fail.gx:2:7: error: none needs a type here, e.g. ?int(none) [E1319]

@@ -1,0 +1,42 @@
+{
+  "name": "glang",
+  "version": 0.14,
+  "tags": [
+    "c",
+    "arena",
+    "small"
+  ],
+  "authors": [
+    {
+      "name": "gm",
+      "langs": [
+        "C",
+        "Go"
+      ],
+      "active": true
+    },
+    {
+      "name": "Zoë é ☃",
+      "langs": [],
+      "active": false
+    }
+  ],
+  "milestones": {
+    "done": 14,
+    "next": null,
+    "note": "line\tone\n\"two\""
+  },
+  "empty": {}
+}
+{"name":"Zoë é ☃","langs":[],"active":false}
+"line\tone\n\"two\""
+gjq: index 5 out of range at .authors[5] (length 2)
+exit 1
+gjq: .name is not an object
+exit 1
+gjq: no key "nope" at .nope
+exit 1
+gjq: bad index in .tags[x]
+exit 1
+gjq: stdin: line 1: unexpected ']'
+exit 1

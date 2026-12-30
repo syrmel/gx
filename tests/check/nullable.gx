@@ -1,0 +1,25 @@
+struct Node {
+	val int
+	next ?&Node
+}
+
+fn C.getenv(name &C.char) ?&C.char
+
+fn find(mut n &Node, want int) ?&Node {
+	mut cur := ?&Node(n)
+	for cur != none {
+		mut c := cur or { break }
+		if c.val == want {
+			return c
+		}
+		cur = c.next
+	}
+	return none
+}
+
+fn main() {
+	mut last := &Node{val: 2, next: none}
+	mut head := &Node{val: 1, next: last}
+	hit := find(head, 2)
+	home := string(C.getenv("HOME") or { "/".cstr() })
+}

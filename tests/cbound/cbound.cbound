@@ -1,0 +1,36 @@
+tests/cbound/cbound.gx:3:1: include: #include <stdlib.h>
+tests/cbound/cbound.gx:4:1: include: #include <string.h>
+tests/cbound/cbound.gx:5:1: link: -lm
+tests/cbound/cbound.gx:8:1: C block: 8 lines: struct pair { int a; int b; };
+tests/cbound/cbound.gx:17:1: declaration: const C.RAND_MAX: a C constant's type
+tests/cbound/cbound.gx:18:1: declaration: struct C.pair: a C struct's fields
+tests/cbound/cbound.gx:22:1: declaration: type C.div_t: a C typedef's fields
+tests/cbound/cbound.gx:26:1: declaration: type C.visit_fn: a C callback type
+tests/cbound/cbound.gx:27:1: declaration: fn C.each: a C function's signature
+tests/cbound/cbound.gx:28:1: declaration: fn C.get_pair: a C function's signature
+tests/cbound/cbound.gx:29:1: declaration: fn C.bump: a C function's signature
+tests/cbound/cbound.gx:30:1: declaration: fn C.strlen: a C function's signature
+tests/cbound/cbound.gx:31:1: declaration: fn C.getenv: a C function's signature
+tests/cbound/cbound.gx:32:1: declaration: fn C.div: a C function's signature
+tests/cbound/cbound.gx:33:1: declaration: fn C.memchr: a C function's signature
+tests/cbound/cbound.gx:39:1: C calls G: fn C.visit: defined in G, callable from C
+tests/cbound/cbound.gx:40:14: conversion: &Count(p): unchecked
+tests/cbound/cbound.gx:46:13: C call: C.strlen
+tests/cbound/cbound.gx:51:2: C call: C.each
+tests/cbound/cbound.gx:52:7: C call: C.get_pair
+tests/cbound/cbound.gx:53:10: C call: C.getenv
+tests/cbound/cbound.gx:56:7: C memory: string(p): wraps &C.char, no copy
+tests/cbound/cbound.gx:59:7: C call: C.strlen
+tests/cbound/cbound.gx:59:16: to C: s.cstr(): a G string's bytes as a &C.char
+tests/cbound/cbound.gx:61:7: C call: C.memchr
+tests/cbound/cbound.gx:61:16: to C: xs.cptr(): a []u8's elements as a C pointer
+tests/cbound/cbound.gx:62:16: conversion: ?&C.char(p): unchecked
+tests/cbound/cbound.gx:63:7: C memory: cview(p, n): views n bytes at &C.char, no copy
+tests/cbound/cbound.gx:63:13: to C: s.cstr(): a G string's bytes as a &C.char
+tests/cbound/cbound.gx:64:7: C memory: string(p, n): copies n bytes from &C.char
+tests/cbound/cbound.gx:64:14: to C: s.cstr(): a G string's bytes as a &C.char
+tests/cbound/cbound.gx:65:2: C call: C.bump
+tests/cbound/cbound.gx:66:106: C call: C.div
+tests/cbound/cmod.gx:2:1: include: #include <unistd.h>
+tests/cbound/cmod.gx:3:1: declaration: fn C.getpid: a C function's signature
+tests/cbound/cmod.gx:6:13: C call: C.getpid

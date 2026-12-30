@@ -1,0 +1,5 @@
+tests/check/matchexpr_fail.gx:12:7: error: this arm is string, but int is wanted here [E1291]
+tests/check/matchexpr_fail.gx:17:9: error: match on K doesn't cover B (add it, or an else arm) [E1294]
+tests/check/matchexpr_fail.gx:23:9: error: match on int needs an else arm [E1295]
+tests/check/matchexpr_fail.gx:31:7: error: the arms of a match expression need values [E1281]
+tests/check/matchexpr_fail.gx:37:9: error: a match expression needs an arm with a value (not only none, nor only arms that leave) [E1293]

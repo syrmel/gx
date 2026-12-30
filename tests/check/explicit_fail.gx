@@ -1,0 +1,22 @@
+// explicit type arguments: their number, what they are, where they go
+fn make[T]() []T {
+	return []T{}
+}
+
+fn pair[K: key, V](k K, v V) bool {
+	return true
+}
+
+fn plain(x int) int {
+	return x
+}
+
+fn main() {
+	a := make[int, string]()
+	b := make[5]()
+	c := plain[int](1)
+	d := pair[f64](1.0, 2)
+	e := pair[string]
+	f := make
+	g := make[[]f64]()
+}

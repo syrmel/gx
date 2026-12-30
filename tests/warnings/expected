@@ -1,0 +1,47 @@
+# tests/warnings.sh: the reviewed findings; each group says why it is not a bug.
+
+# -Wlogical-op in the runtime: EAGAIN and EWOULDBLOCK are equal on Linux (and in macro expansions like k % (k - 1) in a test)
+gcc runtime gxr_err: logical 'or' of equal expressions [-Wlogical-op]
+gcc runtime gxr_fd_flush: logical 'or' of equal expressions [-Wlogical-op]
+gcc tests/run/lowering.gx:99: logical 'and' of equal expressions [-Wlogical-op]
+
+# -Wnull-dereference in the runtime's timer heap and scheduler: gxr_timers is NULL until the first push (checked after the realloc) and every access is below gxr_ntimers; gcc can't relate the count to the pointer
+gcc runtime gxr_mem_limit: potential null pointer dereference [-Wnull-dereference]
+gcc runtime gxr_schedule: null pointer dereference [-Wnull-dereference]
+gcc runtime gxr_timer_down: null pointer dereference [-Wnull-dereference]
+gcc runtime gxr_timer_put: null pointer dereference [-Wnull-dereference]
+gcc runtime gxr_timer_take: null pointer dereference [-Wnull-dereference]
+gcc runtime gxr_timer_up: null pointer dereference [-Wnull-dereference]
+gcc runtime gxr_timers_fire: null pointer dereference [-Wnull-dereference]
+
+# -Wcast-align: a task is carved from the top of an mmap'd, page-aligned stack at a 64-byte offset (gxr_spawn, gxr_stack_init)
+clang runtime gxr_spawn: cast from 'char *' to 'struct gxr_task *' increases required alignment from 1 to 8 [-Wcast-align]
+clang runtime gxr_stack_init: cast from 'char *' to 'uint64_t *' (aka 'unsigned long *') increases required alignment from 1 to 8 [-Wcast-align]
+
+# -Wcomma: str_replace's loop step is deliberate
+clang runtime gxr_str_replace: possible misuse of comma operator here [-Wcomma]
+
+# -Wformat-nonliteral: the format is built by lib/fmt and lib/os from a checked spec, not from input
+clang lib/fmt.gx:46: format string is not a string literal [-Wformat-nonliteral]
+gcc lib/fmt.gx:46: format not a string literal, argument types not checked [-Wformat-nonliteral]
+gcc lib/os.gx:202: format not a string literal, format string not checked [-Wformat-nonliteral]
+
+# -Wsign-conversion/-Wconversion after a check G makes: string(p, n) and slices panic on a negative n first; an index from C.rand() % 413 is not negative; wait_write(fd) takes an int descriptor
+clang examples/g1brcgen.gx:45: implicit conversion changes signedness: 'int32_t' (aka 'int') to 'size_t' (aka 'unsigned long') [-Wsign-conversion]
+clang examples/g1brcgen.gx:63: implicit conversion changes signedness: 'int32_t' (aka 'int') to 'size_t' (aka 'unsigned long') [-Wsign-conversion]
+clang examples/gchat.gx:154: implicit conversion loses integer precision: 'const int64_t' (aka 'const long') to 'int' [-Wshorten-64-to-32]
+clang examples/gchat.gx:197: implicit conversion loses integer precision: 'const int64_t' (aka 'const long') to 'int' [-Wshorten-64-to-32]
+clang examples/gsql.gx:129: implicit conversion changes signedness: 'int32_t' (aka 'int') to 'size_t' (aka 'unsigned long') [-Wsign-conversion]
+clang tests/run/cbuf.gx:9: implicit conversion changes signedness: 'const int32_t' (aka 'const int') to 'size_t' (aka 'unsigned long') [-Wsign-conversion]
+gcc examples/g1brcgen.gx:45: conversion to 'size_t' {aka 'long unsigned int'} from 'int32_t' {aka 'int'} may change the sign of the result [-Wsign-conversion]
+gcc examples/g1brcgen.gx:63: conversion to 'size_t' {aka 'long unsigned int'} from 'int32_t' {aka 'int'} may change the sign of the result [-Wsign-conversion]
+gcc examples/gchat.gx:154: conversion from 'int64_t' {aka 'long int'} to 'int' may change value [-Wconversion]
+gcc examples/gchat.gx:197: conversion from 'int64_t' {aka 'long int'} to 'int' may change value [-Wconversion]
+gcc examples/gsql.gx:129: conversion to 'size_t' {aka 'long unsigned int'} from 'int' may change the sign of the result [-Wsign-conversion]
+gcc tests/run/cbuf.gx:9: conversion to 'size_t' {aka 'long unsigned int'} from 'int32_t' {aka 'int'} may change the sign of the result [-Wsign-conversion]
+
+# -Wdouble-promotion in od's C block: a float printed through %g is promoted on purpose
+clang coreutils/od.gx:24: implicit conversion increases floating-point precision: 'float' to 'double' [-Wdouble-promotion]
+
+# -Wduplicated-branches: `if z > 0 { ?&int(none) } else { none }` in a test, two spellings of one value
+gcc tests/run/ifexpr.gx:25: this condition has identical branches [-Wduplicated-branches]

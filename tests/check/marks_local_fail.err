@@ -1,0 +1,10 @@
+tests/check/marks_local_fail.gx:9:2: error: cannot write through read-only &Node [E1270]
+tests/check/marks_local_fail.gx:7:7: note: 'n' isn't mut, so it is read-only: declare it `mut n &Node` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_local_fail.gx:15:2: error: cannot write through read-only &Node [E1270]
+tests/check/marks_local_fail.gx:14:2: note: 'p' isn't mut, so it is read-only: declare it `mut p := ...` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_local_fail.gx:16:9: error: cannot use read-only &Node as &Node in argument to writes: what is read-only can't be given where it may be written [E1086]
+tests/check/marks_local_fail.gx:14:2: note: 'p' isn't mut, so it is read-only: declare it `mut p := ...` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_local_fail.gx:18:2: error: cannot write through read-only map[string]int [E1270]
+tests/check/marks_local_fail.gx:17:2: note: 'm' isn't mut, so it is read-only: declare it `mut m := ...` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_local_fail.gx:26:2: error: cannot write through read-only &Node [E1270]
+tests/check/marks_local_fail.gx:14:2: note: 'p' isn't mut, so it is read-only: declare it `mut p := ...` to write through it or hand it to a writer (gx fix writes it)

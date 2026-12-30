@@ -1,0 +1,475 @@
+// json: parse and print JSON (from gjq, milestone 14; a module since 16c).
+//   v := json.parse(text)?          a !&Json: errors carry the line number
+//   json.encode(v, true)            pretty (two spaces per level) or compact text
+//   json.get(v, "key"), json.elements(v), json.str(v), json.num(v), json.boolean(v)
+#include <stdlib.h>
+import "strings.gx"
+pub enum Json {
+	Null
+	Bool { b bool }
+	Num { n f64; text string }
+	Str { s string }
+	Arr { items []&Json }
+	Obj { fields map[string]&Json }
+}
+
+// arrays and objects nest at most this deep: deeper input is an error, not
+// a stack overflow. parse and encode recurse, about 500 bytes a level at
+// -O2; a task's stack is 256 KB and overflowed past 400 levels, so this
+// leaves three quarters of it to the code around them (serde_json's limit)
+pub const MAX_DEPTH = 128
+
+struct Parser {
+	src string
+	pos int
+	line int
+}
+
+fn (p &Parser) at(msg string) string {
+	return "line ${p.line}: ${msg}"
+}
+
+fn (p &Parser) peek() u8 {
+	if p.pos < p.src.len {
+		return p.src[p.pos]
+	}
+	return 0
+}
+
+fn (mut p &Parser) skip_space() {
+	for p.pos < p.src.len {
+		c := p.src[p.pos]
+		if c == '\n' {
+			p.line++
+		} else if c != ' ' && c != '\t' && c != '\r' {
+			return
+		}
+		p.pos++
+	}
+}
+
+fn (mut p &Parser) word(w string, v &Json) !&Json {
+	if !p.src[p.pos..].starts_with(w) {
+		return error(ErrorKind.Invalid, p.at("unexpected '${p.src[p.pos..p.pos + 1]}'"))
+	}
+	p.pos += w.len
+	return v
+}
+
+// hex digit c's value
+fn hexval(c u8) ?u32 {
+	v := strings.hex_value(c)
+	return if v < 0 { none } else { u32(v) }
+}
+
+// appends code point u as UTF-8
+fn put_utf8(mut out list[u8], u u32) {
+	if u < 0x80 {
+		out.push(u8(u))
+	} else if u < 0x800 {
+		out.push(u8(0xC0 | (u >> 6)))
+		out.push(u8(0x80 | (u & 0x3F)))
+	} else if u < 0x10000 {
+		out.push(u8(0xE0 | (u >> 12)))
+		out.push(u8(0x80 | ((u >> 6) & 0x3F)))
+		out.push(u8(0x80 | (u & 0x3F)))
+	} else {
+		out.push(u8(0xF0 | (u >> 18)))
+		out.push(u8(0x80 | ((u >> 12) & 0x3F)))
+		out.push(u8(0x80 | ((u >> 6) & 0x3F)))
+		out.push(u8(0x80 | (u & 0x3F)))
+	}
+}
+
+// the four hex digits of a \u escape at p.pos
+fn (mut p &Parser) hex4() !u32 {
+	mut u := u32(0)
+	for i in 0..4 {
+		if p.pos >= p.src.len {
+			return error(ErrorKind.Invalid, "line ${p.line}: short \\u escape")
+		}
+		d := hexval(p.src[p.pos]) or { return error(ErrorKind.Invalid, "line ${p.line}: bad \\u escape") }
+		u = u * 16 + d
+		p.pos++
+	}
+	return u
+}
+
+fn (mut p &Parser) string_lit() !string {
+	p.pos++ // the opening quote
+	// fast path: no escape and no control character before the closing quote,
+	// so the string is a slice of the source (no copy, no list)
+	start := p.pos
+	mut q := p.pos
+	for q < p.src.len && p.src[q] != '"' && p.src[q] != '\\' && p.src[q] >= 0x20 {
+		q++
+	}
+	if q < p.src.len && p.src[q] == '"' {
+		p.pos = q + 1
+		return p.src[start..q]
+	}
+	mut out := list[u8]{}
+	for {
+		if p.pos >= p.src.len {
+			return error(ErrorKind.Invalid, "line ${p.line}: unterminated string")
+		}
+		c := p.src[p.pos]
+		p.pos++
+		if c == '"' {
+			return string(out)
+		}
+		if c == '\n' {
+			return error(ErrorKind.Invalid, "line ${p.line}: newline in string")
+		}
+		if c < 0x20 {
+			return error(ErrorKind.Invalid, "line ${p.line}: control character in string (escape it)")
+		}
+		if c != '\\' {
+			out.push(c)
+			continue
+		}
+		if p.pos >= p.src.len {
+			return error(ErrorKind.Invalid, "line ${p.line}: unterminated string")
+		}
+		e := p.src[p.pos]
+		p.pos++
+		match e {
+			'n' { out.push('\n') }
+			't' { out.push('\t') }
+			'r' { out.push('\r') }
+			'b' { out.push(8) }
+			'f' { out.push(12) }
+			'"', '\\', '/' { out.push(e) }
+			'u' {
+				mut u := p.hex4()?
+				if u >= 0xD800 && u < 0xDC00 && p.src[p.pos..].starts_with("\\u") {
+					// a surrogate pair is one code point
+					save := p.pos
+					p.pos += 2
+					lo := p.hex4()?
+					if lo >= 0xDC00 && lo < 0xE000 {
+						u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00)
+					} else {
+						p.pos = save
+					}
+				}
+				if u >= 0xD800 && u < 0xE000 {
+					u = 0xFFFD // a lone surrogate isn't a character (as Go does)
+				}
+				put_utf8(out, u)
+			}
+			else { return error(ErrorKind.Invalid, "line ${p.line}: bad escape '\\${string(e)}'") }
+		}
+	}
+	return error(ErrorKind.Invalid, "unreachable")
+}
+
+// digits at p.pos: how many
+fn (mut p &Parser) digits() int {
+	start := p.pos
+	for p.pos < p.src.len && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+		p.pos++
+	}
+	return p.pos - start
+}
+
+// a number as RFC 8259 writes it: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+fn (mut p &Parser) number() !&Json {
+	start := p.pos
+	if p.peek() == '-' {
+		p.pos++
+	}
+	int_start := p.pos
+	n_int := p.digits()
+	mut ok := n_int > 0 && (n_int == 1 || p.src[int_start] != '0')
+	if ok && p.peek() == '.' {
+		p.pos++
+		ok = p.digits() > 0
+	}
+	if ok && (p.peek() == 'e' || p.peek() == 'E') {
+		p.pos++
+		if p.peek() == '+' || p.peek() == '-' {
+			p.pos++
+		}
+		ok = p.digits() > 0
+	}
+	if !ok {
+		for p.pos < p.src.len && (p.src[p.pos] == '.' || p.src[p.pos] == '+' || p.src[p.pos] == '-' || p.src[p.pos] == 'e' || p.src[p.pos] == 'E' || (p.src[p.pos] >= '0' && p.src[p.pos] <= '9')) {
+			p.pos++
+		}
+		return error(ErrorKind.Invalid, p.at("bad number '${p.src[start..p.pos]}'"))
+	}
+	text := p.src[start..p.pos]
+	n := text.parse_float() or { return error(ErrorKind.Invalid, p.at("bad number '${text}'")) }
+	return &Json.Num{n: n, text: text}
+}
+
+fn (mut p &Parser) value(depth int) !&Json {
+	p.skip_space()
+	if (p.peek() == '{' || p.peek() == '[') && depth >= MAX_DEPTH {
+		return error(ErrorKind.TooLarge, p.at("nested more than ${MAX_DEPTH} deep"))
+	}
+	match p.peek() {
+		'{' {
+			p.pos++
+			mut fields := map[string]&Json{}
+			p.skip_space()
+			if p.peek() == '}' {
+				p.pos++
+				return &Json.Obj{fields: fields}
+			}
+			for {
+				p.skip_space()
+				if p.peek() != '"' {
+					return error(ErrorKind.Invalid, p.at("expected a key"))
+				}
+				k := p.string_lit()?
+				p.skip_space()
+				if p.peek() != ':' {
+					return error(ErrorKind.Invalid, p.at("expected ':' after key \"${k}\""))
+				}
+				p.pos++
+				fields[k] = p.value(depth + 1)?
+				p.skip_space()
+				match p.peek() {
+					',' { p.pos++ }
+					'}' {
+						p.pos++
+						return &Json.Obj{fields: fields}
+					}
+					else { return error(ErrorKind.Invalid, p.at("expected ',' or '}'")) }
+				}
+			}
+		}
+		'[' {
+			p.pos++
+			mut items := list[&Json]{}
+			p.skip_space()
+			if p.peek() == ']' {
+				p.pos++
+				return &Json.Arr{items: items.clone()}
+			}
+			for {
+				items.push(p.value(depth + 1)?)
+				p.skip_space()
+				match p.peek() {
+					',' { p.pos++ }
+					']' {
+						p.pos++
+						return &Json.Arr{items: items.clone()}
+					}
+					else { return error(ErrorKind.Invalid, p.at("expected ',' or ']'")) }
+				}
+			}
+		}
+		'"' { return &Json.Str{s: p.string_lit()?} }
+		't' { return p.word("true", &Json.Bool{b: true}) }
+		'f' { return p.word("false", &Json.Bool{b: false}) }
+		'n' { return p.word("null", &Json.Null) }
+		0 { return error(ErrorKind.Invalid, p.at("unexpected end of input")) }
+		else {
+			c := p.peek()
+			if c == '-' || (c >= '0' && c <= '9') {
+				return p.number()
+			}
+			return error(ErrorKind.Invalid, p.at("unexpected '${string(c)}'"))
+		}
+	}
+	return error(ErrorKind.Invalid, p.at("unreachable"))
+}
+
+pub nowait fn parse(src string) !&Json {
+	mut p := Parser{src: src, pos: 0, line: 1}
+	v := p.value(0)?
+	p.skip_space()
+	if p.pos != src.len {
+		return error(ErrorKind.Invalid, "line ${p.line}: trailing data after the value")
+	}
+	return v
+}
+
+pub nowait fn quote(s string) string {
+	mut out := list[string]{}
+	mut from := 0
+	for i, c in s {
+		mut esc := ""
+		match c {
+			'"' { esc = "\\\"" }
+			'\\' { esc = "\\\\" }
+			'\n' { esc = "\\n" }
+			'\t' { esc = "\\t" }
+			'\r' { esc = "\\r" }
+			else {
+				if c < 0x20 {
+					esc = "\\u00${c:02x}"
+				}
+			}
+		}
+		if esc.len > 0 {
+			out.push(s[from..i])
+			out.push(esc)
+			from = i + 1
+		}
+	}
+	out.push(s[from..])
+	return "\"" + out.join("") + "\""
+}
+
+// compact (indent < 0) or pretty, two spaces per level
+fn render(keep mut v &Json, indent int, into out list[string]) {
+	nl := if indent >= 0 { "\n" } else { "" }
+	pad := if indent >= 0 { strings.repeat(" ", indent + 2) } else { "" }
+	end := if indent >= 0 { strings.repeat(" ", indent) } else { "" }
+	sep := if indent >= 0 { ": " } else { ":" }
+	inner := if indent >= 0 { indent + 2 } else { -1 }
+	match *v {
+		Null { out.push("null") }
+		Bool(b) { out.push(if b.b { "true" } else { "false" }) }
+		Num(n) { out.push(n.text) }
+		Str(s) { out.push(quote(s.s)) }
+		Arr(a) {
+			if a.items.len == 0 {
+				out.push("[]")
+				return
+			}
+			out.push("[" + nl)
+			for i, mut item in a.items {
+				out.push(pad)
+				render(item, inner, out)
+				out.push(if i + 1 < a.items.len { "," + nl } else { nl })
+			}
+			out.push(end + "]")
+		}
+		Obj(o) {
+			if o.fields.len == 0 {
+				out.push("{}")
+				return
+			}
+			out.push("{" + nl)
+			mut i := 0
+			for k, item in o.fields {
+				out.push(pad + quote(k) + sep)
+				render(item, inner, out)
+				i++
+				out.push(if i < o.fields.len { "," + nl } else { nl })
+			}
+			out.push(end + "}")
+		}
+	}
+}
+
+pub nowait fn obj_fields(v &Json) ?map[string]&Json {
+	return match *v {
+		Obj(o) { o.fields }
+		else { none }
+	}
+}
+
+pub nowait fn arr_items(v &Json) ?[]&Json {
+	return match *v {
+		Arr(a) { a.items }
+		else { none }
+	}
+}
+
+// v rendered as JSON text
+pub nowait fn encode(keep mut v &Json, pretty bool) string {
+	mut out := list[string]{}
+	render(v, if pretty { 0 } else { -1 }, out)
+	return out.join("")
+}
+
+// v.key, if v is an object that has it
+pub nowait fn get(mut v &Json, key string) ?&Json {
+	mut fields := obj_fields(v)?
+	return fields.get(key)
+}
+
+// v's elements, if v is an array (else none)
+pub nowait fn elements(v &Json) ?[]&Json {
+	return arr_items(v)
+}
+
+pub nowait fn str(v &Json) ?string {
+	return match *v {
+		Str(s) { s.s }
+		else { none }
+	}
+}
+
+pub nowait fn num(v &Json) ?f64 {
+	return match *v {
+		Num(n) { n.n }
+		else { none }
+	}
+}
+
+// a number exactly as written (none if it isn't a number, or has more than
+// 28 digits)
+pub nowait fn dec(v &Json) ?decimal {
+	return match *v {
+		Num(n) { n.text.parse_decimal() or { return none } }
+		else { none }
+	}
+}
+
+pub nowait fn boolean(v &Json) ?bool {
+	return match *v {
+		Bool(b) { b.b }
+		else { none }
+	}
+}
+
+fn rejects(src string) bool {
+	parse(src) or { return true }
+	return false
+}
+
+test "numbers as RFC 8259 writes them" {
+	for ok in ["0", "-0", "12", "-1.5", "1e9", "1E+2", "2.5e-3", "-0.0e0"] {
+		assert(!rejects(ok))
+	}
+	for bad in ["01", "-01", "1.", "-2.", ".5", "-", "+1", "1e", "1e+", "0x10", "1.e3", "--1", "1-2"] {
+		assert(rejects(bad))
+	}
+	mut v := parse("[2.50]") or { panic(err.msg) }
+	assert(encode(v, false) == "[2.50]") // the number as written
+}
+
+test "control characters in strings must be escaped" {
+	assert(rejects("\"a\tb\""))
+	assert(rejects("\"a\x01b\""))
+	v := parse("\"a\\tb\\u0001\"") or { panic(err.msg) }
+	assert(str(v) or { "" } == "a\tb\x01")
+}
+
+test "a surrogate pair is one character; a lone surrogate is U+FFFD" {
+	mut v := parse("[\"\\ud834\\udd1e\", \"\\ud800\", \"\\udc00x\", \"\\ud800\\u0041\"]") or { panic(err.msg) }
+	xs := elements(v) or { panic("not an array") }
+	assert(str(xs[0]) or { "" } == "\xf0\x9d\x84\x9e")
+	assert(str(xs[1]) or { "" } == "\xef\xbf\xbd")
+	assert(str(xs[2]) or { "" } == "\xef\xbf\xbdx")
+	assert(str(xs[3]) or { "" } == "\xef\xbf\xbdA")
+}
+
+test "nesting deeper than MAX_DEPTH is an error, not a stack overflow" {
+	mut b := list[u8]{}
+	for i in 0..MAX_DEPTH {
+		b.push('[')
+	}
+	for i in 0..MAX_DEPTH {
+		b.push(']')
+	}
+	assert(!rejects(string(b)))
+	assert(rejects("[${string(b)}]"))
+	mut deep := list[u8]{}
+	for i in 0..1000000 {
+		deep.push('[')
+	}
+	err_kind := ErrorKind.TooLarge
+	parse(string(deep)) or {
+		assert(err.kind == err_kind)
+		return
+	}
+	panic("a million [ parsed")
+}

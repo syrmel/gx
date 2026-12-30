@@ -1,0 +1,10 @@
+struct Box {
+	name string
+}
+
+fn f() {
+	mut b := Box{name: ""}
+	pool {
+		b.name = "x" + "y"
+	}
+}

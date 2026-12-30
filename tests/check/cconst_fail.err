@@ -1,0 +1,1 @@
+tests/check/cconst_fail.gx:2:9: error: undeclared C name C.FOO; declare it with const C.FOO T or fn C.FOO(...) [E1251]

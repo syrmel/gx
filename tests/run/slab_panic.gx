@@ -1,0 +1,7 @@
+// a stale handle (its entry removed) panics at the read
+fn main() {
+	mut s := slab[string]()
+	h := s.add("x")
+	s.remove(h)
+	println(s[h])
+}

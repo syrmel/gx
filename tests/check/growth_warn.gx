@@ -1,0 +1,106 @@
+// A loop without a bound that allocates outside every pool, in main or in a
+// task, grows its arena on every iteration: one warning per loop.
+
+fn label(i int) string {
+	return "item ${i}"
+}
+
+fn add(a int, b int) int {
+	return a + b
+}
+
+fn next(i int) !int {
+	if i > 1000 {
+		return error("${i} is too many") // made only on failure
+	}
+	return i + 1
+}
+
+fn name(i int) !string {
+	if i > 1000 {
+		return error("${i} is too many")
+	}
+	return "n${i}" // made on success too
+}
+
+fn serve(lines chan[string]) {
+	for {
+		line := lines.recv() or { break } or { break } // warns: copied into the task's arena
+		println(line)
+	}
+}
+
+fn main() {
+	m := map[string]string{"a": "x"}
+	mut kept := list[string]{}
+	mut s := ""
+	mut i := 0
+	for i < 10 {
+		t := "${i}" // warns: an interpolation
+		println("${i:5} ${t}") // no warning: printed from print's scratch arena
+		i++
+	}
+	for i < 12 {
+		println("${s + "x"}") // warns: the concatenation is computed before printing
+		i++
+	}
+	for {
+		v := label(i) // warns: label() allocates in its caller's arena
+		if v.len > 0 {
+			break
+		}
+	}
+	for i < 20 {
+		i = add(i, 1) // no warning: add() allocates nothing
+	}
+	for i < 25 {
+		i = next(i) or { break } // no warning: next() allocates only to fail
+	}
+	for i < 28 {
+		n := name(i) or { break } // warns: name() allocates when it succeeds
+		println(n)
+		i++
+	}
+	for i < 30 {
+		pool {
+			println("${i}") // no warning: freed with the pool
+		}
+		i++
+	}
+	for i < 40 {
+		line := label(i) // no warning: the loop keeps what it makes
+		kept.push(line)
+		kept.push("${i}")
+		i++
+	}
+	for j in 0..1000 {
+		println("${j}") // no warning: a constant bound
+	}
+	for k in 0..kept.len {
+		println("${kept[k]}") // no warning: bounded by memory already held
+	}
+	for x in kept {
+		println("${x}") // no warning: a collection
+	}
+	for i < 50 {
+		s += "a" // warns: a concatenation
+		i++
+	}
+	for i < 60 {
+		println(m["a"]) // warns: a map read copies the value
+		i++
+	}
+	for i < 70 {
+		if i < 0 {
+			panic("bad ${i}") // no warning: made only on the way out
+		}
+		i++
+	}
+	lines := chan[string](1)
+	taskgroup {
+		spawn serve(lines)
+		lines.send("hi") or {}
+		lines.close()
+	}
+	println(s)
+}

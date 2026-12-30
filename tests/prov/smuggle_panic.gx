@@ -1,0 +1,25 @@
+// gxc -P: C writes a pool pointer through &held (a pointer it is given), past the checker; past the checker; the next G store of
+// it into memory outside the pool panics
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Box {
+	s string
+	next ?&Box
+}
+
+fn main() {
+	mut outer := &Box{s: "outer", next: none}
+	mut held := outer
+	pool {
+		inner := &Box{s: "inner", next: none}
+		held = outer
+		mut raw := []u8.zero(64)
+		C.put(&held, raw.cptr())
+		outer.next = held
+		println(inner.s)
+	}
+	println("not reached")
+}

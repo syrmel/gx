@@ -1,0 +1,9 @@
+// a use in a loop the view is made outside of lasts to the end of the loop
+fn main() {
+	mut l := list[int]{1}
+	v := l[0..1]
+	for i in 0..3 {
+		println("${v[0]}")
+		l.push(i)
+	}
+}

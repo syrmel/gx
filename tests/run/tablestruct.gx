@@ -1,0 +1,46 @@
+// constant tables of structs and enum values: static data, as tables of numbers are
+enum Op {
+	Add
+	Sub
+	Neg { n int }
+}
+struct Pair {
+	a int
+	b string
+}
+struct Svc {
+	name string
+	port u16
+	op Op
+	ok bool
+	ratio f64
+	inner Pair
+}
+const SVCS = [
+	Svc{name: "http", port: u16(8080), op: Op.Add, ok: true, ratio: 0.5, inner: Pair{a: -2, b: "y"}},
+	Svc{name: "ssh", port: 22, op: Op.Sub, ok: false, ratio: 1.0, inner: Pair{a: 0, b: ""}},
+]
+const OPS = [Op.Sub, Op.Add]
+const GRID = [[Pair{a: 1, b: "p"}], [Pair{a: 2, b: "q"}, Pair{a: 3, b: "r"}], []Pair{}]
+fn name(o Op) string {
+	return match o {
+		Add { "add" }
+		Sub { "sub" }
+		Neg(x) { "neg ${x.n}" }
+	}
+}
+fn main() {
+	for s in SVCS {
+		println("${s.name} ${s.port} ${s.ok} ${s.ratio} ${s.inner.a}${s.inner.b} ${name(s.op)}")
+	}
+	for o in OPS {
+		println(name(o))
+	}
+	for row in GRID {
+		println("${row.len}")
+		for p in row {
+			println(" ${p.a}${p.b}")
+		}
+	}
+	println("${SVCS[1].name} ${SVCS.len}")
+}

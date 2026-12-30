@@ -1,0 +1,165 @@
+// What the exclusivity, loop and list-view rules miss (REVIEW-ASK, hole 8 "still open"): a list or variable
+// changed through a name they can't follow (a call's result, a literal, an if) while something reads it.
+// gxc accepts these, and the reader sees stale, shifted or overwritten data: a wrong result, never freed
+// memory and never another type. That rests on what this program leans on, under every build the run tests
+// get (sanitizers too): a list that moves leaves its old array; after clear or pop, and in insert, elements
+// are overwritten in place, by elements of the same type; a match's bindings are copies; a map or slab
+// keeps a borrowed entry until the borrow ends; a view returned from a pool is copied out. A checker that
+// comes to refuse a function here is better: move it to tests/check.
+enum E {
+	S {
+		s string
+	}
+	N {
+		n int
+	}
+}
+
+struct R {
+	name string
+	n int
+}
+
+fn id[T](x T) T {
+	return x
+}
+
+fn long(i int) string {
+	return "string number ${i}, long enough to be memory of its own"
+}
+
+fn two() list[string] {
+	return list[string]{long(1), long(2)}
+}
+
+// push, extend: the list moves, the view stays on the old array
+fn grown() {
+	mut l := two()
+	mut m := id(l)
+	v := l[0..2]
+	for i in 3..100 {
+		m.push(long(i))
+	}
+	println("${v[0]} | ${v[1]} | ${l.len}")
+}
+
+// clear or pop, then push: the push writes in place, and the view sees the new element
+fn cleared() {
+	mut l := two()
+	mut m := [l][0]
+	v := l[0..2]
+	m.clear()
+	m.push(long(7))
+	_ := m.pop()
+	m.push(long(8))
+	println("${v[0]} | ${v[1]} | ${l[0]}")
+}
+
+// insert shifts the elements under the view where there is room
+fn shifted() {
+	mut l := two()
+	l.push(long(3))
+	mut m := id(l)
+	v := l[0..2]
+	m.insert(0, long(13))
+	println("${v[0]} | ${v[1]}")
+}
+
+// the element a view holds becomes another variant: read as what it is now, tag and payload together
+fn revariant() {
+	mut l := list[E]{E.S{s: long(14)}}
+	mut m := id(l)
+	v := l[0..1]
+	m.clear()
+	m.push(E.N{n: 12345})
+	match v[0] {
+		S(x) { println(x.s) }
+		N(y) { println(y.n) }
+	}
+}
+
+// a loop reads on in the array it began on
+fn looped() {
+	mut l := two()
+	mut m := if l.len > 0 { l } else { two() }
+	mut first := true
+	for x in l {
+		if first {
+			_ := m.take()
+			m.push(long(9))
+			first = false
+		}
+		println(x)
+	}
+}
+
+// the payload was copied when it was bound: the overwrite can't make a number of its pointer
+fn matched() {
+	mut e := &E.S{s: long(3)}
+	mut q := id(e)
+	match *e {
+		S(x) {
+			*q = E.N{n: 12345}
+			println(x.s)
+		}
+		N(y) { println(y.n) }
+	}
+}
+
+// a map's entry: kept while borrowed, whatever name removes or replaces it
+fn mapped() {
+	mut m := map[int]R{}
+	m[1] = R{name: long(4), n: 4}
+	m[2] = R{name: long(5), n: 5}
+	mut q := id(m)
+	x := m[1]
+	q.remove(1)
+	for i in 10..200 {
+		q[i] = R{name: long(i), n: i}
+	}
+	println(x.name)
+	for k, v in m {
+		if k == 2 {
+			q[2] = R{name: long(6), n: 6}
+			q.remove(2)
+			println(v.name)
+		}
+	}
+}
+
+fn slabbed() {
+	mut s := slab[R]()
+	h := s.add(R{name: long(11), n: 11})
+	mut q := id(s)
+	x := s[h]
+	q.remove(h)
+	_ := q.add(R{name: long(12), n: 12})
+	println(x.name)
+}
+
+// a view of a pool's list, given back through a call: copied into the caller's arena
+fn out_of_pool() []string {
+	pool {
+		mut l := two()
+		return id(l)[0..2]
+	}
+}
+
+fn main() {
+	grown()
+	cleared()
+	shifted()
+	revariant()
+	looped()
+	matched()
+	mapped()
+	slabbed()
+	v := out_of_pool()
+	pool { // reuse what the pool above gave back
+		mut junk := list[string]{}
+		for i in 0..500 {
+			junk.push(long(i + 900))
+		}
+	}
+	println("${v[0]} | ${v[1]}")
+}

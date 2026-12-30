@@ -1,0 +1,14 @@
+# rule 23, finer: a local that a call stores another argument through is not clean (the callee joins outer in its memory)
+# expect: refused
+# fault-under: clean, clean-keep
+fn f(keep q &N, into p &N) {
+    p.g = q
+    p.g.g = new N{}
+}
+fn main() {
+    let outer = new N{}
+    pool {
+        let x = new N{}
+        f(outer, x)
+    }
+}

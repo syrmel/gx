@@ -1,0 +1,7 @@
+// match as an expression
+fn f(n int) string {
+	return match n {
+		1, 2 { "small" }
+		else { "big" }
+	}
+}

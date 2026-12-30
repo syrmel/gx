@@ -1,0 +1,10 @@
+fn set(mut p &string, keep v string) {
+	*p = v
+}
+
+fn f() {
+	mut outer := ""
+	pool {
+		set(&outer, "a" + "b")
+	}
+}

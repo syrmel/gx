@@ -1,0 +1,19 @@
+// &y of a variable declared outside the taskgroup may be given to a task spawned inside a pool of the group:
+// the group waits, so y lives longer (it was refused as made in the pool until 0.33.1)
+struct Leaf {
+	x int
+}
+
+fn work(mut p &Leaf) {
+	p.x = p.x + 1
+}
+
+fn main() {
+	mut y := Leaf{x: 4}
+	taskgroup {
+		pool {
+			spawn work(&y)
+		}
+	}
+	println(y.x)
+}

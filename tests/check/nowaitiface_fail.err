@@ -1,0 +1,1 @@
+tests/check/nowaitiface_fail.gx:20:2: error: drain is nowait, but it may wait here: it waits at a call through an interface (line 20) [E2015]

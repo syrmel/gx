@@ -1,0 +1,4 @@
+(root
+  (ctype visit_fn (fn-type ((& void) int) int))
+  (cfn visit ((ctx (& void)) (i int)) int (block
+    (return i))))

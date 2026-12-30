@@ -1,0 +1,16 @@
+(root
+  (const HOUR (* 60 60))
+  (const LIMIT u8 200)
+  (const RATE (* 1.5 2))
+  (const NEG (* (- (<< 1 62)) 2))
+  (const GREETING (+ "hello, " "world"))
+  (const ON (&& (> 3 2) (! false)))
+  (fn main () void (block
+    (let a 3600:int)
+    (let b (+ (call u64 0:u64):u64 3600:u64):u64)
+    (let c 200:u8)
+    (let d 3:f64)
+    (let e (call i64 (- 9223372036854775808:int):int):int)
+    (let s "hello, world":string)
+    (let f true:bool)
+    (for-each i ch s:string (block)))))

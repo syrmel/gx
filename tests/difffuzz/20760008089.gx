@@ -1,0 +1,141 @@
+// tests/difffuzz.py 20760008089
+struct St {
+	log int
+}
+
+fn tick(mut s &St, v int) int {
+	s.log = s.log *% 31 +% v
+	return v
+}
+
+fn pick(ys []int, i int) int {
+	return ys[i % ys.len]
+}
+
+fn mix_i8(a i8, b i8) i8 {
+	return a *% i8(3) +% (b ^ i8(5))
+}
+
+fn mix_i16(a i16, b i16) i16 {
+	return a *% i16(3) +% (b ^ i16(5))
+}
+
+fn mix_i32(a i32, b i32) i32 {
+	return a *% i32(3) +% (b ^ i32(5))
+}
+
+fn mix_int(a int, b int) int {
+	return a *% int(3) +% (b ^ int(5))
+}
+
+fn mix_u8(a u8, b u8) u8 {
+	return a *% u8(3) +% (b ^ u8(5))
+}
+
+fn mix_u16(a u16, b u16) u16 {
+	return a *% u16(3) +% (b ^ u16(5))
+}
+
+fn mix_u32(a u32, b u32) u32 {
+	return a *% u32(3) +% (b ^ u32(5))
+}
+
+fn mix_u64(a u64, b u64) u64 {
+	return a *% u64(3) +% (b ^ u64(5))
+}
+
+fn main() {
+	mut st := St{log: 0}
+	mut xs := list[int]{}
+	for k in 0..8 {
+		xs.push(k *% 7)
+	}
+	ks := [581, 526, 88, 205, -424, -907, -435, 729]
+	mut v1 := i8(-1)
+	mut v2 := int(7)
+	mut v3 := i16(-1)
+	mut v4 := u64(1)
+	mut v5 := i32(-527799340)
+	mut v6 := (-2.5)
+	if !(!(!((v6 <= 0.1 || v4 != v4)))) {
+		println("v3 ${v3}")
+	} else {
+		st.log ^= int%(i8%((-%i32%(ks[int%(tick(&st, 12)) & 7]))))
+	}
+	v4 &= v4
+	v4 +%= 1
+	st.log +%= int%(v2)
+	v6 = f64(i32%((if (v5 != i32(-8) || u32(255) < u32(4294967295)) { v4 } else { v4 })))
+	for j7 in 0..2 {
+		mut v8 := (if tick(&st, 7) % 3 == 0 { ((int(4611686018427387903) *% v2) -% mix_int(v2, j7)) } else { int(-1679177694637290008) })
+		v1 +%= 1
+		v8 &= (if !((!(u64(0) == v4) && !(u64(0) > v4))) { (int%(tick(&st, int%(int(-1716815895411102903)))) -% ((v8 *% v8) & v8)) } else { (int(1) << (int%(tick(&st, int%((int(0) +% v2)))) & int(63))) })
+	}
+	if v4 >= mix_u64(((v4 -% u64(255)) *% (if int(4611686018427387903) <= v2 { v4 } else { v4 })), (if !(v3 < v3) { (~v4) } else { v4 })) {
+		mut v9 := u16%(xs[int%(tick(&st, 86)) & 7])
+		for j10 in 0..2 {
+			for j11 in 0..1 {
+				println("v5 ${v5}")
+				println("v9 ${v9}")
+				v12 := mix_u16((u16%((i32(-2147483648) & v5)) *% v9), ((~u16%(tick(&st, int%(v9)))) *% (u16(65535) << (u16%(v3) & u16(15)))))
+			}
+			if (!(!(v6 != v6)) && u8%((if i32(-2147483648) <= v5 { u32(4034862607) } else { u32(255) })) > (u8%(u32(255)) ^ u8%(u32(1849512107)))) {
+				println("v2 ${v2}")
+				st.log ^= int%(v5)
+			} else {
+				st.log ^= int%(((((if v1 == v1 { v2 } else { j10 }) & (if u16(0) < v9 { v2 } else { j10 })) >> (int%(tick(&st, int%((j10 >> (v2 & int(63)))))) & int(63))) % ((int%(tick(&st, int%((-%(-%int(-4611686018427387904)))))) & int(7)) +% int(1))))
+				v9 +%= 1
+				v13 := mix_i16((if ((v3 >= i16(2) || u64(9223372036854775807) < v4) || int(-1807643505138818426) < j10) { v3 } else { i16(-32768) }), i16(-8))
+			}
+		}
+	} else {
+		v2 = (if tick(&st, 3) % 3 == 0 { v2 } else { int%((-%(i16(-8) % ((v3 & i16(7)) +% i16(1))))) })
+		if !(tick(&st, 6) % 3 == 0) {
+			println("v6 ${v6}")
+			xs[int%(tick(&st, 12)) & 7] +%= int%((-%((int%(i16(2)) | (v2 % ((v2 & int(7)) +% int(1)))) / (((-%(int(-1) & v2)) & int(7)) +% int(1)))))
+			println("v5 ${v5}")
+		} else {
+			xs[int%(tick(&st, 68)) & 7] ^= int%((-%(v2 % ((v2 & int(7)) +% int(1)))))
+			xs[int%(tick(&st, 70)) & 7] = int%((-%v2))
+		}
+		v4 +%= 1
+	}
+	v5 = i32%((u32%(ks[int%(tick(&st, 5)) & 7]) % ((u32(176212710) & u32(7)) +% u32(1))))
+	if !(((!(v1 == i8(-128)) || (i32(-2147483648) >= v5 || u8(255) <= u8(255))) && !(v1 > i8(2)))) {
+		if tick(&st, 4) % 3 == 0 {
+			v14 := (~(if (!(u8(255) <= u8(255)) && (u8(255) != u8(255) || v3 <= v3)) { u16(0) } else { u16(0) }))
+			println("v2 ${v2}")
+			v15 := mix_u64(mix_u64((v4 % ((v4 & u64(7)) +% u64(1))), (if v6 != v6 { v4 } else { v4 })), u64%((v14 *% (if 0.1 >= (-3e-310) { v14 } else { v14 }))))
+		} else {
+			if ((if i8(127) < v1 { u8(0) } else { u8(1) }) << (u8%(pick(ks, int%(tick(&st, 68)) & 7)) & u8(7))) < (u8%((u8(2) % ((u8(255) & u8(7)) +% u8(1)))) % (((~(u8(0) << (u8(255) & u8(7)))) & u8(7)) +% u8(1))) {
+				println("v6 ${v6}")
+				v5 -%= 1
+			} else {
+				println("v6 ${v6}")
+			}
+			println("v6 ${v6}")
+			v2 = (v2 % (((v2 -% (v2 << (v2 & int(63)))) & int(7)) +% int(1)))
+		}
+		v3 -%= 1
+	} else {
+		v1 +%= 1
+	}
+	for j16 in 0..2 {
+		v1 = v1
+		v4 = (u64%((if v5 < v5 { v2 } else { (j16 & v2) })) ^ v4)
+	}
+	v3 = v3
+	st.log ^= int%(v5)
+	v6 *= (-((1e300 * 0.0) - (if !(v6 < v6) { (if v4 != u64(2) { 902870.93191645481 } else { 0.0 }) } else { f64(v2) })))
+	v3 = (i16%(xs[int%(tick(&st, 5)) & 7]) >> ((if (if i8(-1) <= i8(1) { u32(4294967295) } else { u32(4294967295) }) >= u32(0) { i16%(pick(ks, int%(tick(&st, 35)) & 7)) } else { i16(23634) }) & i16(15)))
+	v5 +%= i32%(v2)
+	println("v6 ${v6}")
+	println("v1 ${v1}")
+	println("v2 ${v2}")
+	println("v3 ${v3}")
+	println("v4 ${v4}")
+	println("v5 ${v5}")
+	println("v6 ${v6}")
+	println("xs ${xs[0]} ${xs[1]} ${xs[2]} ${xs[3]} ${xs[4]} ${xs[5]} ${xs[6]} ${xs[7]}")
+	println("log ${st.log}")
+}

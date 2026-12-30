@@ -1,0 +1,20 @@
+// A return in an if expression's arm is checked as any return: a pointer
+// into the pool it leaves can't be returned
+struct S {
+	n int
+}
+
+fn make(k int) &S {
+	pool {
+		p := &S{n: k}
+		x := if k > 100 { 1 } else { return p }
+		println("${x}")
+	}
+	return &S{n: 0}
+}
+
+fn main() {
+	q := make(1)
+	r := &S{n: 2}
+	println("${q.n + r.n}")
+}

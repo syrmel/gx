@@ -1,0 +1,38 @@
+fn some_box(keep mut s &Sub) ?&Box {
+	return &Box{sub: s}
+}
+
+struct Sub {
+	tags list[string]
+}
+
+struct Box {
+	sub &Sub
+}
+
+fn same(keep mut s &Sub) &Sub {
+	return s
+}
+
+fn gid[T](keep mut x T) T {
+	return x
+}
+
+fn fresh() &Sub {
+	return &Sub{tags: list[string]{}}
+}
+
+fn main() {
+	mut old := &Sub{tags: list[string]{}}
+	for r in 0..3 {
+		pool {
+			t := "value-${r}"
+			mut v := Box{sub: fresh()}
+			v.sub = old
+			v.sub.tags.push(t) // BUG E2005
+		}
+	}
+	for x in old.tags {
+		println(x)
+	}
+}

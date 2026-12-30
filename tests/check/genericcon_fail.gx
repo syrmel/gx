@@ -1,0 +1,5 @@
+// declaration errors of generics stop the run (like those of structs)
+fn odd[T: shiny](x T) {
+}
+fn main() {
+}

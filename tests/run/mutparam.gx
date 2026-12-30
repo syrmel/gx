@@ -1,0 +1,31 @@
+// mut parameters: on a slice, the body writes its elements (shared with the
+// caller, who sees them); on a value (n int), it may change the binding
+fn fill(mut xs []int, v int) {
+	for i in 0..xs.len {
+		xs[i] = v
+	}
+	mut ys := xs // a binding of its own: reassigning it changes nothing the caller sees
+	ys = []int{}
+	println("${ys.len}")
+}
+fn count_down(n int) int {
+	mut steps := 0
+	for n > 0 {
+		n--
+		steps++
+	}
+	return steps
+}
+// a mut parameter changed with another parameter's value: the checker's
+// fixpoint once reset parameters each pass and never ended on this
+fn take(left u64, k u64) u64 {
+	left -= k
+	return left
+}
+
+fn main() {
+	mut a := [1, 2, 3]
+	fill(a, 7)
+	println("${a[0]} ${a[2]} ${a.len} ${count_down(4)}")
+	println("${take(10, 3)}")
+}

@@ -1,0 +1,112 @@
+// lib/net's UDP: an echo over loopback with the sender's address, a datagram of
+// the largest size, one at and one over recv_max (taken off the socket, not cut
+// short, and the next one still arrives), a connected socket that takes its peer's
+// datagrams only, an empty datagram, a read timeout (sticky until timeouts() is called again), a
+// connected socket refusing send_to (and an unconnected one send), a stale copy of a
+// closed socket, and the address parser.
+import "lib/net.gx"
+
+fn kind(k ErrorKind) string {
+	return if k == ErrorKind.TooLarge {
+		"TooLarge"
+	} else if k == ErrorKind.TimedOut {
+		"TimedOut"
+	} else if k == ErrorKind.Invalid {
+		"Invalid"
+	} else if k == ErrorKind.Broken {
+		"Broken"
+	} else {
+		"other"
+	}
+}
+
+fn show(s string) string {
+	a := net.addr(s) or { return "refused (${kind(err.kind)})" }
+	return a.string()
+}
+
+// what recv_max gives: the datagram, or the kind of the failure
+fn take(d net.Dgram, max int) string {
+	p := d.recv_max(max) or { return "fails: ${kind(err.kind)}" }
+	return "got ${p.data.len} bytes"
+}
+
+fn main() {
+	s := net.listen_udp(0) or { panic(err.msg) }
+	c := net.dial_udp("127.0.0.1", s.port) or { panic(err.msg) }
+
+	c.send("hello") or { panic(err.msg) }
+	p := s.recv() or { panic(err.msg) }
+	println("got ${p.data} from loopback: ${p.from.ip == "127.0.0.1"}, port ${p.from.port > 0}")
+	s.send_to(p.from, "echo: ${p.data}") or { panic(err.msg) }
+	q := c.recv() or { panic(err.msg) }
+	println(q.data)
+
+	mut big := "x"
+	for i in 0..16 {
+		big = big + big
+	}
+	big = big[..65507] // the most a UDP datagram over IPv4 holds
+	c.send(big) or { panic(err.msg) }
+	b := s.recv() or { panic(err.msg) }
+	println("largest: ${b.data.len} bytes, equal ${b.data == big}")
+
+	c.send("0123456789") or { panic(err.msg) }
+	c.send("after") or { panic(err.msg) }
+	println("limit 5: ${take(s, 5)}")
+	nx := s.recv() or { panic(err.msg) }
+	println("next: ${nx.data}")
+
+	// exactly at the limit comes whole; one byte over is taken off, the next arrives
+	c.send("01234") or { panic(err.msg) }
+	println("limit 5, 5 bytes: ${take(s, 5)}")
+	c.send("012345") or { panic(err.msg) }
+	c.send("after6") or { panic(err.msg) }
+	println("limit 5, 6 bytes: ${take(s, 5)}")
+	println("limit 6, next: ${take(s, 6)}")
+
+	// a connected socket takes datagrams from its peer only: the stranger's, sent
+	// first, is dropped by the kernel and the peer's is the first c reads
+	other := net.listen_udp(0) or { panic(err.msg) }
+	other.send_to(p.from, "intruder") or { panic(err.msg) }
+	s.send_to(p.from, "friend") or { panic(err.msg) }
+	f := c.recv() or { panic(err.msg) }
+	println("first c reads: ${f.data}")
+	other.close()
+
+	c.send("") or { panic(err.msg) }
+	e := s.recv() or { panic(err.msg) }
+	println("empty: ${e.data.len} bytes")
+
+	s.timeouts(30, 0)
+	println("silence: ${take(s, 100)}, timed_out ${s.timed_out()}")
+	println("stays: ${take(s, 100)}")
+	s.timeouts(30, 0) // set again: the timeout is cleared, a datagram that comes is read
+	c.send("again") or { panic(err.msg) }
+	println("set again: ${take(s, 100)}, timed_out ${s.timed_out()}")
+	println("silence again: ${take(s, 100)}, timed_out ${s.timed_out()}")
+
+	c.send_to(p.from, "x") or { println("connected send_to: ${kind(err.kind)}") }
+	s.send("x") or { println("unconnected send: ${kind(err.kind)}") }
+	println("limit 0: ${take(s, 0)}")
+
+	copy := s
+	s.close()
+	println("open ${s.open()} ${copy.open()}")
+	println("stale recv: ${take(copy, 100)}")
+	copy.send_to(p.from, "x") or { println("stale send_to: ${kind(err.kind)}") }
+	s.close()
+
+	println(show("1.2.3.4:53"))
+	println(show("[::1]:53"))
+	println(show("[fe80::1%x]:53"))
+	println(show("unix:/dev/log"))
+	println(show("::1:53"))
+	println(show("1.2.3.4"))
+	println(show("1.2.3.4:70000"))
+	println(show("1.2.3.4:-1"))
+	println(show("example.com:53"))
+	println(show("unix:"))
+	println(show("1.2.3.4:5\n"))
+	c.close()
+}

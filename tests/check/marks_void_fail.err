@@ -1,0 +1,4 @@
+tests/check/marks_void_fail.gx:13:6: error: cannot use read-only &Seen as &void in argument to set [E1087]
+tests/check/marks_void_fail.gx:12:2: note: 'x' isn't mut, so it is read-only: declare it `mut x := ...` to write through it or hand it to a writer (gx fix writes it)
+tests/check/marks_void_fail.gx:14:11: error: cannot use read-only &Seen as &void in argument to C.memset [E1087]
+tests/check/marks_void_fail.gx:12:2: note: 'x' isn't mut, so it is read-only: declare it `mut x := ...` to write through it or hand it to a writer (gx fix writes it)

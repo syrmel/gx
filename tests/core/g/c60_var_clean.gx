@@ -1,0 +1,37 @@
+// c60: a var assigned older memory is not clean: the callee stores through it
+// expect: refused E2012
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn put(mut o &N, keep mut n &N) {
+	o.g = n
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	pool {
+		mut x := &N{g: none, l: none, x: 0}
+		x = a
+		mut c := &N{g: none, l: none, x: 0}
+		put(x, c)
+	}
+}

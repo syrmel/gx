@@ -1,0 +1,17 @@
+// c09: a value made here stored through a parameter that is only mut
+// expect: refused E2025
+struct N {
+	g ?&N
+	x int
+}
+
+fn mk(mut p &N) {
+	p.g = &N{g: none, x: 1}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		mk(outer)
+	}
+}

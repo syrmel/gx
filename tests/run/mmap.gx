@@ -1,0 +1,15 @@
+// lib/mmap: files as strings without a copy; cview(p, n) underneath.
+import "lib/mmap.gx"
+
+fn main() {
+	s := mmap.file("tests/run/mmap.gx") or { panic(err.msg) }
+	nl := s.index("\n") or { 0 }
+	println("${s[..nl]}")
+	println("${s.len > 100} ${string(s.cstr()).len == s.len}")
+	page := mmap.file("tests/run/mmap4096.txt") or { panic(err.msg) } // ends on a page boundary
+	println("${page.len} ${string(page.cstr()).len} ${page[4095]}")
+	e := mmap.file("tests/run/no-such-file") or { "error: ${err.msg}" }
+	println(e)
+	empty := mmap.file("/dev/null") or { "error" }
+	println("[${empty}]")
+}

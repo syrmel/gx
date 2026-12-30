@@ -1,0 +1,23 @@
+struct S {
+	a ??int
+	b ???int
+	c ?*u8
+	d ??&S
+	e []??int
+	f ??fn() int
+	g map[string]??int
+	h ??[]int
+	i ??map[string]int
+}
+
+fn two() ??int {
+	return none
+}
+
+fn use(m []?int) !??int {
+	a := two()??
+	b := two()?? + 1
+	c := two()? * 2
+	d := m[0]? * 2
+	return a
+}

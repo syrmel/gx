@@ -1,0 +1,2 @@
+struct C.tm { tm_year i32 }
+type C.tm struct { tm_mon i32 }

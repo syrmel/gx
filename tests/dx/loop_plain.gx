@@ -1,0 +1,12 @@
+// dx: a plain loop's element is read-only, whatever it holds
+struct P2 { n int }
+struct Row { n int; xs []int; p &P2 }
+fn main() {
+	mut rows := [Row{n: 1, xs: [1], p: &P2{n: 1}}]
+	for r in rows {
+		r.n = 2 // want error
+		r.xs[0] = 5 // want error
+		r.p.n = 7 // want error
+	}
+	println("${rows[0].n}")
+}

@@ -1,0 +1,4 @@
+// A const []&int's elements read as const &int: nothing written through them
+fn f(x []&int) {
+	*x[0] = 1
+}

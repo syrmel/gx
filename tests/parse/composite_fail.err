@@ -1,0 +1,2 @@
+tests/parse/composite_fail.gx:2:17: error: unexpected ':' (a struct literal in an if/for header needs parentheses) [E0037]
+tests/parse/composite_fail.gx:2:22: error: expected newline or ';' after statement, got '{' [E0084]

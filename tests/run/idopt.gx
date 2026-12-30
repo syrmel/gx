@@ -1,0 +1,86 @@
+// ?id[T] is one word (none: 0, as ?&T is NULL), compared with id[T] directly:
+// fields, or, ?, slices from zero(), map values, channels, generics, returns
+struct Node {
+	name string
+	next ?id[Node]
+	prev ?id[Node]
+}
+
+struct Box {
+	n int
+}
+
+fn first[T](xs []T) ?T {
+	if xs.len == 0 {
+		return none
+	}
+	return xs[0]
+}
+
+fn follow(s slab[Node], h ?id[Node]) string {
+	x := h or { return "end" }
+	return s[x].name
+}
+
+fn link(s slab[Node], h id[Node]) !id[Node] {
+	n := s[h].next or { return error("no next") }
+	return n
+}
+
+fn main1() {
+	mut s := slab[Node]()
+	a := s.add(Node{name: "a", next: none, prev: none})
+	b := s.add(Node{name: "b", next: none, prev: a})
+	s[a].next = b
+	println("${s[a].next == b} ${s[b].next == none} ${s[b].prev == a} ${b == s[a].next} ${s[a].next != none}")
+	println("${follow(s, s[a].next)} ${follow(s, s[b].next)}")
+	println("${(link(s, a) or { a }) == b} ${link(s, b) or { a } == a}")
+	mut hs := []?id[Node].zero(3)
+	hs[1] = b
+	println("${hs[0] == none} ${hs[1] == b} ${(first(hs) or { hs[1] }) == none}")
+	mut m := map[int]?id[Node]{}
+	m[1] = a
+	m[2] = none
+	println("${m[1] == a} ${m[2] == none} ${(m.get(3) or { m[1] }) == a}")
+	c := chan[id[Node]](2)
+	c.send(b) or {}
+	c.close()
+	println("${(c.recv() or { none }) == b} ${(c.recv() or { none }) == none}")
+	mut bx := &Box{n: 1}
+	p := ?&Box(bx)
+	println("${p == bx}")
+	println("${sizeof_check(s[a])}")
+}
+
+fn sizeof_check(n Node) bool {
+	return n.next != none
+}
+
+struct N2 {
+	next ?id[N2]
+}
+
+fn find2(s slab[N2], h id[N2], stop bool) ?id[N2] {
+	if stop {
+		return none
+	}
+	return s[h].next
+}
+
+fn main2() {
+	mut s := slab[N2]()
+	a := s.add(N2{next: none})
+	mut x := find2(s, a, true)
+	x = a
+	println("${x == a}")
+	x = none
+	println("${x == none} ${find2(s, a, false) == none}")
+	y := ?id[N2](none)
+	z := x or { y or { a } }
+	println("${z == a}")
+}
+
+fn main() {
+	main1()
+	main2()
+}

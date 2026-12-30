@@ -1,0 +1,118 @@
+// gkv: a key-value store over HTTP; a G program meant to run for a long time.
+//
+//   gkv [-p PORT] [-v]      listen on PORT (8080; 0 picks one), -v logs each request
+//
+//   PUT    /kv/KEY    store the body as KEY's value    201 (200 when replacing)
+//   GET    /kv/KEY    the value                        200, 404
+//   DELETE /kv/KEY                                     204, 404
+//   GET    /kv        the keys, one per line, in insertion order
+//   GET    /stats     {"keys": n, "bytes": n, "requests": n}
+//
+// The store is one map, which owns its keys and values; each request runs in
+// a pool of its own. So memory follows what is stored, however long gkv runs
+// and however often values are replaced. Every connection is a task (lib/http
+// on tasks); they share the store without locks, as tasks run one at a time.
+// SIGINT or SIGTERM stops it cleanly.
+import "lib/flag.gx"
+import "lib/http.gx"
+import "lib/os.gx"
+
+struct Kv {
+	store map[string]string
+	requests i64
+	bytes i64 // the sum of the values' lengths
+	verbose bool
+}
+
+fn handle(mut kv &Kv, mut req &http.Request) {
+	store := kv.store
+	kv.requests++
+	if kv.verbose {
+		eprintln("${req.method} ${req.path} ${req.body.len}")
+	}
+	if req.path == "/stats" && req.method == "GET" {
+		req.reply(200, "application/json", "{\"keys\": ${store.len}, \"bytes\": ${kv.bytes}, \"requests\": ${kv.requests}}\n")
+		return
+	}
+	if req.path == "/kv" && req.method == "GET" {
+		mut b := list[u8]{}
+		for k in store {
+			b.extend(k + "\n")
+		}
+		req.reply(200, "text/plain", string(b))
+		return
+	}
+	if !req.path.starts_with("/kv/") || req.path.len == 4 {
+		req.reply(404, "text/plain", "no such resource: ${req.path}\n")
+		return
+	}
+	key := req.path[4..]
+	match req.method {
+		"GET" {
+			v := store.get(key) or {
+				req.reply(404, "text/plain", "no key ${key}\n")
+				return
+			}
+			req.reply(200, "application/octet-stream", v)
+		}
+		"PUT" {
+			replacing := store.has(key)
+			if old := store.get(key) {
+				kv.bytes -= old.len
+			}
+			store[key] = req.body // the map copies it out of this request's pool
+			kv.bytes += req.body.len
+			req.reply(if replacing { 200 } else { 201 }, "text/plain", "stored ${req.body.len} bytes\n")
+		}
+		"DELETE" {
+			v := store.get(key) or {
+				req.reply(404, "text/plain", "no key ${key}\n")
+				return
+			}
+			kv.bytes -= v.len
+			store.remove(key)
+			req.reply(204, "text/plain", "")
+		}
+		else {
+			req.reply(405, "text/plain", "${req.method} is not supported on ${req.path}\n")
+		}
+	}
+}
+
+fn usage() int {
+	eprintln("usage: gkv [-p PORT] [-v]")
+	return 2
+}
+
+fn run(port int, verbose bool) ! {
+	mut srv := http.listen(port)?
+	eprintln("gkv: listening on port ${srv.port}")
+	mut kv := Kv{store: map[string]string{}, requests: 0, bytes: 0, verbose: verbose}
+	http.serve(srv, bind(handle, &kv))
+	eprintln("gkv: stopped after ${kv.requests} requests, ${kv.store.len} keys")
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'p', long: "port", arg: flag.REQUIRED},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return usage() }
+	if p.args.len > 0 {
+		return usage()
+	}
+	mut port := 8080
+	mut verbose := false
+	for o in p.opts {
+		match o.name {
+			"port" { port = o.value.parse_int() or { return usage() } }
+			"verbose" { verbose = true }
+			else {}
+		}
+	}
+	run(port, verbose) or {
+		eprintln("gkv: " + err.msg)
+		return 1
+	}
+	return 0
+}

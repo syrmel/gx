@@ -1,0 +1,13 @@
+// An Error holds its message: one made in a pool can't be stored outside it.
+
+fn escapes(s string) {
+	mut es := list[Error]{}
+	pool {
+		es.push(error("in ${s}"))
+	}
+	println("${es.len}")
+}
+
+fn main() {
+	escapes("main")
+}

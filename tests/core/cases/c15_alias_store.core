@@ -1,0 +1,15 @@
+# the alias store of CORE.md 8.7 (z := p.g; z.g = q, where z is the memory of a value made here): accepted, and safe
+# expect: ok
+fn f(keep mut q &N, into p &N) {
+    let x = new N{}
+    p.g = x
+    let z = p.g
+    z.g = q
+    let w = x.g
+    w.g = new N{}
+}
+fn main() {
+    let outer = new N{}
+    let a = new N{}
+    f(a, outer)
+}

@@ -1,0 +1,257 @@
+// paste: merge corresponding lines. A port to G of toybox's
+// toys/posix/paste.c (landley/toybox 6a0c0ef), Copyright 2012 Felix Janda
+// <felix.janda@posteo.de>; toybox is under the 0BSD licence (its LICENSE:
+// permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted).
+//
+//   paste [-s] [-d DELIMITERS] [FILE...]
+//
+//   -d  list of delimiter characters to separate fields with (default is \t)
+//   -s  sequential mode: turn each input file into one line of output
+//
+// Deviations from posix, as in the original: the FILE argument isn't
+// mandatory, none == '-'. Valid UTF-8 delimiters only.
+#stdout full
+import "lib/flag.gx"
+import "lib/io.gx"
+import "../../coreutils/common.gx"
+import "lib/os.gx"
+#include <locale.h>
+#include <wchar.h>
+
+C {
+	/* XSI, not in <wchar.h> under the _POSIX_C_SOURCE the generated C asks for */
+	int wcwidth(wchar_t wc);
+
+	static void paste_init(void)
+	{
+		setlocale(LC_CTYPE, "C.UTF-8");
+	}
+
+	static int paste_width(uint32_t c)
+	{
+		return wcwidth((wchar_t)c);
+	}
+}
+
+fn C.paste_init()
+fn C.paste_width(c u32) i32
+
+// where a FILE's lines come from: a reader (all the "-" share one, as the
+// original's FILEs share stdin), and whether it is still open
+struct Src {
+	rid int
+	open bool
+}
+
+struct Paste {
+	d string
+	seq bool
+	srcs list[Src]
+	rs list[io.Reader]
+}
+
+struct Char {
+	cc u32
+	n int // bytes; 0 at the end
+}
+
+fn at(s string, i int) u8 {
+	return if i < s.len { s[i] } else { 0 }
+}
+
+fn decode(s string, i int) Char {
+	c := at(s, i)
+	if i >= s.len {
+		return Char{cc: 0, n: 0}
+	}
+	if c < 0x80 {
+		return Char{cc: u32(c), n: 1}
+	}
+	mut n := 0
+	mut cc := u32(0)
+	if c >= 0xF0 && c < 0xF5 {
+		n = 4
+		cc = u32(c & 0x07)
+	} else if c >= 0xE0 && c < 0xF0 {
+		n = 3
+		cc = u32(c & 0x0F)
+	} else if c >= 0xC2 && c < 0xE0 {
+		n = 2
+		cc = u32(c & 0x1F)
+	} else {
+		return Char{cc: u32(c), n: 1}
+	}
+	for k in 1..n {
+		x := at(s, i + k)
+		if i + k >= s.len || x & 0xC0 != 0x80 {
+			return Char{cc: u32(c), n: 1}
+		}
+		cc = cc << 6 | u32(x & 0x3F)
+	}
+	// an overlong form, a surrogate or past U+10FFFF
+	if (n == 3 && (cc < 0x800 || (cc >= 0xD800 && cc < 0xE000))) || (n == 4 && (cc < 0x10000 || cc > 0x10FFFF)) {
+		return Char{cc: u32(c), n: 1}
+	}
+	return Char{cc: cc, n: n}
+}
+
+// toybox's unescape: the byte an escape letter stands for, or 0
+fn unescape(c u8) u8 {
+	return match c {
+		'\\' { '\\' }
+		'a' { 7 }
+		'b' { 8 }
+		'e' { 27 }
+		'f' { 12 }
+		'n' { '\n' }
+		'r' { '\r' }
+		't' { '\t' }
+		'v' { 11 }
+		else { 0 }
+	}
+}
+
+fn paste_files(mut p &Paste) {
+	for {
+		// start of each line/file resets the delimiter cycle
+		mut dpos := 0
+		mut i := 0
+		mut any := false
+		mut dcount := 0
+		for p.seq || i < p.srcs.len {
+			pool { // a line is done with once it is written
+				si := if p.seq { 0 } else { i }
+				mut line := ""
+				mut have := false
+				if p.srcs[si].open {
+					line = p.rs[p.srcs[si].rid].line() or { "" }
+					have = line.len > 0
+				}
+				if !have {
+					if p.seq {
+						return
+					}
+					p.srcs[si].open = false
+					if !any {
+						i++
+						continue
+					}
+				}
+				dcount = if any { 1 } else { i }
+				any = true
+
+				// delimiters as necessary: not at beginning/end of line, catch up
+				// if the first few files had no input but a later one did
+				for dcount > 0 {
+					dstart := dpos
+					mut dlen := 0
+					mut text := ""
+					dcount--
+					if p.d.len == 0 {
+					} else if p.d[dpos] == '\\' {
+						dpos++
+						if at(p.d, dpos) == '0' {
+							dpos++
+						} else {
+							dlen = 1
+							c := unescape(at(p.d, dpos))
+							if c != 0 {
+								text = string(c)
+								dpos++
+							} else {
+								text = "\\"
+							}
+						}
+					} else {
+						for {
+							ch := decode(p.d, dpos)
+							if ch.n <= 0 {
+								break
+							}
+							dpos += ch.n
+							w := int(C.paste_width(ch.cc))
+							if w == 0 {
+								continue
+							}
+							if w < 0 {
+								dpos = dstart + 1
+							}
+							break
+						}
+						dlen = dpos - dstart
+						text = p.d[dstart..dstart + dlen]
+					}
+					if dpos >= p.d.len {
+						dpos = 0
+					}
+					if dlen > 0 {
+						print(text)
+					}
+				}
+
+				if have {
+					print(if line[line.len - 1] == '\n' { line[..line.len - 1] } else { line })
+				}
+				i++
+			}
+		}
+
+		// only need a newline if we output something
+		if any {
+			print("\n")
+		} else {
+			break
+		}
+	}
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'd', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 's', long: "", arg: flag.NONE},
+	]
+	parsed := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	C.paste_init()
+	mut p := &Paste{d: "\t", seq: false, srcs: list[Src]{}, rs: list[io.Reader]{}}
+	for o in parsed.opts {
+		match o.name {
+			"d" {
+				p.d = o.value
+			}
+			"s" {
+				p.seq = true
+			}
+			else {}
+		}
+	}
+	names := if parsed.args.len == 0 { ["-"] } else { parsed.args }
+	mut stdin_rid := -1
+	for name in names {
+		mut rid := 0
+		if name == "-" {
+			if stdin_rid < 0 {
+				p.rs.push(io.reader(io.stdin()))
+				stdin_rid = p.rs.len - 1
+			}
+			rid = stdin_rid
+		} else {
+			file := io.open(name) or {
+				common.warn("${name}: ${err.msg}")
+				return 1
+			}
+			p.rs.push(io.reader(file))
+			rid = p.rs.len - 1
+		}
+		p.srcs.push(Src{rid: rid, open: true})
+		if p.seq {
+			paste_files(p)
+			print("\n")
+			p.srcs.clear()
+		}
+	}
+	if !p.seq {
+		paste_files(p)
+	}
+	return 0
+}

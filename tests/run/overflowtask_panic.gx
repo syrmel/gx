@@ -1,0 +1,19 @@
+// Recursion without end: a panic naming where, exit status 2, not a bare
+// SIGSEGV (a handler on a stack of its own recognises the guard region).
+fn r(n int) int {
+	if n == 0 {
+		return 0
+	}
+	v := r(n - 1)
+	return (v ^ (v >> 3)) + n
+}
+
+fn deep(n int) {
+	println("${r(n)}")
+}
+
+fn main() {
+	taskgroup {
+		spawn deep(1000000000)
+	}
+}

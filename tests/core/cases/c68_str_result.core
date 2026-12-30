@@ -1,0 +1,11 @@
+# what a call gives back is taken as made at the call, a literal of the callee included (gxc: E2005)
+# expect: refused
+fn id(s str) str {
+    return s
+}
+fn main() {
+    let o = new T{}
+    pool {
+        o.s = id("a")
+    }
+}

@@ -1,0 +1,1063 @@
+// markdown: CommonMark's core, to HTML.
+//
+//   import "lib/markdown.gx"
+//   html := markdown.to_html("# Title\n\nSome *text*.\n")
+//   doc := markdown.parse(text)          // the block tree, for another renderer
+//
+// Blocks: paragraphs, ATX and setext headings, thematic breaks, indented and
+// fenced code, block quotes, bullet and ordered lists (tight and loose).
+// Not in this version: raw HTML, link reference definitions, tables.
+//
+// The parser is the algorithm of the CommonMark spec's appendix: one pass
+// over the lines, a stack of open containers, each line matched against them,
+// then tested for new block starts. A document is built in the caller's arena
+// (one pool per document keeps a program that converts many flat).
+import "strings.gx"
+import inl "markdown_inline.gx"
+
+pub enum Kind {
+	Document
+	Paragraph
+	Heading
+	Code
+	Rule
+	Quote
+	List
+	Item
+}
+
+pub struct Node {
+	kind Kind
+	kids list[&Node]
+	parent ?&Node
+	buf list[u8] // the lines of an open leaf block
+	text string  // a closed leaf block's content: code, or the raw text inlines are read from
+	level int    // a heading's level
+	info string  // a fenced code block's info string
+	open bool
+	fenced bool
+	fch u8       // the fence character, ` or ~
+	flen int     // its length
+	foff int     // the indentation of the opening fence
+	ordered bool // lists and items
+	start int
+	delim u8  // . or ) of an ordered list
+	bullet u8 // the bullet character
+	tight bool
+	moff int       // a list item's marker offset
+	pad int        // and the width of marker and the spaces after it
+	lastblank bool // the last line seen in this block was blank
+	line int       // the line it began on
+}
+
+fn node(kind Kind, line int) &Node {
+	return &Node{kind: kind, kids: list[&Node]{}, parent: none, buf: list[u8]{}, text: "", level: 0, info: "", open: true,
+		fenced: false, fch: 0, flen: 0, foff: 0, ordered: false, start: 0, delim: 0, bullet: 0, tight: true, moff: 0, pad: 0,
+		lastblank: false, line: line}
+}
+
+// the parser's state while it reads lines
+struct P {
+	doc &Node
+	tip &Node // the deepest open block
+	oldtip &Node
+	matched &Node // the last open container the line continued
+	line string
+	lineno int
+	offset int // bytes of the line used so far
+	column int // and the column that is (tabs are columns to the next multiple of 4)
+	nns int    // the next non-space byte
+	nnscol int
+	indent int    // columns from column to it
+	indented bool // indent is 4 or more
+	blank bool
+	partial bool // a tab only partly used
+	all_closed bool
+}
+
+// the parser's blocks by accessor: handing a field of p and p itself to one call
+// is refused as an overlap, a call's result is not
+fn (p &P) root() &Node {
+	return p.doc
+}
+
+fn (p &P) cur() &Node {
+	return p.tip
+}
+
+// ends the deepest open block; its parent is the deepest then
+fn (into p &P) end_tip() {
+	close_node(p.tip)
+	p.tip = p.tip.parent or { p.doc }
+}
+
+fn peek(s string, i int) int {
+	return if i >= 0 && i < s.len { int(s[i]) } else { -1 }
+}
+
+fn is_space_or_tab(c int) bool {
+	return c == 32 || c == 9
+}
+
+// parses a whole document
+pub fn parse(input string) &Node {
+	mut doc := node(Kind.Document, 0)
+	mut p := &P{doc: doc, tip: doc, oldtip: doc, matched: doc, line: "", lineno: 0, offset: 0, column: 0, nns: 0, nnscol: 0,
+		indent: 0, indented: false, blank: false, partial: false, all_closed: true}
+	mut start := 0
+	mut i := 0
+	for i < input.len {
+		c := input[i]
+		if c == '\n' || c == '\r' {
+			p.incorporate(input[start..i])
+			if c == '\r' && i + 1 < input.len && input[i + 1] == '\n' {
+				i++
+			}
+			start = i + 1
+		}
+		i++
+	}
+	if start < input.len {
+		p.incorporate(input[start..input.len])
+	}
+	for p.tip != doc {
+		p.end_tip()
+	}
+	close_node(doc)
+	return doc
+}
+
+fn (mut p &P) next_nonspace() {
+	mut i := p.offset
+	mut cols := p.column
+	for i < p.line.len {
+		c := p.line[i]
+		if c == ' ' {
+			i++
+			cols++
+		} else if c == '\t' {
+			i++
+			cols += 4 - (cols % 4)
+		} else {
+			break
+		}
+	}
+	p.blank = i >= p.line.len
+	p.nns = i
+	p.nnscol = cols
+	p.indent = cols - p.column
+	p.indented = p.indent >= 4
+}
+
+fn (mut p &P) advance_offset(count int, columns bool) {
+	mut n := count
+	for n > 0 && p.offset < p.line.len {
+		if p.line[p.offset] == '\t' {
+			to_tab := 4 - (p.column % 4)
+			if columns {
+				p.partial = to_tab > n
+				step := if to_tab > n { n } else { to_tab }
+				p.column += step
+				if !p.partial {
+					p.offset++
+				}
+				n -= step
+			} else {
+				p.partial = false
+				p.column += to_tab
+				p.offset++
+				n--
+			}
+		} else {
+			p.partial = false
+			p.offset++
+			p.column++
+			n--
+		}
+	}
+}
+
+fn (mut p &P) advance_next_nonspace() {
+	p.offset = p.nns
+	p.column = p.nnscol
+	p.partial = false
+}
+
+// adds the rest of the line to the open block
+fn (mut p &P) add_line() {
+	if p.partial {
+		p.offset++ // the tab's remaining columns are spaces
+		for _ in 0..4 - (p.column % 4) {
+			p.tip.buf.push(' ')
+		}
+	}
+	p.tip.buf.extend(p.line[p.offset..p.line.len])
+	p.tip.buf.push('\n')
+}
+
+fn (into p &P) add_child(kind Kind) &Node {
+	for !can_contain(p.tip.kind, kind) {
+		p.end_tip()
+	}
+	mut n := node(kind, p.lineno)
+	n.parent = p.tip
+	p.tip.kids.push(n)
+	p.tip = n
+	return n
+}
+
+fn can_contain(parent Kind, child Kind) bool {
+	return match parent {
+		Document, Quote, Item { child != Kind.Item }
+		List { child == Kind.Item }
+		else { false }
+	}
+}
+
+fn accepts_lines(k Kind) bool {
+	return k == Kind.Paragraph || k == Kind.Code
+}
+
+fn (into p &P) close_unmatched() {
+	if !p.all_closed {
+		for p.oldtip != p.matched {
+			mut above := p.oldtip.parent or { p.doc }
+			close_node(p.oldtip)
+			p.tip = above
+			p.oldtip = above
+		}
+		p.all_closed = true
+	}
+}
+
+fn ends_with_blank(b &Node) bool {
+	mut x := b
+	for {
+		if x.lastblank {
+			return true
+		}
+		if (x.kind == Kind.List || x.kind == Kind.Item) && x.kids.len > 0 {
+			x = x.kids[x.kids.len - 1]
+		} else {
+			return false
+		}
+	}
+	return false
+}
+
+// closes a block: its lines become its text, and a list learns whether it is tight
+fn close_node(into b &Node) {
+	b.open = false
+	match b.kind {
+		Paragraph {
+			b.text = string(b.buf)
+		}
+		Code {
+			if b.fenced {
+				content := string(b.buf)
+				nl := content.index("\n") or { content.len }
+				b.info = inl.unescape(content[0..nl].trim())
+				b.text = if nl < content.len { content[nl + 1..content.len] } else { "" }
+			} else {
+				// trailing blank lines go
+				mut end := b.buf.len
+				mut e := end
+				for e > 0 {
+					// a line of spaces only, before the final newline
+					mut k := e - 1
+					for k > 0 && b.buf[k - 1] == ' ' {
+						k--
+					}
+					if k > 0 && b.buf[k - 1] == '\n' {
+						e = k
+						end = k
+					} else {
+						break
+					}
+				}
+				b.text = string(b.buf[0..end])
+			}
+		}
+		Heading {
+			b.text = string(b.buf)
+		}
+		List {
+			b.tight = true
+			for i, item in b.kids {
+				if ends_with_blank(item) && i + 1 < b.kids.len {
+					b.tight = false
+					break
+				}
+				for j, sub in item.kids {
+					if ends_with_blank(sub) && (i + 1 < b.kids.len || j + 1 < item.kids.len) {
+						b.tight = false
+					}
+				}
+				if !b.tight {
+					break
+				}
+			}
+		}
+		else {}
+	}
+}
+
+// the length of an ATX heading's marker (#s and the spaces after), or -1
+fn atx_marker(s string, from int) int {
+	mut i := from
+	for i < s.len && s[i] == '#' {
+		i++
+	}
+	n := i - from
+	if n < 1 || n > 6 {
+		return -1
+	}
+	if i == s.len {
+		return n
+	}
+	if !is_space_or_tab(int(s[i])) {
+		return -1
+	}
+	for i < s.len && is_space_or_tab(int(s[i])) {
+		i++
+	}
+	return i - from
+}
+
+// a heading's text without its closing #s
+fn strip_closing(s string) string {
+	mut e := s.len
+	for e > 0 && is_space_or_tab(int(s[e - 1])) {
+		e--
+	}
+	mut h := e
+	for h > 0 && s[h - 1] == '#' {
+		h--
+	}
+	if h == e {
+		return s[0..e]
+	}
+	if h == 0 {
+		return ""
+	}
+	if is_space_or_tab(int(s[h - 1])) {
+		mut k := h
+		for k > 0 && is_space_or_tab(int(s[k - 1])) {
+			k--
+		}
+		return s[0..k]
+	}
+	return s[0..e]
+}
+
+// the length of an opening code fence (``` with no ` after it on the line, or ~~~), or 0
+fn code_fence(s string, from int) int {
+	if from >= s.len || (s[from] != '`' && s[from] != '~') {
+		return 0
+	}
+	ch := s[from]
+	mut i := from
+	for i < s.len && s[i] == ch {
+		i++
+	}
+	if i - from < 3 {
+		return 0
+	}
+	if ch == '`' {
+		if s[i..].contains("`") {
+			return 0
+		}
+	}
+	return i - from
+}
+
+// a closing fence of ch: its length if only spaces and tabs follow the run, else 0
+fn closing_fence(s string, from int, ch u8) int {
+	mut i := from
+	for i < s.len && s[i] == ch {
+		i++
+	}
+	n := i - from
+	if n < 3 {
+		return 0
+	}
+	for i < s.len {
+		if !is_space_or_tab(int(s[i])) {
+			return 0
+		}
+		i++
+	}
+	return n
+}
+
+// = or - for a setext underline, else 0
+fn setext_line(s string, from int) u8 {
+	if from >= s.len || (s[from] != '=' && s[from] != '-') {
+		return 0
+	}
+	ch := s[from]
+	mut i := from
+	for i < s.len && s[i] == ch {
+		i++
+	}
+	for i < s.len {
+		if !is_space_or_tab(int(s[i])) {
+			return 0
+		}
+		i++
+	}
+	return ch
+}
+
+fn thematic_break(s string, from int) bool {
+	if from >= s.len || (s[from] != '*' && s[from] != '_' && s[from] != '-') {
+		return false
+	}
+	ch := s[from]
+	mut n := 0
+	for c in s[from..] {
+		if c == ch {
+			n++
+		} else if !is_space_or_tab(int(c)) {
+			return false
+		}
+	}
+	return n >= 3
+}
+
+fn is_blank_str(s string) bool {
+	for c in s {
+		if c != ' ' && c != '\t' {
+			return false
+		}
+	}
+	return true
+}
+
+// continues an open container on this line: 0 it does, 1 it doesn't, 2 the line is done
+fn (keep into p &P) cont(keep into c &Node) int {
+	match c.kind {
+		Quote {
+			if !p.indented && peek(p.line, p.nns) == int('>') {
+				p.advance_next_nonspace()
+				p.advance_offset(1, false)
+				if is_space_or_tab(peek(p.line, p.offset)) {
+					p.advance_offset(1, true)
+				}
+				return 0
+			}
+			return 1
+		}
+		Item {
+			if p.blank {
+				if c.kids.len == 0 {
+					return 1
+				}
+				p.advance_next_nonspace()
+			} else if p.indent >= c.moff + c.pad {
+				p.advance_offset(c.moff + c.pad, true)
+			} else {
+				return 1
+			}
+			return 0
+		}
+		Heading, Rule {
+			return 1
+		}
+		Paragraph {
+			return if p.blank { 1 } else { 0 }
+		}
+		Code {
+			if c.fenced {
+				if p.indent <= 3 && peek(p.line, p.nns) == int(c.fch) {
+					n := closing_fence(p.line, p.nns, c.fch)
+					if n >= c.flen {
+						close_node(c)
+						p.tip = c.parent or { p.doc }
+						return 2
+					}
+				}
+				mut i := c.foff
+				for i > 0 && is_space_or_tab(peek(p.line, p.offset)) {
+					p.advance_offset(1, true)
+					i--
+				}
+				return 0
+			}
+			if p.indent >= 4 {
+				p.advance_offset(4, true)
+			} else if p.blank {
+				p.advance_next_nonspace()
+			} else {
+				return 1
+			}
+			return 0
+		}
+		else {
+			return 0
+		}
+	}
+}
+
+fn (keep into p &P) incorporate(keep ln string) {
+	p.lineno++
+	p.line = ln
+	p.offset = 0
+	p.column = 0
+	p.blank = false
+	p.partial = false
+	mut container := p.root()
+	p.oldtip = p.tip
+	mut all_matched := true
+	for {
+		if container.kids.len == 0 {
+			break
+		}
+		last := container.kids[container.kids.len - 1]
+		if !last.open {
+			break
+		}
+		container = last
+		p.next_nonspace()
+		r := p.cont(container)
+		if r == 1 {
+			all_matched = false
+		} else if r == 2 {
+			return
+		}
+		if !all_matched {
+			container = container.parent or { p.doc }
+			break
+		}
+	}
+	p.all_closed = container == p.oldtip
+	p.matched = container
+	mut matched_leaf := container.kind != Kind.Paragraph && accepts_lines(container.kind)
+	for !matched_leaf {
+		p.next_nonspace()
+		r := p.block_start(container)
+		if r == 0 {
+			p.advance_next_nonspace()
+			break
+		}
+		container = p.cur()
+		if r == 2 {
+			matched_leaf = true
+		}
+	}
+	if !p.all_closed && !p.blank && p.tip.kind == Kind.Paragraph {
+		p.add_line() // a lazy continuation line
+		return
+	}
+	p.close_unmatched()
+	if p.blank && container.kids.len > 0 {
+		container.kids[container.kids.len - 1].lastblank = true
+	}
+	t := container.kind
+	last_blank := p.blank && !(t == Kind.Quote || (t == Kind.Code && container.fenced) || (t == Kind.Item && container.kids.len == 0 && container.line == p.lineno))
+	mut cont := container
+	for {
+		cont.lastblank = last_blank
+		cont = cont.parent or { break }
+	}
+	if accepts_lines(t) {
+		p.add_line()
+	} else if p.offset < ln.len && !p.blank {
+		container = p.add_child(Kind.Paragraph)
+		p.advance_next_nonspace()
+		p.add_line()
+	}
+}
+
+// tries each kind of block start in turn: 0 none, 1 a container (look for more), 2 a leaf
+fn (into p &P) block_start(keep into container &Node) int {
+	// block quote
+	if !p.indented && peek(p.line, p.nns) == int('>') {
+		p.advance_next_nonspace()
+		p.advance_offset(1, false)
+		if is_space_or_tab(peek(p.line, p.offset)) {
+			p.advance_offset(1, true)
+		}
+		p.close_unmatched()
+		p.add_child(Kind.Quote)
+		return 1
+	}
+	// ATX heading
+	if !p.indented {
+		m := atx_marker(p.line, p.nns)
+		if m > 0 {
+			p.advance_next_nonspace()
+			p.advance_offset(m, false)
+			p.close_unmatched()
+			mut h := p.add_child(Kind.Heading)
+			mut level := 0
+			for i in 0..m {
+				if p.line[p.nns + i] == '#' {
+					level++
+				}
+			}
+			h.level = level
+			h.buf.extend(strip_closing(p.line[p.offset..p.line.len]))
+			p.advance_offset(p.line.len - p.offset, false)
+			return 2
+		}
+	}
+	// fenced code
+	if !p.indented {
+		n := code_fence(p.line, p.nns)
+		if n > 0 {
+			p.close_unmatched()
+			mut c := p.add_child(Kind.Code)
+			c.fenced = true
+			c.flen = n
+			c.fch = p.line[p.nns]
+			c.foff = p.indent
+			p.advance_next_nonspace()
+			p.advance_offset(n, false)
+			return 2
+		}
+	}
+	// setext heading
+	if !p.indented && container.kind == Kind.Paragraph {
+		ch := setext_line(p.line, p.nns)
+		if ch != 0 {
+			p.close_unmatched()
+			if container.buf.len > 0 {
+				mut h := node(Kind.Heading, container.line)
+				h.level = if ch == '=' { 1 } else { 2 }
+				h.buf.extend(string(container.buf))
+				h.parent = container.parent
+				mut par := container.parent or { p.doc }
+				par.kids.pop() or {}
+				par.kids.push(h)
+				p.tip = h
+				p.advance_offset(p.line.len - p.offset, false)
+				return 2
+			}
+		}
+	}
+	// thematic break
+	if !p.indented && thematic_break(p.line, p.nns) {
+		p.close_unmatched()
+		p.add_child(Kind.Rule)
+		p.advance_offset(p.line.len - p.offset, false)
+		return 2
+	}
+	// list item
+	if !p.indented || container.kind == Kind.List {
+		if p.list_marker(container) {
+			return 1
+		}
+	}
+	// indented code
+	if p.indented && p.tip.kind != Kind.Paragraph && !p.blank {
+		p.advance_offset(4, true)
+		p.close_unmatched()
+		p.add_child(Kind.Code)
+		return 2
+	}
+	return 0
+}
+
+// a list item's marker at the next non-space: a new item (and a new list, if the
+// item doesn't belong to the one open); false if there is none
+fn (into p &P) list_marker(mut container &Node) bool {
+	if p.indent >= 4 {
+		return false
+	}
+	s := p.line
+	mut i := p.nns
+	mut ordered := false
+	mut start := 0
+	mut delim := u8(0)
+	mut bullet := u8(0)
+	if i < s.len && (s[i] == '*' || s[i] == '+' || s[i] == '-') {
+		bullet = s[i]
+		i++
+	} else {
+		mut j := i
+		for j < s.len && s[j] >= '0' && s[j] <= '9' && j - i < 9 {
+			start = start * 10 + int(s[j] - '0')
+			j++
+		}
+		if j == i || j >= s.len || (s[j] != '.' && s[j] != ')') {
+			return false
+		}
+		if container.kind == Kind.Paragraph && start != 1 {
+			return false
+		}
+		ordered = true
+		delim = s[j]
+		i = j + 1
+	}
+	mlen := i - p.nns
+	nextc := peek(s, i)
+	if !(nextc == -1 || nextc == 9 || nextc == 32) {
+		return false
+	}
+	if container.kind == Kind.Paragraph && is_blank_str(s[i..s.len]) {
+		return false
+	}
+	p.advance_next_nonspace()
+	p.advance_offset(mlen, true)
+	cols0 := p.column
+	off0 := p.offset
+	moff := p.indent
+	for {
+		p.advance_offset(1, true)
+		if !(p.column - cols0 < 5 && is_space_or_tab(peek(s, p.offset))) {
+			break
+		}
+	}
+	blank_item := peek(s, p.offset) == -1
+	after := p.column - cols0
+	mut pad := 0
+	if after >= 5 || after < 1 || blank_item {
+		pad = mlen + 1
+		p.column = cols0
+		p.offset = off0
+		if is_space_or_tab(peek(s, p.offset)) {
+			p.advance_offset(1, true)
+		}
+	} else {
+		pad = mlen + after
+	}
+	p.close_unmatched()
+	mut list := container
+	if p.tip.kind != Kind.List || !lists_match(p.tip, ordered, delim, bullet) {
+		list = p.add_child(Kind.List)
+		list.ordered = ordered
+		list.start = start
+		list.delim = delim
+		list.bullet = bullet
+	}
+	mut item := p.add_child(Kind.Item)
+	item.ordered = ordered
+	item.delim = delim
+	item.bullet = bullet
+	item.moff = moff
+	item.pad = pad
+	return true
+}
+
+fn lists_match(l &Node, ordered bool, delim u8, bullet u8) bool {
+	return l.ordered == ordered && l.delim == delim && l.bullet == bullet
+}
+
+// ---- rendering ------------------------------------------------------------
+
+// What turns a document into output. walk() calls it with each block and
+// each inline as it is entered and as it is left, in document order; an
+// implementation keeps its output in its own fields. HtmlOut and TextOut are two.
+pub interface Renderer {
+	fn (mut) block(n &Node, entering bool)
+	fn (mut) inline(ins list[inl.In], i int, entering bool)
+}
+
+// calls r for the block n and everything under it (a paragraph's or heading's
+// text is parsed into inlines here)
+pub fn walk(n &Node, mut r Renderer) {
+	r.block(n, true)
+	if n.kind == Kind.Paragraph || n.kind == Kind.Heading {
+		ins := inl.parse(n.text)
+		walk_inlines(ins, 0, r)
+	} else {
+		for k in n.kids {
+			walk(k, r)
+		}
+	}
+	r.block(n, false)
+}
+
+fn walk_inlines(ins list[inl.In], i int, mut r Renderer) {
+	mut c := ins[i].first
+	for c != -1 {
+		r.inline(ins, c, true)
+		walk_inlines(ins, c, r)
+		r.inline(ins, c, false)
+		c = ins[c].next
+	}
+}
+
+// is this paragraph the content of a tight list's item (no <p> around it)?
+fn in_tight_list(n &Node) bool {
+	par := n.parent or { return false }
+	gp := par.parent or { return false }
+	return par.kind == Kind.Item && gp.kind == Kind.List && gp.tight
+}
+
+// HTML, as the spec's examples write it
+pub struct HtmlOut {
+	buf list[u8]
+	alt int // inside an image's alt text: only the text is written
+}
+
+fn (mut h &HtmlOut) cr() {
+	if h.buf.len > 0 && h.buf[h.buf.len - 1] != '\n' {
+		h.buf.push('\n')
+	}
+}
+
+fn (mut h &HtmlOut) put(s string) {
+	h.buf.extend(s)
+}
+
+fn (mut h &HtmlOut) esc(s string) {
+	inl.escape_into(h.buf, s)
+}
+
+fn (mut h &HtmlOut) block(n &Node, entering bool) {
+	match n.kind {
+		Document {}
+		Paragraph {
+			if in_tight_list(n) {
+				return
+			}
+			if entering {
+				h.cr()
+				h.put("<p>")
+			} else {
+				h.put("</p>")
+				h.cr()
+			}
+		}
+		Heading {
+			if entering {
+				h.cr()
+				h.put("<h${n.level}>")
+			} else {
+				h.put("</h${n.level}>")
+				h.cr()
+			}
+		}
+		Rule {
+			if entering {
+				h.cr()
+				h.put("<hr />")
+				h.cr()
+			}
+		}
+		Code {
+			if entering {
+				h.cr()
+				h.put("<pre><code")
+				words := n.info.fields()
+				if n.fenced && words.len > 0 {
+					h.put(" class=\"language-")
+					h.esc(words[0])
+					h.put("\"")
+				}
+				h.put(">")
+				h.esc(n.text)
+				h.put("</code></pre>")
+				h.cr()
+			}
+		}
+		Quote {
+			h.cr()
+			h.put(if entering { "<blockquote>" } else { "</blockquote>" })
+			h.cr()
+		}
+		List {
+			tag := if n.ordered { "ol" } else { "ul" }
+			h.cr()
+			if !entering {
+				h.put("</${tag}>")
+			} else if n.ordered && n.start != 1 {
+				h.put("<${tag} start=\"${n.start}\">")
+			} else {
+				h.put("<${tag}>")
+			}
+			h.cr()
+		}
+		Item {
+			if entering {
+				h.put("<li>")
+			} else {
+				h.put("</li>")
+				h.cr()
+			}
+		}
+	}
+}
+
+fn (mut h &HtmlOut) inline(ins list[inl.In], i int, entering bool) {
+	cur := ins[i]
+	if cur.kind == inl.IKind.Image {
+		// the text inside an image is its alt: a nested image adds to the depth only
+		if entering {
+			h.alt++
+			if h.alt == 1 {
+				h.put("<img src=\"")
+				h.esc(cur.dest)
+				h.put("\" alt=\"")
+			}
+		} else {
+			h.alt--
+			if h.alt == 0 {
+				h.put("\"")
+				if cur.title != "" {
+					h.put(" title=\"")
+					h.esc(cur.title)
+					h.put("\"")
+				}
+				h.put(" />")
+			}
+		}
+		return
+	}
+	if h.alt > 0 {
+		if entering {
+			match cur.kind {
+				Text, Code {
+					h.esc(cur.text)
+				}
+				Soft, Hard {
+					h.put("\n")
+				}
+				else {}
+			}
+		}
+		return
+	}
+	match cur.kind {
+		Text {
+			if entering {
+				h.esc(cur.text)
+			}
+		}
+		Soft {
+			if entering {
+				h.put("\n")
+			}
+		}
+		Hard {
+			if entering {
+				h.put("<br />\n")
+			}
+		}
+		Code {
+			if entering {
+				h.put("<code>")
+				h.esc(cur.text)
+				h.put("</code>")
+			}
+		}
+		Emph {
+			h.put(if entering { "<em>" } else { "</em>" })
+		}
+		Strong {
+			h.put(if entering { "<strong>" } else { "</strong>" })
+		}
+		Link {
+			if entering {
+				h.put("<a href=\"")
+				h.esc(cur.dest)
+				h.put("\"")
+				if cur.title != "" {
+					h.put(" title=\"")
+					h.esc(cur.title)
+					h.put("\"")
+				}
+				h.put(">")
+			} else {
+				h.put("</a>")
+			}
+		}
+		else {}
+	}
+}
+
+// plain text: the words and code of a document without markup; paragraphs,
+// headings and code blocks are set apart by blank lines, list items by a "- "
+pub struct TextOut {
+	buf list[u8]
+}
+
+fn (mut t &TextOut) block(n &Node, entering bool) {
+	match n.kind {
+		Paragraph {
+			if !entering {
+				t.buf.extend(if in_tight_list(n) { "\n" } else { "\n\n" })
+			}
+		}
+		Heading {
+			if !entering {
+				t.buf.extend("\n\n")
+			}
+		}
+		Code {
+			if entering {
+				t.buf.extend(n.text)
+				t.buf.extend("\n")
+			}
+		}
+		Rule {
+			if entering {
+				t.buf.extend("---\n\n")
+			}
+		}
+		Item {
+			if entering {
+				t.buf.extend("- ")
+			}
+		}
+		List {
+			if !entering {
+				t.buf.extend("\n")
+			}
+		}
+		else {}
+	}
+}
+
+fn (mut t &TextOut) inline(ins list[inl.In], i int, entering bool) {
+	if !entering {
+		return
+	}
+	match ins[i].kind {
+		Text, Code {
+			t.buf.extend(ins[i].text)
+		}
+		Soft, Hard {
+			t.buf.extend("\n")
+		}
+		else {}
+	}
+}
+
+// a document as HTML
+pub fn to_html(input string) string {
+	doc := parse(input)
+	mut out := &HtmlOut{buf: list[u8]{}, alt: 0}
+	walk(doc, out)
+	return string(out.buf)
+}
+
+// a document as plain text
+pub fn to_text(input string) string {
+	doc := parse(input)
+	mut out := &TextOut{buf: list[u8]{}}
+	walk(doc, out)
+	return string(out.buf)
+}
+
+test "paragraphs, headings and a rule" {
+	assert_eq(to_html("# a\n\nb\nc\n\n---\n"), "<h1>a</h1>\n<p>b\nc</p>\n<hr />\n")
+}
+
+test "a list and a quote" {
+	assert_eq(to_html("- a\n- b\n\n> q\n"), "<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n<blockquote>\n<p>q</p>\n</blockquote>\n")
+}
+
+test "code, fenced and indented" {
+	assert_eq(to_html("```go x\nfoo\n```\n\n    bar\n"), "<pre><code class=\"language-go\">foo\n</code></pre>\n<pre><code>bar\n</code></pre>\n")
+}
+
+test "plain text" {
+	assert_eq(to_text("# Hi\n\n*a* `b` [c](/d)\nnext\n\n- x\n- y\n\ntext\n\n    code\n"), "Hi\n\na b c\nnext\n\n- x\n- y\n\ntext\n\ncode\n\n")
+}
+
+test "an image's alt text is its text" {
+	assert_eq(to_html("![a *b* `c`](/u \"t\")"), "<p><img src=\"/u\" alt=\"a b c\" title=\"t\" /></p>\n")
+}

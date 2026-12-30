@@ -1,0 +1,72 @@
+// mmap: a file's bytes as a string without copying them.
+//   import "lib/mmap.gx"
+//   data := mmap.file(path)?
+// The file is mapped read-only and never unmapped (the string lives until the
+// program ends, like C memory from string(p)). A zero page follows the bytes,
+// so the string ends in a NUL like every G string (cstr() peeks there).
+// Files that can't be mapped (pipes, /proc) are read with read_file.
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+import "io.gx"
+
+C {
+	/* reserve size+1 zero bytes (rounded to pages) from /dev/zero, then map
+	 * the file over the start: POSIX only (no MAP_ANONYMOUS) */
+	static char *gxmmap_map(const char *path, size_t *n, int *err)
+	{
+		struct stat sb;
+		long pg = sysconf(_SC_PAGESIZE);
+		size_t len, span;
+		char *base;
+		int fd = open(path, O_RDONLY), z;
+
+		*err = 0;
+		if (fd < 0 || fstat(fd, &sb) < 0) {
+			*err = errno;
+			if (fd >= 0)
+				close(fd);
+			return NULL;
+		}
+		if (!S_ISREG(sb.st_mode) || pg <= 0) {
+			close(fd);
+			return NULL; /* not mappable: the caller reads it */
+		}
+		len = (size_t)sb.st_size;
+		span = (len / (size_t)pg + 1) * (size_t)pg;
+		z = open("/dev/zero", O_RDONLY);
+		base = z < 0 ? MAP_FAILED : mmap(NULL, span, PROT_READ, MAP_PRIVATE, z, 0);
+		if (z >= 0)
+			close(z);
+		if (base != MAP_FAILED && len && mmap(base, len, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0) == MAP_FAILED) {
+			munmap(base, span);
+			base = MAP_FAILED;
+		}
+		close(fd);
+		if (base == MAP_FAILED)
+			return NULL;
+		posix_madvise(base, len, POSIX_MADV_SEQUENTIAL);
+		*n = len;
+		return base;
+	}
+}
+
+fn C.gxmmap_map(path &C.char, n &usize, err &i32) ?&C.char
+fn C.strerror(e i32) &C.char
+
+// the bytes of the file at path (mapped if possible, else read)
+pub fn file(path string) !string {
+	mut n := usize(0)
+	mut e := i32(0)
+	p := C.gxmmap_map(path.cstr(), &n, &e) or {
+		if e != 0 {
+			return error(ErrorKind.System, e, "cannot open ${path}: ${string(C.strerror(e))}")
+		}
+		return io.read_file(path)
+	}
+	return cview(p, n)
+}

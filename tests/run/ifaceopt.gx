@@ -1,0 +1,16 @@
+// a method called through a value held inside an interface value: the
+// optimized C once read it through a pointer of another type and printed
+// what was on the stack
+interface Saver {
+	fn count() int
+}
+struct File {
+	id int
+}
+fn (f File) count() int { return f.id }
+fn use(s Saver) {
+	print("${s.count()}\n")
+}
+fn main() {
+	use(File{id: 3})
+}

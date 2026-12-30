@@ -1,0 +1,15 @@
+// cptr() hands a slice's storage to C to fill: a write through it
+
+fn fill(mut p &i32) {
+	*p = 1
+}
+
+fn work(mut arg []i32, i int, n int) int {
+	fill(arg.cptr())
+	return 0
+}
+
+fn main() {
+	mut data := []i32.zero(8)
+	r := parallel(2, bind(work, data))
+}

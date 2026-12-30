@@ -1,0 +1,24 @@
+// a result that is a plain field read, not a copy out of an owner, is
+// still the argument's data: storing it needs keep (ownerresult.gx has
+// the copies out of owners, which don't)
+struct It {
+	label string
+}
+
+struct Regs {
+	acc string
+}
+
+fn label(it &It) string {
+	return it.label
+}
+
+fn store(it &It, mut r &Regs) {
+	r.acc = label(it)
+}
+
+fn main() {
+	it := &It{label: "x"}
+	mut r := &Regs{acc: ""}
+	store(it, r)
+}

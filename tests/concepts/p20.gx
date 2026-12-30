@@ -1,0 +1,14 @@
+fn main() {
+	mut n := 0
+	for i in 0..1000 {
+		s := "${i}"
+		n += s.len
+	}
+	mut j := 0
+	for j < 1000 {
+		t := "${j}"
+		n += t.len
+		j++
+	}
+	println("${n}")
+}

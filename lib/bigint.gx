@@ -1,0 +1,236 @@
+// bigint: integers of any size, as decimal text in and out.
+//   import "lib/bigint.gx"
+//   a := bigint.parse("99999999999999999999") or { ... }
+//   println(bigint.add(a, bigint.of(1)).str())
+// Base 10^9 limbs, least significant first; schoolbook multiplication and
+// long division (truncating toward zero, as C and GNU expr do). Values are
+// immutable: every operation makes a new one.
+
+const BASE u64 = 1000000000
+
+pub struct Int {
+	neg bool
+	limbs []u32 // no high zero limbs; zero has none
+}
+
+pub nowait fn of(v i64) Int {
+	mut limbs := list[u32]{}
+	mut m := if v < 0 { u64(0) - u64(v) } else { u64(v) }
+	for m > 0 {
+		limbs.push(u32(m % BASE))
+		m /= BASE
+	}
+	return Int{neg: v < 0, limbs: limbs.clone()}
+}
+
+// optional '-', then decimal digits
+pub nowait fn parse(s string) ?Int {
+	mut i := 0
+	neg := s.len > 0 && s[0] == '-'
+	if neg {
+		i = 1
+	}
+	if i >= s.len {
+		return none
+	}
+	for c in s[i..] {
+		if c < '0' || c > '9' {
+			return none
+		}
+	}
+	mut limbs := list[u32]{}
+	mut end := s.len
+	for end > i {
+		start := if end - i > 9 { end - 9 } else { i }
+		mut v := u32(0)
+		for k in start..end {
+			v = v * 10 + u32(s[k] - '0')
+		}
+		limbs.push(v)
+		end = start
+	}
+	return norm(neg, limbs)
+}
+
+fn norm(neg bool, mut limbs []u32) Int {
+	mut n := limbs.len
+	for n > 0 && limbs[n - 1] == 0 {
+		n--
+	}
+	return Int{neg: neg && n > 0, limbs: limbs[..n]}
+}
+
+pub nowait fn (a Int) is_zero() bool {
+	return a.limbs.len == 0
+}
+
+pub nowait fn (a Int) str() string {
+	if a.limbs.len == 0 {
+		return "0"
+	}
+	mut out := list[u8]{}
+	if a.neg {
+		out.push('-')
+	}
+	out.extend("${a.limbs[a.limbs.len - 1]}")
+	mut k := a.limbs.len - 1
+	for k > 0 {
+		k--
+		out.extend("${a.limbs[k]:09}")
+	}
+	return string(out)
+}
+
+// compares magnitudes: -1, 0, 1
+fn cmp_mag(a []u32, b []u32) int {
+	if a.len != b.len {
+		return if a.len < b.len { -1 } else { 1 }
+	}
+	mut k := a.len
+	for k > 0 {
+		k--
+		if a[k] != b[k] {
+			return if a[k] < b[k] { -1 } else { 1 }
+		}
+	}
+	return 0
+}
+
+pub nowait fn cmp(a Int, b Int) int {
+	if a.neg != b.neg {
+		return if a.neg { -1 } else { 1 }
+	}
+	c := cmp_mag(a.limbs, b.limbs)
+	return if a.neg { -c } else { c }
+}
+
+fn add_mag(a []u32, b []u32) []u32 {
+	mut out := list[u32]{}
+	mut carry := u64(0)
+	n := if a.len > b.len { a.len } else { b.len }
+	for k in 0..n {
+		s := carry + (if k < a.len { u64(a[k]) } else { u64(0) }) + (if k < b.len { u64(b[k]) } else { u64(0) })
+		out.push(u32(s % BASE))
+		carry = s / BASE
+	}
+	if carry > 0 {
+		out.push(u32(carry))
+	}
+	return out.take()
+}
+
+// a - b for |a| >= |b|
+fn sub_mag(a []u32, b []u32) []u32 {
+	mut out := list[u32]{}
+	mut borrow := 0
+	for k, x in a {
+		mut d := i64(x) - borrow - (if k < b.len { i64(b[k]) } else { 0 })
+		borrow = 0
+		if d < 0 {
+			d += i64(BASE)
+			borrow = 1
+		}
+		out.push(u32(d))
+	}
+	return out.take()
+}
+
+pub nowait fn add(mut a Int, mut b Int) Int {
+	if a.neg == b.neg {
+		return norm(a.neg, add_mag(a.limbs, b.limbs))
+	}
+	if cmp_mag(a.limbs, b.limbs) >= 0 {
+		return norm(a.neg, sub_mag(a.limbs, b.limbs))
+	}
+	return norm(b.neg, sub_mag(b.limbs, a.limbs))
+}
+
+pub nowait fn negate(mut a Int) Int {
+	return norm(!a.neg, a.limbs)
+}
+
+pub nowait fn sub(mut a Int, mut b Int) Int {
+	return add(a, negate(b))
+}
+
+pub nowait fn mul(a Int, b Int) Int {
+	if a.limbs.len == 0 || b.limbs.len == 0 {
+		return of(0)
+	}
+	mut out := []u64.zero(a.limbs.len + b.limbs.len + 1)
+	for i, x in a.limbs {
+		mut carry := u64(0)
+		for j, y in b.limbs {
+			t := out[i + j] + u64(x) * u64(y) + carry
+			out[i + j] = t % BASE
+			carry = t / BASE
+		}
+		mut k := i + b.limbs.len
+		for carry > 0 {
+			t := out[k] + carry
+			out[k] = t % BASE
+			carry = t / BASE
+			k++
+		}
+	}
+	mut limbs := list[u32]{}
+	for v in out {
+		limbs.push(u32(v))
+	}
+	return norm(a.neg != b.neg, limbs)
+}
+
+// |a| * small
+fn mul_small(a []u32, m u64) []u32 {
+	mut out := list[u32]{}
+	mut carry := u64(0)
+	for v in a {
+		t := u64(v) * m + carry
+		out.push(u32(t % BASE))
+		carry = t / BASE
+	}
+	for carry > 0 {
+		out.push(u32(carry % BASE))
+		carry /= BASE
+	}
+	return norm(false, out).limbs
+}
+
+// a quotient and its remainder (no multiple results in G: a struct)
+pub struct QR {
+	q Int
+	r Int
+}
+
+// quotient and remainder, truncated toward zero (the remainder has a's
+// sign); b must not be zero. Long division a limb at a time, each quotient
+// limb found by binary search.
+pub nowait fn divmod(mut a Int, mut b Int) QR {
+	if cmp_mag(a.limbs, b.limbs) < 0 {
+		return QR{q: of(0), r: a}
+	}
+	mut q := []u32.zero(a.limbs.len)
+	mut r := []u32{}
+	mut k := a.limbs.len
+	for k > 0 {
+		k--
+		mut shifted := list[u32]{a.limbs[k]}
+		shifted.extend(r)
+		r = norm(false, shifted).limbs
+		mut lo := u64(0)
+		mut hi := BASE - 1
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if cmp_mag(mul_small(b.limbs, mid), r) <= 0 {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		q[k] = u32(lo)
+		if lo > 0 {
+			r = norm(false, sub_mag(r, mul_small(b.limbs, lo))).limbs
+		}
+	}
+	return QR{q: norm(a.neg != b.neg, q), r: norm(a.neg, r)}
+}

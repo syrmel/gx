@@ -1,0 +1,12 @@
+pools 18
+local 11
+counter 11, recorder 1 line(s)
+total 22
+counter 12, recorder 2 line(s)
+recorder: recorder full
+tee: 22 and 10
+tee without b: 20
+nested: 32 30
+filled 21
+counter recorder nobody
+hello through &File

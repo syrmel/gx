@@ -1,0 +1,2 @@
+tests/run/taskpanic_panic.gx:4: panic: index 7 out of range (len 3)
+	in the task spawned at tests/run/taskpanic_panic.gx:9

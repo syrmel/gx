@@ -1,0 +1,1 @@
+tests/parse/stack_fail.gx:1:1: error: #taskstack takes a size from 64K to 1G (bytes, or a number and K, M or G), not '32K' [E0050]

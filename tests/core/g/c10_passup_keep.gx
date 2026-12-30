@@ -1,0 +1,18 @@
+// c10: a parameter stored through another without keep
+// expect: refused E2026
+struct N {
+	g ?&N
+	x int
+}
+
+fn put(mut p &N, mut q &N) {
+	p.g = q
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		mut a := &N{g: none, x: 1}
+		put(outer, a)
+	}
+}

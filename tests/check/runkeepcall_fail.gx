@@ -1,0 +1,18 @@
+// lift() copies one pool out, not two, through a function that stores it
+struct B {
+	s string
+}
+
+fn set(mut b &B, keep s string) {
+	b.s = s
+}
+
+fn main() {
+	mut outer := &B{s: ""}
+	pool {
+		pool {
+			set(outer, lift("x ${outer.s.len}"))
+		}
+	}
+	println(outer.s)
+}

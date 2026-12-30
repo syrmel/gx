@@ -1,0 +1,1 @@
+tests/check/mainret_fail.gx:1:1: error: main must take no parameters and return nothing or int; this one returns string [E1356]

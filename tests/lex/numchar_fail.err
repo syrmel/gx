@@ -1,0 +1,1 @@
+tests/lex/numchar_fail.gx:1:6: error: invalid character 'a' after number [E0014]

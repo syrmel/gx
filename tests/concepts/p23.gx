@@ -1,0 +1,12 @@
+struct Row { name string; n int }
+fn namelen(m map[string]Row, k string) int {
+	return m[k].name.len
+}
+fn name(m map[string]Row, k string) string {
+	return m[k].name
+}
+fn main() {
+	mut m := map[string]Row{}
+	m["a"] = Row{name: "alpha", n: 1}
+	println("${namelen(m, "a")} ${name(m, "a")}")
+}

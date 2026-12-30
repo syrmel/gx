@@ -1,0 +1,87 @@
+// Maps own their entries (milestone 18): strings and slices are copied in,
+// reads copy out, overwrite and delete free the old copy at once.
+
+struct P {
+	x int
+	n i64
+	name string
+	tags []string
+	next ?&P
+}
+
+fn bump(into m map[string]P) int {
+	for i in 0..50 {
+		m["filler${i}"] = P{x: i, n: 0, name: "f", tags: []string{}, next: none} // grows m while a value is computed
+	}
+	return 5
+}
+
+struct SameMap { m map[string]string }
+
+fn main() {
+	mut names := map[string]string{}
+	pool {
+		for i in 0..3 {
+			names["k${i}"] = "value ${i}" // made in the pool: the map copies it, no keep needed
+		}
+	}
+	println("${names["k0"]} ${names["k2"]} ${names.len}")
+
+	v := names["k1"]
+	names["k1"] = "replaced"
+	names.remove("k0")
+	println("${v} / ${names["k1"]} / ${names.has("k0")}")
+
+	// delete and reinsert many times: tombstones, growth, compaction
+	mut m := map[int]string{}
+	for i in 0..1000 {
+		m[i % 37] = "v${i}"
+		if i % 3 == 0 {
+			m.remove((i * 7) % 37)
+		}
+	}
+	mut total := 0
+	for k, s in m {
+		total += k + int(s.len)
+	}
+	println("${m.len} ${total} ${m.get(1) or { "-" }} ${m.get(2) or { "-" }}")
+
+	// iteration copies: the body may overwrite and delete
+	mut seen := list[string]{}
+	// the same map, reached through memory: the marks refuse a change to it while a loop reads
+	// it in place (sentence 4), not one through memory they can't name; the run-time records
+	// keep that defined, as tested here
+	mut same := &SameMap{m: names}
+	for k, s in names {
+		same.m[k] = s + "!"
+		same.m.remove("k2")
+		seen.push("${k}=${s}")
+	}
+	println("${seen.join(",")} -> ${names["k1"]}")
+
+	// in place, for fields the map doesn't own
+	mut shared := &P{x: 100, n: 0, name: "shared", tags: []string{}, next: none}
+	mut ps := map[string]P{}
+	ps["a"] = P{x: 1, n: 0, name: "a", tags: ["t1"], next: shared}
+	ps["a"].x += bump(ps)
+	ps["a"].n++
+	ps["a"].n *= 10
+	a := ps["a"]
+	mut tags := list(a.tags)
+	tags.push("not stored")
+	mut nx := a.next or { panic("lost the pointer") }
+	nx.x++ // pointers in values are references
+	println("${ps["a"].x} ${ps["a"].n} ${ps["a"].tags.len} ${shared.x} ${ps.len}")
+
+	// get, keys and keep copy out too; maps made in pools are freed with them
+	mut kept := map[string][]int{}
+	pool {
+		mut tmp := map[string][]int{"x": [1, 2], "y": [3]}
+		tmp["x"] = [4, 5, 6]
+		kept = lift(tmp)
+	}
+	xs := kept.get("x") or { []int{} }
+	ks := kept.keys()
+	println("${xs.len} ${xs[2]} ${ks.join("+")}")
+}
+

@@ -1,0 +1,12 @@
+#!/bin/sh
+# usage: ./try TASKNUM FILE.gx   compiles and runs FILE with G; logs the attempt.
+set -u
+d=$(cd "$(dirname "$0")" && pwd); t=$1; f=$2
+mkdir -p "$d/log"; n=$(ls "$d/log" | grep -c "^$t-.*\.gx$"); n=$((n+1))
+cp "$f" "$d/log/$t-$n.gx"
+gx=${GX:-$d/../../tools/gx}; mkdir -p "$d/log"
+out=$(timeout 60 "$gx" run "$f" 2>&1); rc=$?
+exp=$(sed '1,/^Expected output:/d' "$d/tasks/$t.txt")
+if [ $rc -eq 0 ] && [ "$out" = "$exp" ]; then st=PASS; elif [ $rc -eq 0 ]; then st=WRONG; else st=COMPILE_OR_RUN_ERROR; fi
+{ echo "== task $t attempt $n: $st"; echo "$out"; } > "$d/log/$t-$n.res"
+echo "$st (attempt $n)"; echo "$out"

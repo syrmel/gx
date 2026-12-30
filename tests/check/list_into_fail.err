@@ -1,0 +1,2 @@
+tests/check/list_into_fail.gx:4:2: error: reset stores data it makes through 'l' here: that data lives in its caller's current arena, and what 'l' reaches may be older (sentence 2) [E2025]
+tests/check/list_into_fail.gx:3:14: note: 'l' isn't into: declare it `into l &Log` if reset may store what it makes there; its callers then can't give it memory older than their arena (gx fix writes it)

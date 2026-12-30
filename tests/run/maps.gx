@@ -1,0 +1,105 @@
+struct SameMap { m map[int]int }
+
+struct Stat {
+	count int
+	first int
+}
+
+struct Index {
+	by_name map[string]int
+	tags map[int][]string
+}
+
+fn grow(mut m map[string]int, n int) int {
+	for i in 0..n {
+		m["g${i}"] = i
+	}
+	return n
+}
+
+fn main() {
+	text := "the cat and the dog and the bird"
+	mut counts := map[string]int{}
+	for w in text.fields() {
+		counts[w] = (counts.get(w) or { 0 }) + 1
+	}
+	for w, n in counts {
+		print("${w}=${n} ")
+	}
+	println("(${counts.len} words)")
+	counts["the"] += 10
+	counts["cat"]++
+	println("the=${counts["the"]} cat=${counts["cat"]} has dog: ${counts.has("dog")} has fox: ${counts.has("fox")}")
+
+	// delete keeps the order of the rest; re-inserting appends
+	counts.remove("and")
+	counts.remove("nope")
+	counts["and"] = 0
+	println("keys ${counts.keys().len}: ${counts.keys()[0]} .. ${counts.keys()[4]}")
+
+	// the value is evaluated before the put, even when it reads or grows the map
+	mut m := map[string]int{"a": 1}
+	m["b"] = int(m.len)
+	m["c"] = grow(m, 100)
+	println("b=${m["b"]} c=${m["c"]} len=${m.len} g99=${m["g99"]}")
+
+	// struct values: copy out, change, store back
+	mut stats := map[string]Stat{}
+	for i, w in text.fields() {
+		s := stats.get(w) or { Stat{count: 0, first: i} }
+		stats[w] = Stat{count: s.count + 1, first: s.first}
+	}
+	for w, s in stats {
+		print("${w}:${s.count}@${s.first} ")
+	}
+	println("")
+
+	// other key types, nesting, maps in structs and slices
+	mut sq := map[i64]i64{}
+	for i in 0..20000 {
+		sq[i64(i)] = i64(i) * i64(i)
+	}
+	for i in 0..19990 {
+		sq.remove(i64(i))
+	}
+	mut total := i64(0)
+	for k, v in sq {
+		total += v - k * k
+	}
+	println("sq len ${sq.len} first ${sq.keys()[0]} check ${total}")
+	flags := map[bool]string{true: "yes", false: "no"}
+	println("${flags[1 > 0]} ${flags[1 < 0]}")
+	mut idx := Index{by_name: map[string]int{}, tags: map[int][]string{}}
+	idx.by_name["x"] = 7
+	idx.tags[7] = ["a", "b"]
+	mut t := list(idx.tags[7])
+	t.push("c")
+	idx.tags[7] = t.clone()
+	println("x -> ${idx.by_name["x"]} -> ${idx.tags[idx.by_name["x"]].len} tags")
+	mut ms := [map[string]int{"k": 1}, map[string]int{"k": 2}]
+	println("ms ${ms[0]["k"] + ms[1]["k"]}")
+	shared := ms[0]
+	shared["k"] = 100
+	println("shared ${ms[0]["k"]}")
+
+	// iterating while inserting: safe; new entries aren't visited
+	mut it := map[int]int{1: 1, 2: 2}
+	mut seen := 0
+	// the same map, reached through memory: the marks refuse a change to it while a loop reads
+	// it in place (sentence 4), not one through memory they can't name; the run-time records
+	// keep that defined, as tested here
+	mut same := &SameMap{m: it}
+	for k in it {
+		same.m[k + 10] = k
+		seen++
+	}
+	println("seen ${seen} len ${it.len}")
+
+	// lift() copies a map out of a pool
+	mut kept := map[string]string{}
+	pool {
+		mut tmp := map[string]string{"made": "in " + "pool"}
+		kept = lift(tmp)
+	}
+	println("kept ${kept["made"]}")
+}

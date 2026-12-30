@@ -1,0 +1,38 @@
+// pools hand their chunks to the next pool of the thread (4 KB and 64 KB
+// ones, a few each): nested pools in a loop, each filling its chunks, see
+// only what they wrote themselves
+fn fill(n int, c u8) []u8 {
+	mut b := list[u8]{}
+	for _ in 0..n {
+		b.push(c)
+	}
+	return b.take()
+}
+
+fn sum(b []u8) int {
+	mut s := 0
+	for x in b {
+		s += int(x)
+	}
+	return s
+}
+
+fn main() {
+	mut total := 0
+	for i in 0..2000 {
+		pool {
+			a := fill(100 + i % 50, u8('a' + i % 26))
+			pool {
+				big := fill(70000 + i, u8('A' + i % 26))
+				pool {
+					s := "line ${i}"
+					assert_eq(s.len, 5 + "${i}".len)
+				}
+				assert_eq(sum(big), (70000 + i) * int(u8('A' + i % 26)))
+			}
+			assert_eq(sum(a), (100 + i % 50) * int(u8('a' + i % 26)))
+			total += a.len
+		}
+	}
+	println("${total}")
+}

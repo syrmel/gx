@@ -1,0 +1,35 @@
+// literals of constants only read become static data (alit.rodata):
+// indexed, .len, cloned, looped over, interpolated, passed as a read-only []T
+fn sum(ys []int) int {
+	mut t := 0
+	for y in ys {
+		t += y
+	}
+	return t
+}
+
+fn grab(mut ys []int) { ys[0] = 100 }
+
+fn main() {
+	mut t := 0
+	for i in 0..1000 {
+		ks := [10, 20, -30] // static
+		t += sum(ks) + ks[1] + ks.len
+		xs := [1, 2, 3, i] // not all constants: made each time
+		t += sum(xs)
+		mut ws := [7, 8] // given to a writer: made each time
+		grab(ws)
+		t += ws[0]
+		names := ["a", "bc"] // static strings
+		t += names[1].len
+		bs := [u8(1), u8(255)] // T(literal)
+		mut cs := bs.clone() // a writable copy
+		cs[0] = 9
+		t += int(cs[0]) + int(bs[0])
+	}
+	fs := [f64(-1), 2.5, f64(u8(3))]
+	println("${t} ${fs[0]} ${fs[2]} ${fs.len}") // fs: a conversion of a conversion, made each time
+	for n in ["x", "yz"] {
+		println(n)
+	}
+}

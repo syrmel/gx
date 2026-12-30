@@ -1,0 +1,1 @@
+tests/parse/cfntparam_fail.gx:1:7: error: C function f can't have type parameters [E0054]

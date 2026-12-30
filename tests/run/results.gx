@@ -1,0 +1,65 @@
+fn parse_digit(c u8) !int {
+	if c < '0' || c > '9' {
+		return error("not a digit: ${c}")
+	}
+	return int(c - '0')
+}
+
+fn find(s string, ch u8) ?int {
+	for i in 0..s.len {
+		if s[i] == ch {
+			return i
+		}
+	}
+	return none
+}
+
+fn sum(s string) !int {
+	mut total := 0
+	for i in 0..s.len {
+		total += parse_digit(s[i])?
+	}
+	return total
+}
+
+fn first_zero(s string) ?int {
+	return find(s, '0')?
+}
+
+fn save(ok bool) ! {
+	if !ok {
+		return error("save failed")
+	}
+	println("saved")
+}
+
+fn main() {
+	a := parse_digit('7') or { -1 }
+	b := parse_digit('x') or {
+		println("error: " + err.msg)
+		0
+	}
+	println("a=${a} b=${b}")
+	println("sum=${sum("123") or { -1 }}")
+	println("bad=${sum("1x3") or { -1 }}")
+	sum("9z") or { println("sum failed: " + err.msg) }
+	pos := find("hello", 'l') or { 99 }
+	none_pos := find("hello", 'z') or { 99 }
+	println("pos=${pos} none=${none_pos}")
+	p0 := first_zero("ab0") or { 42 }
+	p1 := first_zero("abc") or { 42 }
+	println("p0=${p0} p1=${p1}")
+	save(true) or { println("unreachable") }
+	save(false) or { println("caught: " + err.msg) }
+	mut count := 0
+	for i in 0..5 {
+		v := parse_digit(u8(48 + i * 3)) or { continue }
+		count += v
+	}
+	println("count=${count}")
+	if (parse_digit('5') or { 0 }) == 5 && (parse_digit('q') or { 1 }) == 1 {
+		println("in condition")
+	}
+	n := sum("42") or { panic(err.msg) }
+	println("n=${n}")
+}

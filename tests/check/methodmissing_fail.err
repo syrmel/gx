@@ -1,0 +1,1 @@
+tests/check/methodmissing_fail.gx:4:2: error: P has no method 'nope' [E1145]

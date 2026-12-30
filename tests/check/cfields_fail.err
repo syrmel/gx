@@ -1,0 +1,1 @@
+tests/check/cfields_fail.gx:3:9: error: &C.tm has no declared fields; declare the ones you need: struct C.tm { name type ... } (or type C.tm struct { ... } for a typedef) [E1217]

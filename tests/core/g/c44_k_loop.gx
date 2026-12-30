@@ -1,0 +1,15 @@
+// c44: E2009: a loop reads a list in place, and its body adds to it
+// expect: refused E2009
+struct N {
+	g ?&N
+	x int
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	for mut x in c {
+		if p := x {
+			c.push(&N{g: none, x: 1})
+		}
+	}
+}

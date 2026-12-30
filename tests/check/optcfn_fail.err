@@ -1,0 +1,1 @@
+tests/check/optcfn_fail.gx:1:8: error: C function f can't take ?i32 (parameter x): G structs, decimals, slices, maps, options and function values are not allowed (pointers are fine) [E1351]

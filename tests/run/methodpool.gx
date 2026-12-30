@@ -1,0 +1,20 @@
+// a method storing its argument through its receiver, called in a pool:
+// fine for static data and for values that live outside the pool
+struct Counter {
+	log list[string]
+}
+
+fn (mut c &Counter) add(keep s string) {
+	c.log.push(s)
+}
+
+fn main() {
+	mut c := Counter{log: list[string]{}}
+	before := "made ${c.log.len} before"
+	pool {
+		c.add("x")
+		c.add(before)
+		c.add(lift("made ${c.log.len} inside"))
+	}
+	println(c.log.join(", "))
+}

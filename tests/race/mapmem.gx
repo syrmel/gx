@@ -1,0 +1,52 @@
+// mapmem MODE P M K: what small maps cost in a pool. P pools, in each M
+// maps of K entries (string keys that already exist outside the pool,
+// int values), then the pool ends. MODE "map" builds map[string]int, "list"
+// a list of (key, value) structs in the arena for the same entries (the
+// cost without malloc: a lower bound for an arena-backed map). Prints the
+// sum of the sizes, so that nothing is optimized away.
+//
+//   mapmem map 210 1000 19      the shape of the json records (19 keys)
+import "lib/os.gx"
+
+struct Pair {
+	k string
+	v int
+}
+
+fn main() int {
+	a := os.args()
+	if a.len != 5 {
+		eprintln("usage: mapmem map|list P M K")
+		return 2
+	}
+	mode := a[1]
+	p := a[2].parse_int() or { 1 }
+	m := a[3].parse_int() or { 1 }
+	k := a[4].parse_int() or { 1 }
+	mut keys := list[string]{}
+	for i in 0..k {
+		keys.push("key${i}")
+	}
+	mut total := 0
+	for _ in 0..p {
+		pool {
+			for j in 0..m {
+				if mode == "map" {
+					mut mp := map[string]int{}
+					for i, key in keys {
+						mp[key] = i + j
+					}
+					total += mp.len
+				} else {
+					mut l := list[Pair]{}
+					for i, key in keys {
+						l.push(Pair{k: key, v: i + j})
+					}
+					total += l.len
+				}
+			}
+		}
+	}
+	println("total ${total}")
+	return 0
+}

@@ -1,0 +1,27 @@
+// pointer keys are references: the pool and local-address rules apply to them
+struct Node { name string }
+fn f() {
+	mut seen := map[&Node]bool{}
+	pool {
+		mut p := &Node{name: "pool"}
+		seen[p] = true
+	}
+}
+fn g() {
+	mut x := 1
+	mut m := map[&int]bool{}
+	m[&x] = true
+}
+fn h() {
+	pool {
+		mut m := map[&Node]int{}
+		mut p := &Node{name: "pool"}
+		m[p] = 1 // fine: the map is the pool's too
+
+	}
+}
+fn main() {
+	f()
+	g()
+	h()
+}

@@ -1,0 +1,34 @@
+struct Job {
+	name string
+}
+
+fn label(i int) string {
+	return "job-${i}"
+}
+
+fn add(mut xs []string, s string) []string {
+	mut ys := list(xs)
+	ys.push(s)
+	return ys.take()
+}
+
+fn main() {
+	mut names := list[string]{}
+	mut jobs := list[Job]{}
+	mut count := 0
+	mut last := ""
+	for i in 0..5 {
+		pool {
+			s := label(i)
+			names.push(lift(s))
+			jobs.push(Job{name: lift(s + "!")})
+			count++
+			last = lift(s)
+			mut local := list[string]{s}
+			local.push(s + "?")
+			local[0] = s + "#"
+			t := add(local, s)
+		}
+	}
+	println("${names.len} ${names[4]} ${jobs[4].name} ${count} ${last}")
+}

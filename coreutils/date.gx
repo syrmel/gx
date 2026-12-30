@@ -1,0 +1,224 @@
+// date: print the date and time, now or as described (GNU coreutils' date).
+//   date [-u] [-d STRING | -f FILE | -r FILE] [-I[FMT] | -R | --rfc-3339=FMT | +FORMAT]
+// STRING and the lines of FILE as lib/time reads them, a subset of GNU's
+// date strings. The clock can't be set here: -s STRING and an operand
+// MMDDhhmm[[CC]YY][.ss] say so (as GNU does without the privilege) and
+// print the time they name. Not here: --debug, --resolution.
+import "lib/flag.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+import "lib/time.gx"
+import "common.gx"
+
+const DEFAULT = "%a %b %e %H:%M:%S %Z %Y"
+
+// argmatch: arg, or the one of valid it uniquely begins, or GNU's error
+fn choose(arg string, valid []string, option string) !string {
+	mut found := list[string]{}
+	for v in valid {
+		if v == arg {
+			return v
+		}
+		if v.starts_with(arg) {
+			found.push(v)
+		}
+	}
+	if found.len == 1 && arg != "" {
+		return found[0]
+	}
+	mut msg := "${if found.len > 1 { "ambiguous" } else { "invalid" }} argument ${common.q(arg)} for ${common.q(option)}\nValid arguments are:"
+	for v in valid {
+		msg += "\n  - ${common.q(v)}"
+	}
+	return error(ErrorKind.Invalid, msg)
+}
+
+// the time an operand MMDDhhmm[[CC]YY][.ss] names, or none
+fn set_operand(s string) ?os.Time {
+	mut digits := s
+	mut sec := 0
+	if d := s.index(".") {
+		ss := s[d + 1..]
+		if ss.len != 2 || !all_digits(ss) {
+			return none
+		}
+		sec = int(ss.parse_int() or { 0 })
+		digits = s[..d]
+	}
+	if !all_digits(digits) || (digits.len != 8 && digits.len != 10 && digits.len != 12) {
+		return none
+	}
+	v := fn(t string, k int) int { return int(t[k..k + 2].parse_int() or { 0 }) }
+	mut year := time.local(os.now().sec).year
+	if digits.len == 10 {
+		yy := v(digits, 8)
+		year = if yy >= 69 { 1900 + yy } else { 2000 + yy }
+	} else if digits.len == 12 {
+		year = int(digits[8..].parse_int() or { 0 })
+	}
+	t := time.parse("${year}-${v(digits, 0):02}-${v(digits, 2):02} ${v(digits, 4):02}:${v(digits, 6):02}:${sec:02}",
+		os.now()) or { return none }
+	return t
+}
+
+fn all_digits(s string) bool {
+	for c in s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s.len > 0
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'd', long: "date", arg: flag.REQUIRED},
+		flag.Opt{short: 'f', long: "file", arg: flag.REQUIRED},
+		flag.Opt{short: 'r', long: "reference", arg: flag.REQUIRED},
+		flag.Opt{short: 's', long: "set", arg: flag.REQUIRED},
+		flag.Opt{short: 'u', long: "utc", arg: flag.NONE},
+		flag.Opt{short: 0, long: "universal", arg: flag.NONE},
+		flag.Opt{short: 'I', long: "iso-8601", arg: flag.OPTIONAL},
+		flag.Opt{short: 'R', long: "rfc-email", arg: flag.NONE},
+		flag.Opt{short: 0, long: "rfc-822", arg: flag.NONE},
+		flag.Opt{short: 0, long: "rfc-2822", arg: flag.NONE},
+		flag.Opt{short: 0, long: "rfc-3339", arg: flag.REQUIRED},
+	]
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut date := ?string(none)
+	mut file := ?string(none)
+	mut reference := ""
+	mut set := ?string(none)
+	mut fmt := ""
+	mut formats := 0
+	for f in p.opts {
+		match f.name {
+			"date" {
+				date = f.value
+			}
+			"file" {
+				file = f.value
+			}
+			"reference" { reference = f.value }
+			"set" {
+				set = f.value
+			}
+			"utc", "universal" {
+				os.setenv("TZ", "UTC0") or {}
+			}
+			"iso-8601" {
+				what := if f.has_value {
+					choose(f.value, ["hours", "minutes", "date", "seconds", "ns"], "--iso-8601") or {
+						return common.usage(err.msg)
+					}
+				} else {
+					"date"
+				}
+				fmt = match what {
+					"date" { "%Y-%m-%d" }
+					"hours" { "%Y-%m-%dT%H%:z" }
+					"minutes" { "%Y-%m-%dT%H:%M%:z" }
+					"seconds" { "%Y-%m-%dT%H:%M:%S%:z" }
+					else { "%Y-%m-%dT%H:%M:%S,%N%:z" }
+				}
+				formats++
+			}
+			"rfc-3339" {
+				what := choose(f.value, ["date", "seconds", "ns"], "--rfc-3339") or { return common.usage(err.msg) }
+				fmt = match what {
+					"date" { "%Y-%m-%d" }
+					"seconds" { "%Y-%m-%d %H:%M:%S%:z" }
+					else { "%Y-%m-%d %H:%M:%S.%N%:z" }
+				}
+				formats++
+			}
+			else { // rfc-email and its old names
+				fmt = "%a, %d %b %Y %H:%M:%S %z"
+				formats++
+			}
+		}
+	}
+	mut operands := p.args
+	if operands.len > 0 && operands[0].starts_with("+") {
+		fmt = operands[0][1..]
+		formats++
+		operands = operands[1..]
+		if operands.len > 0 {
+			return common.usage("extra operand ${common.q(operands[0])}")
+		}
+	}
+	if (if date != none { 1 } else { 0 }) + (if file != none { 1 } else { 0 }) + (if reference != "" { 1 } else { 0 }) > 1 {
+		return common.usage("the options to specify dates for printing are mutually exclusive")
+	}
+	if formats > 1 {
+		common.warn("multiple output formats specified")
+		return 1
+	}
+	if fmt == "" && formats == 0 {
+		fmt = DEFAULT
+	}
+	if operands.len > 1 || (operands.len == 1 && (set != none || date != none || file != none)) {
+		return common.usage("extra operand ${common.q(operands[if operands.len > 1 { 1 } else { 0 }])}")
+	}
+	now := os.now()
+	if operands.len == 1 || set != none { // setting the clock: not here
+		mut t := now
+		if s := set {
+			t = time.parse(s, now) or {
+				common.warn(err.msg)
+				return 1
+			}
+		} else {
+			t = set_operand(operands[0]) or {
+				common.warn("invalid date ${common.q(operands[0])}")
+				return 1
+			}
+		}
+		common.warn("cannot set date: Operation not permitted")
+		println(time.format(fmt, t))
+		return 1
+	}
+	if path := file {
+		return each_line(path, fmt, now)
+	}
+	mut t := now
+	if d := date {
+		t = time.parse(d, now) or {
+			common.warn(err.msg)
+			return 1
+		}
+	} else if reference != "" {
+		st := os.stat(reference) or {
+			common.warn("${reference}: ${err.msg}")
+			return 1
+		}
+		t = st.mtime
+	}
+	println(time.format(fmt, t))
+	return 0
+}
+
+// date -f: each line of file ("-": stdin) as a date
+fn each_line(file string, fmt string, now os.Time) int {
+	f := if file == "-" {
+		io.stdin()
+	} else {
+		io.open(file) or {
+			common.warn("${file}: ${err.msg}")
+			return 1
+		}
+	}
+	mut r := io.reader(f)
+	mut status := 0
+	for pool {
+		line := r.line() or { break }
+		s := if line.ends_with("\n") { line[..line.len - 1] } else { line }
+		t := time.parse(s, now) or {
+			common.warn(err.msg)
+			status = 1
+			continue
+		}
+		println(time.format(fmt, t))
+	}
+	return status
+}

@@ -1,0 +1,62 @@
+// hole 9: a pointer to something that is no struct (&int, &string, &[]int) was not counted as a reference
+// a literal, a map or extend holds as it is. Up to 0.36.0 the checker accepted every function below: a
+// local's address left its function in a literal, or a parameter was kept without keep
+struct S {
+	p &int
+}
+
+enum E {
+	V {
+		p &int
+	}
+	N
+}
+
+fn slice_lit() &int {
+	mut x := 5
+	return [&x][0]
+}
+
+fn struct_lit() S {
+	mut x := 5
+	return S{p: &x}
+}
+
+fn new_lit() &S {
+	mut x := 5
+	return &S{p: &x}
+}
+
+fn enum_lit() E {
+	mut x := 5
+	return E.V{p: &x}
+}
+
+fn map_lit() map[int]&int {
+	mut x := 5
+	return map[int]&int{1: &x}
+}
+
+fn of_string() &string {
+	mut x := "a"
+	return [&x][0]
+}
+
+fn of_slice() &[]int {
+	mut x := [1]
+	return [&x][0]
+}
+
+fn param_lit(mut o &S, mut p &int) {
+	*o = S{p: p}
+}
+
+fn param_map(mut m map[int]&int, mut p &int) {
+	m[1] = p
+}
+
+fn param_extend(mut l list[&int], mut ps []&int) {
+	l.extend(ps)
+}
+
+fn main() {}

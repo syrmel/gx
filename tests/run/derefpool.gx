@@ -1,0 +1,15 @@
+// *p read inside a pool is as old as p (like p.f): storing it back through
+// p is no escape
+fn shrink(mut out &[]u8, n int) {
+	pool {
+		tmp := "scratch ${n}"
+		*out = (*out)[..n]
+		println(tmp)
+	}
+}
+
+fn main() {
+	mut b := "hello world".bytes().clone()
+	shrink(&b, 5)
+	println(string(b))
+}

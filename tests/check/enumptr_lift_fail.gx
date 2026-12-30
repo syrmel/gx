@@ -1,0 +1,17 @@
+// lift copies strings and slices, not what a pointer points at: an enum's
+// either, as a struct's
+enum Shape {
+	Dot { n int }
+	Blank
+}
+
+fn dot(n int) &Shape {
+	return &Shape.Dot{n: n}
+}
+
+fn f() {
+	mut keep := list[&Shape]{}
+	pool {
+		keep.push(lift(dot(1)))
+	}
+}

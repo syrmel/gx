@@ -1,0 +1,14 @@
+fn make(i int) string { return "t${i}" }
+fn worker(s string) {
+	println(s)
+}
+fn main() {
+	taskgroup {
+		for i in 0..2 {
+			pool {
+				s := make(i)
+				spawn worker(s)
+			}
+		}
+	}
+}

@@ -1,0 +1,10 @@
+// a map copies strings in (no keep needed), but stores pointers as they are
+struct P { x int }
+fn main() {
+	mut names := map[string]string{}
+	mut ps := map[string]&P{}
+	pool {
+		names["k"] = "v" + "w"
+		ps["k"] = &P{x: 1}
+	}
+}

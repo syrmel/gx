@@ -1,0 +1,70 @@
+5424 ex1: T mymachine.example.com auth.crit su: 'su root' failed for lonvick on /dev/pts/8 | 4.2 unparsed=false ts='2003-10-11T22:14:15.003Z' id='ID47' one-line=true
+5424 ex2: T 192.0.2.1 local4.notice myproc[8710]: %% It's time to make the do-nuts. | 20.5 unparsed=false ts='2003-08-24T05:14:15.000003-07:00' id='' one-line=true
+5424 ex3: T mymachine.example.com local4.notice evntslog: An application event log entry... | 20.5 unparsed=false ts='2003-10-11T22:14:15.003Z' id='ID47' one-line=true
+5424 ex4: T mymachine.example.com local4.notice evntslog:  | 20.5 unparsed=false ts='2003-10-11T22:14:15.003Z' id='ID47' one-line=true
+5424 nil: T - user.notice -:  | 1.5 unparsed=false ts='' id='' one-line=true
+5424 nil+msg: T - user.notice -: hello | 1.5 unparsed=false ts='' id='' one-line=true
+5424 sd escapes: T h user.notice a[1]: rest | 1.5 unparsed=false ts='T' id='m' one-line=true
+5424 sd broken: T - user.notice (unparsed): <13>1 T h a 1 m [id k="a" rest | 1.5 unparsed=true ts='' id='' one-line=true
+5424 sd junk: T - user.notice (unparsed): <13>1 T h a 1 m x rest | 1.5 unparsed=true ts='' id='' one-line=true
+5424 short: T - user.notice (unparsed): <13>1 T h a 1 | 1.5 unparsed=true ts='' id='' one-line=true
+5424 spaces: T - user.notice (unparsed): <13>1  T h a 1 m - x | 1.5 unparsed=true ts='' id='' one-line=true
+5424 ctl in host: T - user.notice (unparsed): <13>1 T h\x01st a 1 m - x | 1.5 unparsed=true ts='' id='' one-line=true
+3164 ex1: T mymachine auth.crit su: 'su root' failed for lonvick on /dev/pts/8 | 4.2 unparsed=false ts='Oct 11 22:14:15' id='' one-line=true
+3164 ex2: T 10.0.0.99 user.notice -: Use the BFG! | 1.5 unparsed=false ts='Feb  5 17:32:18' id='' one-line=true
+3164 ex3: T CST local4.notice -: 1987 mymachine myproc[10]: %% It's time to make the do-nuts. | 20.5 unparsed=false ts='Aug 24 05:34:00' id='' one-line=true
+3164 ex4: T TZ-6 kern.emerg -: scapegoat.dmz.example.org 10.1.2.32 sched[0]: That's All Folks! | 0.0 unparsed=false ts='Oct 22 10:52:01' id='' one-line=true
+3164 no tag: T host user.notice -: just words | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 pid: T host user.notice app[12]: m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 bad pid: T host user.notice -: app[12 m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 no host: T - user.notice sshd[12]: hello | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 no host, no pid: T - user.notice sudo: pam_unix(sudo:session): opened | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 no host, kernel: T - user.notice kernel: [ 1.5] boot | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 IPv6 host: T 2001:db8::1 user.notice app[1]: m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 IPv6 host ending in colons: T fe80:: user.notice app: m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 a lone colon: T : user.notice -: m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 no ts: T - user.notice -: no timestamp here | 1.5 unparsed=false ts='' id='' one-line=true
+3164 ts only: T - user.notice -:  | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 ts+host: T - user.notice -: host | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+3164 empty msg: T host user.notice app:  | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+5424 sd id only: T h user.notice a[1]: rest | 1.5 unparsed=false ts='T' id='m' one-line=true
+5424 sd empty brackets: T h user.notice a[1]: rest | 1.5 unparsed=false ts='T' id='m' one-line=true
+5424 any word as a timestamp: T h user.notice a[1]: x | 1.5 unparsed=false ts='notatime' id='m' one-line=true
+3164 date out of range: T h user.notice a: m | 1.5 unparsed=false ts='Nov 35 99:99:99' id='' one-line=true
+C1 8-bit CSI: T h user.notice a: \x9b2J | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+C1 NEL, U+0085: T h user.notice a: one\xc2\x85two | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+line separator, U+2028: T h user.notice a: one\xe2\x80\xa8two | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+pri 0: T h kern.emerg a: m | 0.0 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+pri 191: T h local7.debug a: m | 23.7 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+pri 192: T - user.notice (unparsed): <192>Nov  5 23:10:00 h a: m | 1.5 unparsed=true ts='' id='' one-line=true
+pri empty: T - user.notice (unparsed): <>Nov  5 23:10:00 h a: m | 1.5 unparsed=true ts='' id='' one-line=true
+pri letter: T - user.notice (unparsed): <1a>m | 1.5 unparsed=true ts='' id='' one-line=true
+pri leading zero: T - user.notice (unparsed): <013>m | 1.5 unparsed=true ts='' id='' one-line=true
+pri four digits: T - user.notice (unparsed): <1234>m | 1.5 unparsed=true ts='' id='' one-line=true
+pri unclosed: T - user.notice (unparsed): <13 | 1.5 unparsed=true ts='' id='' one-line=true
+no pri: T - user.notice (unparsed): plain text | 1.5 unparsed=true ts='' id='' one-line=true
+empty: T - user.notice (unparsed):  | 1.5 unparsed=true ts='' id='' one-line=true
+newline only: T - user.notice (unparsed):  | 1.5 unparsed=true ts='' id='' one-line=true
+lf: T h user.notice a: m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+crlf: T h user.notice a: m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+two lf: T h user.notice a: m\n | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+inject lf: T h user.notice a: ok\nNov  5 23:10:01 h root: forged | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+inject cr: T h user.notice a: ok\rforged | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+inject esc: T h user.notice a: \x1b[2J\x1b[31mred\x00nul\x7f | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+backslash: T h user.notice a: a\\nb | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+tab: T h user.notice a: a\tb | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+utf8: T h user.notice a: grÃ¼ÃŸe â‚¬ | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+bad utf8: T h user.notice a: ÿþ | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+ctl in unparsed: T - user.notice (unparsed): no pri \x00\x01\n2nd | 1.5 unparsed=true ts='' id='' one-line=true
+host 255: T hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...(277 bytes) | 1.5 unparsed=false ts='T' id='m' one-line=true
+host 256: T - user.notice (unparsed): <13>1 T hhhh...(302 bytes) | 1.5 unparsed=true ts='' id='' one-line=true
+app 48: T h user.notice aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[1]: x | 1.5 unparsed=false ts='T' id='m' one-line=true
+app 49: T - user.notice (unparsed): <13>1 T h aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 m - x | 1.5 unparsed=true ts='' id='' one-line=true
+procid 128: T h user.notice a[1111111111111111111111...(150 bytes) | 1.5 unparsed=false ts='T' id='m' one-line=true
+procid 129: T - user.notice (unparsed): <13>1 T h a ...(175 bytes) | 1.5 unparsed=true ts='' id='' one-line=true
+msgid 32: T h user.notice a[1]: x | 1.5 unparsed=false ts='T' id='mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm' one-line=true
+msgid 33: T - user.notice (unparsed): <13>1 T h a 1 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm - x | 1.5 unparsed=true ts='' id='' one-line=true
+3164 host 256: T - user.notice (unparsed): <13>Nov  5 2...(309 bytes) | 1.5 unparsed=true ts='' id='' one-line=true
+3164 tag 49: T h user.notice -: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: m | 1.5 unparsed=false ts='Nov  5 23:10:00' id='' one-line=true
+long: 60019 bytes
+names: local7 ? debug ?

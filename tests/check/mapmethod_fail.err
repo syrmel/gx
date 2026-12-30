@@ -1,0 +1,1 @@
+tests/check/mapmethod_fail.gx:5:2: error: method P.inc takes &P, which can't point into a map; copy the value out and store it back [E1088]

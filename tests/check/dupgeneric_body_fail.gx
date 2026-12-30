@@ -1,0 +1,7 @@
+fn gbad[T](x T) T { return x + Nope }
+fn main() {
+	a := gbad(1)
+	b := gbad(2)
+	c := gbad(2.5)
+	d := gbad("s")
+}

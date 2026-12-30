@@ -1,0 +1,16 @@
+// c78: a use of a name is not the map's copy: stored outside its pool, into memory that does not copy, it is refused
+// expect: refused E2005
+
+struct T {
+	s string
+}
+
+fn main() {
+	o := map[int]string{0: "a"}
+	mut t := &T{s: ""}
+	pool {
+		x := o[0]
+		t.s = x
+	}
+	println(t.s)
+}

@@ -1,0 +1,6 @@
+tests/parse/keyword_name_fail.gx:3:4: error: expected identifier, got 'spawn' ('spawn' is a keyword) [E0084]
+tests/parse/keyword_name_fail.gx:5:6: error: expected identifier, got 'in' ('in' is a keyword) [E0084]
+tests/parse/keyword_name_fail.gx:8:2: error: expected identifier, got 'pool' ('pool' is a keyword) [E0084]
+tests/parse/keyword_name_fail.gx:12:2: error: expected expression, got 'in' ('in' is a keyword) [E0084]
+tests/parse/keyword_name_fail.gx:13:9: error: expected identifier, got 'type' ('type' is a keyword) [E0084]
+tests/parse/keyword_name_fail.gx:19:2: error: expected expression, got 'else' [E0084]

@@ -1,0 +1,1 @@
+tests/check/cfieldwrite_fail.gx:3:2: error: fields of C structs are read-only (write them in a C block) [E1275]

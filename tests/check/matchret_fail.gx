@@ -1,0 +1,7 @@
+enum E { A { x int }; B; C }
+fn f(e E) int {
+	match e {
+		A(a) { return a.x }
+		else { }
+	}
+}

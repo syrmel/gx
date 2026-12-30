@@ -1,0 +1,1 @@
+tests/check/habit_as_fail.gx:3:9: error: expected newline or ';' after statement, got 'as' (G converts with the type as a function: f64(x), not x as f64) [E0084]

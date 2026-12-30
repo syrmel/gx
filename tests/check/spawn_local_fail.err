@@ -1,0 +1,1 @@
+tests/check/spawn_local_fail.gx:11:15: error: 'inner' is declared inside the taskgroup, so the task could outlive it [E1316]

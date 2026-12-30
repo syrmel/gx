@@ -1,0 +1,39 @@
+fn half(n int) !int {
+	if n % 2 != 0 {
+		return error("${n} is odd")
+	}
+	return n / 2
+}
+
+// a result passed on as it is, also through defers and pools
+fn quarter(n int) !int {
+	defer println("  quarter(${n}) done")
+	h := half(n)?
+	pool {
+		return half(h)
+	}
+}
+
+
+fn first_word(s string) ?string {
+	if s.len == 0 {
+		return none
+	}
+	return s.fields()[0]
+}
+
+fn word(s string) ?string {
+	return first_word(s)
+}
+
+fn main() {
+	for n in [8, 6, 3] {
+		q := quarter(n) or {
+			println("error: ${err.msg}")
+			continue
+		}
+		println("quarter ${q}")
+	}
+	println(word("hello world") or { "none" })
+	println(word("") or { "none" })
+}

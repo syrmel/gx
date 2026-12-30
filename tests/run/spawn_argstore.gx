@@ -1,0 +1,14 @@
+// a task stores one argument's data through another: both outlive the task
+// (a rule refused any store through a task's parameter until 2026-11-10)
+fn put(mut out list[string], keep s string) {
+	out.push(s)
+}
+
+fn main() {
+	mut names := list[string]{}
+	word := "item ${names.len + 1}"
+	taskgroup {
+		spawn put(names, word)
+	}
+	println(names.join(","))
+}

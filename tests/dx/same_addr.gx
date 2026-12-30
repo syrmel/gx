@@ -1,0 +1,10 @@
+// dx: a pointer only returned isn't kept: a local's address may be given
+struct N { n int }
+fn same(p &N) &N {
+	return p
+}
+fn main() {
+	x := N{n: 4}
+	println("${same(&x).n}")
+}
+// out: 4

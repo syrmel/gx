@@ -1,0 +1,33 @@
+// sleep: wait for the sum of the durations given (GNU coreutils' sleep).
+//   sleep NUMBER[SUFFIX]...
+// NUMBER as C's strtod reads it (decimals, exponents, hex, inf); SUFFIX s
+// (the default), m, h or d.
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+fn main() int {
+	p := flag.parse([]flag.Opt{}, os.args()) or { return common.usage(err.msg) }
+	if os.args().len == 1 { // as GNU's: `sleep --` is no error, a sleep of nothing
+		return common.usage("missing operand")
+	}
+	mut total := 0.0
+	mut bad := false
+	for a in p.args {
+		s := common.duration(a) or {
+			common.warn("invalid time interval ${common.q(a)}")
+			bad = true
+			continue
+		}
+		total += s
+	}
+	if bad {
+		return common.usage("")
+	}
+	for total > 0 { // in steps a millisecond count holds, for inf and very long waits
+		step := if total > 1e9 { 1e9 } else { total }
+		sleep(i64(step * 1000 + 0.5)) or { break } // main isn't a task: never cancelled
+		total -= step
+	}
+	return 0
+}

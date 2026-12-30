@@ -1,0 +1,632 @@
+#!/bin/sh
+# gx: build and run G programs, and the tools around them.
+# usage: gx [build] [-g|-q] [-static|-san] [-o out] prog.gx
+#                                               build (default out: prog; optimized)
+#        gx run [-g|-O] [-m] [-san] prog.gx [arg...]
+#                                               build into the cache and run it
+#        gx test [-v] [-r TEXT] [-t SECONDS] [-san] [FILE|DIR...]
+#                                               run the tests (test "name" { }) in
+#                                               FILEs and in .gx files under DIRs (.)
+#        gx fmt [-l | -d] FILE...            format files in place (gxc -f)
+#        gx fix [-u] prog.gx...              write in the marks gxc asks
+#                                               for (mut, into, keep), until it asks
+#                                               for none; -u also drops those it says
+#                                               aren't needed
+#        gx vet FILE|DIR...                  style findings (gxc -v), exit 1 if any
+#        gx check prog.gx...                 compile without output: gxc's errors, and
+#                                               the status (1 if any file fails)
+#        gx allocs prog.gx                   where each function allocates in its
+#                                               caller's arena (gxc -a)
+#        gx cboundary prog.gx                every crossing into C, the program's
+#                                               and its modules' (gxc -u)
+#        gx explain CODE                     what an error or warning (the [E1042]
+#                                               at the end of its line) means
+#        gx version                          G's version (gxc -V)
+#        gx lsp                              the language server (LSP on stdin/stdout)
+#        gx bind [-l LIB] [CFLAG...] HEADER NAME...
+#                                               declarations for C names, read by clang
+#        gx bind --check FILE [-l LIB] [CFLAG...]
+#                                               FILE's fn C. declarations against
+#                                               the headers it includes
+#   -g   a debug build: cc -O0 -g, with nowait's backstop (GXR_CHECK_NOWAIT)
+#   -q   build: the fastest compile, as run does by default
+#   -static  build: a statically linked binary (cc -static; stripped unless
+#        -g), e.g. for a distroless container. With glibc, user, group and
+#        host name lookups (lib/os.gx, lib/net.gx) need glibc's shared
+#        libraries at run time; build with musl (CC=musl-gcc, or in Alpine)
+#        for programs that use them
+#   -san build, run, test: AddressSanitizer and UBSan (-fsanitize=address,
+#        undefined, the first report ends the program); needs gcc or clang
+#        (CC, else cc, else clang: the first that builds with them), not
+#        tcc, and not with -static (nor -static in CC, CFLAGS or LDLIBS)
+#   -O   run: an optimized build (the default for run is the fastest compile:
+#        tcc when it is installed and the program has no threads, else -g)
+#   -m   run: report memory at exit on stderr (GX_STATS=1): the peak the
+#        arenas and owners held, what they hold at exit, and peak RSS
+#   test: each test runs in a process of its own (a panic fails only it);
+#        exit 1 if any failed. -v also shows passing tests and their output;
+#        -r TEXT runs only the tests whose names contain TEXT; -t SECONDS
+#        fails a test that runs longer (default 60; 0: no limit)
+#   fmt -l  only list the files whose formatting differs (exit 1 if any)
+#   fmt -d  only show the differences (exit 1 if any)
+#   bind: NAME may end in * (a prefix), e.g.
+#        gx bind '<time.h>' tm gmtime strftime
+#        gx bind -l sqlite3 sqlite3.h 'sqlite3_*' 'SQLITE_*' > sqlite.gx
+# env:   GXC (default: gxc in a checkout (tools/../gxc) or next to this script
+#        (installed: PREFIX/bin), else gxc on PATH)
+#        GXCFLAGS (e.g. -s), CC (default cc, or tcc for a quick run),
+#        CFLAGS (default: strict flags for the mode), LDLIBS (extra libraries)
+#        GX_CACHE (default $XDG_CACHE_HOME/gx or ~/.cache/gx)
+#        GX_LSP_BIN, GX_BIND_BIN (where lsp and bind keep their binaries,
+#        default in the cache; they are G programs, tools/lsp.gx and bind.gx
+#        in a checkout, PREFIX/share/gx/tools when installed, built on
+#        first use)
+# Libraries named by #link in the program are added automatically. Builds are
+# cached by a hash of the generated C, compiler, flags and libraries, so an
+# unchanged program is not compiled again; the newest 64 are kept.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+gxc=${GXC:-}
+if [ -z "$gxc" ]; then
+	if [ -x "$here/../gxc" ]; then gxc=$here/../gxc; elif [ -x "$here/gxc" ]; then gxc=$here/gxc; else gxc=gxc; fi
+fi
+# the G programs behind lsp and bind: a checkout's tools/, or installed
+if [ -f "$here/lsp.gx" ]; then tools=$here; else tools=$here/../share/gx/tools; fi
+cache=${GX_CACHE:-${XDG_CACHE_HOME:-${HOME:-${TMPDIR:-/tmp}}/.cache}/gx}
+# the usage is the header comment, kept once: usage() is its synopsis (to
+# "#   -g") on stderr, exit 2; help is all of it on stdout, exit 0
+usage() {
+	sed -n '3,/^#   -g /{/^#   -g /!s/^# \{0,1\}//p;}' "$0" >&2
+	exit 2
+}
+help() {
+	sed -n '2,/^set -eu/{/^set -eu/!s/^# \{0,1\}//p;}' "$0"
+	exit 0
+}
+
+# gx fix: gxc's notes "'x' isn't mut|into|keep" and "interface method 'm'
+# doesn't allow ... its receiver" (and with -u its
+# warnings "mut|into|keep isn't needed on 'x'") name a declaration by line
+# and column; each round writes one mark per declaration there, in the
+# files the notes name under this directory, and compiles again: a mark
+# needed by a caller of what was just marked shows up in the next round.
+# Stops when gxc asks for nothing (exit 0), or when it asks for what was
+# already written or 64 rounds have passed (exit 1, with gxc's errors).
+fix() {
+	prune=0
+	[ "${1:-}" = -u ] && { prune=1; shift; }
+	[ $# -gt 0 ] || usage
+	work=$(mktemp -d) || exit 1
+	t=${TMPDIR:-/tmp} # macOS ends it in /
+	case $work in /tmp/*|"${t%/}"/*) ;; *) echo "gx fix: odd mktemp dir $work" >&2; exit 1 ;; esac
+	trap 'rm -rf "$work"' EXIT
+	here_dir=$(pwd)
+	round=0 total=0
+	: > "$work/done"
+	while [ $round -lt 64 ]; do
+		round=$((round + 1))
+		: > "$work/diag"
+		for p in "$@"; do
+			"$gxc" "$p" > /dev/null 2>> "$work/diag" || true
+		done
+		# file<TAB>line<TAB>col<TAB>name<TAB>op: op add-mut add-into add-keep drop-mut drop-into into-mut drop-keep
+	# recv-mut recv-into (an interface method's receiver)
+		# drop-const (const types are gone: gxc's error names where)
+		sed -nE "s/^(.*):([0-9]*):([0-9]*): note: '([^']*)' isn't (mut|into|keep)[ ,:].*/\1	\2	\3	\4	add-\5/p
+			s/^(.*):([0-9]*):([0-9]*): note: interface method '([^']*)' doesn't allow [a-z ]* its receiver: declare it .fn \(([a-z]*)\) .*/\1	\2	\3	\4	recv-\5/p
+			s/^(.*):([0-9]*):([0-9]*): error: 'const' is gone from types.*/\1	\2	\3	const	drop-const/p
+			s/^(.*):([0-9]*):([0-9]*): error: mut on '([^']*)' \([^)]*\): it is copied.*/\1	\2	\3	\4	drop-mut/p" \
+			"$work/diag" > "$work/edits"
+		if [ $prune = 1 ]; then
+			sed -nE "s/^(.*):([0-9]*):([0-9]*): warning: into isn't needed on '([^']*)'.*so mut is enough.*/\1	\2	\3	\4	into-mut/p
+				s/^(.*):([0-9]*):([0-9]*): warning: (mut|into|keep) isn't needed on '([^']*)'.*/\1	\2	\3	\5	drop-\4/p" \
+				"$work/diag" | awk -F '\t' '!($1 FS $2 FS $3 FS $4 in seen) { seen[$1 FS $2 FS $3 FS $4]; print }' >> "$work/edits"
+		fi
+		# one edit per declaration a round, in files under this directory
+		awk -F '\t' -v root="$here_dir/" '!(($1 FS $2 FS $3) in seen) { seen[$1 FS $2 FS $3]
+			f = $1; if (substr(f, 1, 1) != "/") f = root f
+			if (index(f, root) == 1) print } ' "$work/edits" | sort -t '	' -k1,1 -k2,2n -k3,3nr > "$work/todo"
+		if [ ! -s "$work/todo" ]; then
+			if grep -q ': error: ' "$work/diag"; then
+				grep -m 20 ': error: \|: note: ' "$work/diag" >&2
+				echo "gx fix: $total marks written; these errors aren't missing marks" >&2
+				exit 1
+			fi
+			echo "gx fix: $total marks written ($round rounds)"
+			exit 0
+		fi
+		if grep -qxF -f "$work/todo" "$work/done"; then
+			grep -m 20 ': error: \|: note: ' "$work/diag" >&2
+			echo "gx fix: asked again for what was written; stopping" >&2
+			exit 1
+		fi
+		cat "$work/todo" >> "$work/done"
+		cut -f1 "$work/todo" | uniq > "$work/files"
+		while read -r f; do
+			awk -F '\t' -v f="$f" '$1 == f' "$work/todo" > "$work/one"
+			awk -F '\t' -v edits="$work/one" '
+				BEGIN { while ((getline e < edits) > 0) { split(e, a, "\t"); n++; L[n] = a[2]; C[n] = a[3]; N[n] = a[4]; O[n] = a[5] } }
+				{ line = $0
+				  for (i = 1; i <= n; i++) if (L[i] == FNR) { # (sorted by column, last first: earlier ones stay put)
+					c = C[i]; pre = substr(line, 1, c - 1); post = substr(line, c)
+					if (O[i] == "drop-mut" && substr(post, 1, 4) == "mut " && substr(post, 5, length(N[i])) == N[i]) {
+						line = pre substr(post, 5) # a local: the warning names its let, at mut
+						printf "gx fix: %s:%d: %s %s\n", FILENAME, FNR, O[i], N[i] > "/dev/stderr"
+						continue
+					}
+					if (O[i] ~ /^recv-/) { # at the fn of an interface method: fn (mut) name
+					if (substr(post, 1, 3) != "fn ") { print "gx fix: " FILENAME ":" FNR ":" c ": no \x27fn\x27 here" > "/dev/stderr"; bad = 1; continue }
+					line = pre "fn (" substr(O[i], 6) ") " substr(post, 4)
+					printf "gx fix: %s:%d: %s %s\n", FILENAME, FNR, O[i], N[i] > "/dev/stderr"
+					continue
+				}
+				if (substr(post, 1, length(N[i])) != N[i]) { print "gx fix: " FILENAME ":" FNR ":" c ": not \x27" N[i] "\x27 here" > "/dev/stderr"; bad = 1; continue }
+					m = ""; k = ""
+					if (pre ~ /(^|[ \t(,])(mut|into) $/) { m = pre; sub(/(mut|into) $/, "", pre); m = substr(m, length(pre) + 1) }
+					if (pre ~ /(^|[ \t(,])keep $/) { k = "keep "; sub(/keep $/, "", pre) }
+					if (O[i] == "add-mut" && m == "") m = "mut "
+					else if (O[i] == "add-into") m = "into "
+					else if (O[i] == "add-keep") k = "keep "
+					else if (O[i] == "drop-mut" || O[i] == "drop-into") m = ""
+					else if (O[i] == "into-mut") m = "mut "
+					else if (O[i] == "drop-keep") k = ""
+					else if (O[i] == "drop-const") { post = substr(post, 6); sub(/^[ \t]+/, "", post) }
+					line = pre k m post
+					printf "gx fix: %s:%d: %s %s\n", FILENAME, FNR, O[i], N[i] > "/dev/stderr"
+				  }
+				  print line }
+				END { exit bad }' "$f" > "$work/new" || { echo "gx fix: $f: stopped (nothing written)" >&2; exit 1; }
+			cat "$work/new" > "$f"
+			total=$((total + $(wc -l < "$work/one")))
+		done < "$work/files"
+	done
+	echo "gx fix: still asking after $round rounds" >&2
+	exit 1
+}
+
+fmt() {
+	mode=w
+	case ${1:-} in
+	-l) mode=l; shift ;;
+	-d) mode=d; shift ;;
+	esac
+	[ $# -gt 0 ] || usage
+	tmp=$(mktemp)
+	trap 'rm -f "$tmp"' EXIT
+	st=0
+	for f in "$@"; do
+		"$gxc" -f "$f" > "$tmp" || { st=2; continue; }
+		cmp -s "$f" "$tmp" && continue
+		case $mode in
+		w) cat "$tmp" > "$f" ;;
+		l) echo "$f"; st=1 ;;
+		d) diff -u "$f" "$tmp" | sed "1s|$tmp|$f (formatted)|" || true; st=1 ;;
+		esac
+	done
+	exit $st
+}
+
+# vet FILE|DIR...: gxc -v on the files, and on the .gx files under the
+# directories (not dotfiles); 1 if there were findings, 2 if a file didn't parse
+vet() {
+	[ $# -gt 0 ] || usage
+	list=$(mktemp)
+	trap 'rm -f "$list"' EXIT
+	for a in "$@"; do
+		if [ -d "$a" ]; then find "$a" -name '*.gx' -not -name '.*' | sort; else echo "$a"; fi
+	done > "$list"
+	st=0
+	while IFS= read -r f; do
+		rc=0
+		"$gxc" -v "$f" || rc=$?
+		[ "$rc" -le "$st" ] || st=$rc
+	done < "$list"
+	exit "$st"
+}
+
+# limited SECONDS CMD...: CMD, killed after SECONDS (0: never); status 124
+# when it was (a test that hangs fails, and the run goes on)
+limited() {
+	secs=$1
+	shift
+	if [ "$secs" = 0 ]; then
+		"$@"
+		return
+	fi
+	rm -f "$work/killed"
+	"$@" &
+	lp=$!
+	sh -c 'sleep "$1" && : > "$2" && kill -KILL "$3"' limited "$secs" "$work/killed" "$lp" > /dev/null 2>&1 &
+	lw=$!
+	lst=0
+	wait "$lp" || lst=$?
+	kill "$lw" 2> /dev/null
+	wait "$lw" 2> /dev/null # or bash (macOS's sh) reports it as "Terminated"
+	[ ! -e "$work/killed" ] || return 124
+	return $lst
+}
+
+# test [-v] [-r TEXT] [-t SECONDS] [FILE|DIR...]: build each file's tests with
+# gxc -T (a program that lists its tests, or runs test N), then run every
+# test alone, for at most SECONDS each
+gtest() {
+	verbose=0
+	only=
+	limit=60
+	san=
+	for a; do # -san (or --san): a long option getopts can't take
+		shift
+		case $a in -san | --san) san=-san ;; *) set -- "$@" "$a" ;; esac
+	done
+	while getopts vr:t: opt; do
+		case $opt in
+		v) verbose=1 ;;
+		r) only=$OPTARG ;;
+		t) limit=$OPTARG ;;
+		*) usage ;;
+		esac
+	done
+	case $limit in '' | *[!0-9]*) echo "gx test: -t takes whole seconds, not $limit" >&2; exit 2 ;; esac
+	shift $((OPTIND - 1))
+	[ $# -gt 0 ] || set -- .
+	work=$(mktemp -d)
+	trap 'rm -rf "$work"' EXIT
+	for a in "$@"; do
+		if [ -d "$a" ]; then find "$a" -name '*.gx' -type f | sort; else echo "$a"; fi
+	done > "$work/files"
+	passed=0
+	failed=0
+	files=0
+	while read -r f; do
+		grep -q '^test "' "$f" 2>/dev/null || continue
+		files=$((files + 1))
+		if ! GXCFLAGS="${GXCFLAGS:-} -T" sh "$here/gx" -q $san -o "$work/t" "$f" > "$work/out" 2>&1 < /dev/null; then
+			echo "FAIL  $f: doesn't build"
+			sed 's/^/      /' "$work/out"
+			failed=$((failed + 1))
+			continue
+		fi
+		"$work/t" > "$work/list" < /dev/null
+		n=0
+		bad=0
+		while IFS='	' read -r num name; do
+			name=${name#test \"}
+			name=${name%\"}
+			case $name in *"$only"*) ;; *) continue ;; esac
+			n=$((n + 1))
+			tst=0
+			limited "$limit" "$work/t" "$num" > "$work/out" 2>&1 < /dev/null || tst=$?
+			if [ $tst = 0 ]; then
+				passed=$((passed + 1))
+				if [ $verbose = 1 ]; then
+					echo "ok    $f: $name"
+					sed 's/^/      /' "$work/out"
+				fi
+			else
+				failed=$((failed + 1))
+				bad=$((bad + 1))
+				if [ $tst = 124 ] && [ -e "$work/killed" ]; then
+					echo "FAIL  $f: $name (time limit: ${limit} s)"
+				else
+					echo "FAIL  $f: $name"
+				fi
+				sed 's/^/      /' "$work/out"
+			fi
+		done < "$work/list"
+		if [ $bad = 0 ] && [ $verbose = 0 ] && [ $n -gt 0 ]; then
+			if [ $n = 1 ]; then echo "ok    $f (1 test)"; else echo "ok    $f ($n tests)"; fi
+		fi
+	done < "$work/files"
+	if [ $files = 0 ]; then
+		echo "gx test: no tests in $*"
+		exit 0
+	fi
+	echo "gx test: $passed passed, $failed failed"
+	[ $failed = 0 ]
+	exit
+}
+
+# bind --check FILE [-l LIB] [CFLAG...]: FILE's fn C. declarations against
+# what gx bind reads from the headers FILE includes (the C compiler takes
+# whatever FILE says). Compared: the parameters' and the result's types,
+# names left out, ?&T taken as &T (where C accepts NULL, a declaration may
+# say so), usize as u64, and &void (C's void *) alike any pointer.
+# Functions defined in FILE's own C blocks are skipped; names its headers
+# don't declare as functions (macros, or headers only another module
+# includes) are listed as unchecked. Exit 1 when one differs.
+bindcheck() {
+	[ $# -ge 1 ] || usage
+	file=$1
+	shift
+	[ -r "$file" ] || { echo "gx bind --check: cannot read $file" >&2; exit 2; }
+	work=$(mktemp -d)
+	trap 'rm -rf "$work"' EXIT
+	# the headers, as one: bind takes one header
+	sed -n 's/^#include[ \t]*\([<"].*[>"]\)[ \t]*$/#include \1/p' "$file" > "$work/all.h"
+	# names declared in FILE's C blocks (static T NAME( ...): FILE's own
+	awk '/^C \{/ { c = 1; next } c && /^}/ { c = 0 } c' "$file" |
+		grep -o '[A-Za-z_][A-Za-z0-9_]*[ \t]*(' | sed 's/[ \t]*($//' | sort -u > "$work/own"
+	# FILE's declarations: NAME<TAB>the declaration
+	sed -n 's/^fn C\.\([A-Za-z_][A-Za-z0-9_]*\)(\(.*\)$/\1	&/p' "$file" | sort > "$work/decls"
+	cut -f1 "$work/decls" | sort -u | comm -23 - "$work/own" > "$work/names"
+	if [ ! -s "$work/names" ]; then
+		echo "gx bind --check: $file: no fn C. declarations of headers' functions"
+		exit 0
+	fi
+	# bind each name alone: one it can't find mustn't stop the others
+	: > "$work/bound"
+	: > "$work/unchecked"
+	while read -r n; do
+		if tool_out=$("$here/gx" bind "$@" "$work/all.h" "$n" 2> /dev/null) &&
+			echo "$tool_out" | grep -q "^fn C\.$n("; then
+			echo "$tool_out" | sed -n "s/^fn C\.$n(/$n\t&/p" >> "$work/bound"
+		else
+			echo "$n" >> "$work/unchecked"
+		fi
+	done < "$work/names"
+	# a declaration's shape: (types) result, names out, ?& as &, spaces squeezed
+	shape() {
+		sed 's/^[^	]*	//; s/^fn C\.[A-Za-z_0-9]*//; s/[ \t]*\/\/.*$//' | awk '{
+			s = $0
+			i = index(s, "("); j = 0; depth = 0
+			for (k = i; k <= length(s); k++) {
+				c = substr(s, k, 1)
+				if (c == "(") depth++
+				if (c == ")") { depth--; if (depth == 0) { j = k; break } }
+			}
+			params = substr(s, i + 1, j - i - 1); res = substr(s, j + 1)
+			n = split(params, p, ",")
+			out = ""
+			for (k = 1; k <= n; k++) {
+				t = p[k]; gsub(/^[ \t]+|[ \t]+$/, "", t)
+				if (t == "...") { out = out (out == "" ? "" : ", ") "..."; continue }
+				if (t ~ /^(mut |keep |into )*[A-Za-z_][A-Za-z0-9_]* /) sub(/^(mut |keep |into )*[A-Za-z_][A-Za-z0-9_]* /, "", t)
+				out = out (out == "" ? "" : ", ") t
+			}
+			gsub(/^[ \t]+|[ \t]+$/, "", res)
+			s = "(" out ") " res
+			gsub(/\?&/, "\\&", s)
+			gsub(/usize/, "u64", s) # size_t: usize in G, u64 to bind
+			gsub(/isize/, "i64", s)
+			print s
+		}'
+	}
+	# two shapes alike type by type; &void (C's void *) is alike any pointer,
+	# as C converts it to and from any object pointer
+	same_shape() {
+		awk -v a="$1" -v b="$2" 'function split2(s, t,   i, j, n, r) {
+				i = index(s, "("); j = index(s, ")")
+				n = split(substr(s, i + 1, j - i - 1), t, ", ")
+				r = substr(s, j + 2); t[n + 1] = r; return n + 1
+			}
+			function alike(x, y) {
+				return x == y || (x == "&void" && y ~ /^&/) || (y == "&void" && x ~ /^&/)
+			}
+			BEGIN {
+				n = split2(a, p); m = split2(b, q)
+				if (n != m) exit 1
+				for (k = 1; k <= n; k++) if (!alike(p[k], q[k])) exit 1
+				exit 0
+			}'
+	}
+	bad=0
+	while IFS="$(printf '\t')" read -r n d; do
+		b=$(grep "^$n	" "$work/bound" | head -n 1)
+		[ -n "$b" ] || continue # FILE's own, or unchecked
+		mine=$(printf '%s\t%s\n' "$n" "$d" | shape)
+		theirs=$(printf '%s\n' "$b" | shape)
+		if ! same_shape "$mine" "$theirs"; then
+			line=$(grep -n "^fn C\.$n(" "$file" | head -n 1 | cut -d: -f1)
+			echo "$file:$line: C.$n: declared $mine, the header says $theirs"
+			bad=1
+		fi
+	done < "$work/decls"
+	checked=$(wc -l < "$work/bound" | tr -d ' ')
+	if [ -s "$work/unchecked" ]; then
+		echo "gx bind --check: not checked (not a function in the headers $file includes: a macro, or a header another module includes): $(tr '\n' ' ' < "$work/unchecked")"
+	fi
+	echo "gx bind --check: $file: $checked checked, $([ $bad = 0 ] && echo "all as the headers say" || echo "some differ")"
+	exit $bad
+}
+
+# explain CODE: its entry in docs/ERRORS.md (PREFIX/share/gx/ERRORS.md when installed)
+explain() {
+	[ $# -eq 1 ] || usage
+	code=$(printf '%s' "$1" | tr a-z A-Z)
+	if [ -f "$here/../docs/ERRORS.md" ]; then doc=$here/../docs/ERRORS.md; else doc=$here/../share/gx/ERRORS.md; fi
+	[ -f "$doc" ] || { echo "gx: explain: no ERRORS.md ($doc)" >&2; exit 1; }
+	awk -v code="$code" '
+		/^### / { on = ($2 == code); if (on) found = 1 }
+		/^## / { on = 0 }
+		on { print }
+		END { exit !found }' "$doc" || { echo "gx: explain: no such code: $1" >&2; exit 1; }
+	exit 0
+}
+
+# tool NAME BIN ARG...: run the G program NAME.gx from $tools, building it
+# into BIN when it is missing or older than its sources
+tool() {
+	name=$1
+	bin=$2
+	shift 2
+	if [ ! -x "$bin" ] || [ "$tools/$name.gx" -nt "$bin" ] || [ "$tools/../lib/json.gx" -nt "$bin" ] ||
+		{ [ -x "$gxc" ] && [ "$gxc" -nt "$bin" ]; }; then
+		mkdir -p "$(dirname "$bin")"
+		GXC=$gxc sh "$here/gx" -o "$bin" "$tools/$name.gx" >&2
+	fi
+	export GXC="$gxc"
+	exec "$bin" "$@"
+}
+
+cmd=build
+case ${1:-} in
+build) shift ;;
+help|-h|--help) help ;;
+run) cmd=run; shift ;;
+fmt) shift; fmt "$@" ;;
+fix) shift; fix "$@" ;;
+vet) shift; vet "$@" ;;
+check) shift; [ $# -gt 0 ] || usage
+	st=0
+	for f; do "$gxc" "$f" > /dev/null || st=1; done
+	exit $st ;;
+allocs) shift; [ $# -eq 1 ] || usage; exec "$gxc" -a "$1" ;;
+cboundary) shift; [ $# -eq 1 ] || usage; exec "$gxc" -u "$1" ;;
+explain) shift; explain "$@" ;;
+version) exec "$gxc" -V ;;
+test) shift; gtest "$@" ;;
+lsp) shift; tool lsp "${GX_LSP_BIN:-$cache/tools/lsp}" "$@" ;;
+bind)
+	shift
+	if [ "${1:-}" = --check ]; then
+		shift
+		bindcheck "$@"
+	fi
+	tool bind "${GX_BIND_BIN:-$cache/tools/bind}" "$@" ;;
+esac
+out=
+mode=
+static=0
+san=0
+# -static, -san: long options getopts can't take (run: only before the
+# file, what follows it is the program's)
+seen=0
+for a; do
+	shift
+	if [ $seen = 0 ] && [ "$a" = -static ] && [ $cmd = build ]; then
+		static=1
+	elif [ $seen = 0 ] && [ "$a" = -san ]; then
+		san=1
+	else
+		case $a in *.gx) seen=1 ;; esac
+		set -- "$@" "$a"
+	fi
+done
+[ $static = 0 ] || [ $san = 0 ] || { echo "gx: -san and -static don't go together (ASan has no static runtime)" >&2; exit 2; }
+if [ $san = 1 ]; then # -static in the environment is the same clash, found late by cc
+	for w in ${CC:-} ${CFLAGS:-} ${LDLIBS:-}; do
+		case $w in -static | -static-pie)
+			echo "gx: -san and $w (in CC, CFLAGS or LDLIBS) don't go together (ASan has no static runtime)" >&2
+			exit 2 ;;
+		esac
+	done
+fi
+while getopts o:gqOm opt; do
+	case $opt in
+	o) [ $cmd = build ] || usage; out=$OPTARG ;;
+	m) [ $cmd = run ] || usage; export GX_STATS=1 ;;
+	g) mode=debug ;;
+	q) mode=quick ;;
+	O) mode=opt ;;
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+[ $# -ge 1 ] || usage
+[ $cmd = run ] || [ $# -eq 1 ] || usage
+src=$1
+shift
+case $src in
+*.gx) ;;
+*) echo "gx: $src: expected a .gx file" >&2; exit 2 ;;
+esac
+if [ -z "$mode" ]; then
+	if [ $cmd = run ]; then mode=quick; else mode=opt; fi
+fi
+[ -n "$out" ] || out=${src%.gx}
+
+mkdir -p "$cache"
+tmp=$(mktemp "$cache/.gx.XXXXXX")
+trap 'rm -rf "$tmp" "$tmp.c" "$tmp.c2" "$tmp.d" "$tmp.ld"' EXIT
+# shellcheck disable=SC2086
+"$gxc" ${GXCFLAGS:-} "$src" > "$tmp.c"
+# line 1 names the libraries to link: /* gx-link: -lNAME ... */
+head -n 1 "$tmp.c" | grep -q '^/\* gx-link:.* \*/$' ||
+	{ echo "gx: $gxc: no gx-link line (an older gxc?)" >&2; exit 1; }
+libs=$(sed -n '1s|^/\* gx-link:\(.*\) \*/$|\1|p' "$tmp.c")
+# the #line of a file named relative to here names it from here, so that the C
+# compiler's errors (tcc resolves a name against the C file's directory, the
+# cache) and gdb find it
+cwd=$(pwd | sed 's/[\\&|]/\\&/g')
+sed "s|^\(#line [0-9]* \"\)\([^/]\)|\1$cwd/\2|" "$tmp.c" > "$tmp.c2" && mv "$tmp.c2" "$tmp.c"
+
+cc=${CC:-}
+sanflags="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+if [ $san = 1 ]; then # the first compiler that builds and runs with the sanitizers
+	case $(basename "${cc:-cc}") in
+	tcc*) echo "gx: -san needs gcc or clang: tcc has no sanitizers (CC=$cc)" >&2; exit 2 ;;
+	esac
+	found=
+	for c in ${cc:-cc clang}; do
+		command -v "$c" >/dev/null 2>&1 || continue
+		echo 'int main(void) { return 0; }' > "$tmp.san.c"
+		if $c $sanflags -o "$tmp.san" "$tmp.san.c" 2>/dev/null && "$tmp.san"; then
+			found=$c
+			break
+		fi
+	done
+	rm -f "$tmp.san" "$tmp.san.c"
+	[ -n "$found" ] || { echo "gx: -san: no compiler here builds with $sanflags (${cc:-cc, clang}; gcc needs libasan and libubsan)" >&2; exit 2; }
+	cc=$found
+fi
+if [ -z "$cc" ]; then
+	cc=cc
+	if [ $mode = quick ] && [ $static = 0 ]; then # tcc: no -static with glibc
+		case " $libs " in
+		*" -lpthread "*) ;; # tcc has no _Thread_local
+		*) if command -v tcc >/dev/null 2>&1; then cc=tcc; fi ;;
+		esac
+	fi
+fi
+case $(basename "$cc") in
+tcc*) dflt='-Wall -Werror' ;;
+*) case $mode in
+	opt) dflt='-std=c11 -pedantic -O2 -Wall -Wextra -Werror' ;;
+	debug) dflt='-std=c11 -pedantic -O0 -g -Wall -Wextra -Werror -DGXR_CHECK_NOWAIT' ;; # nowait's backstop
+	*) dflt='-std=c11 -pedantic -O0 -g -Wall -Wextra -Werror' ;;
+	esac ;;
+esac
+cflags=${CFLAGS:-$dflt}
+if [ $san = 1 ]; then
+	cflags="$cflags $sanflags -g"
+fi
+if [ $static = 1 ]; then
+	cflags="$cflags -static"
+	if [ $mode != debug ]; then cflags="$cflags -s"; fi
+fi
+
+hash() {
+	if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-32; else cksum | tr ' ' -; fi
+}
+key=$({ echo "ld-notes $(command -v "$cc" || echo "$cc") $cflags $libs ${LDLIBS:-}"; cat "$tmp.c"; } | hash)
+name=$(basename "$out")
+bin=$cache/$key/$name
+if [ ! -x "$bin" ]; then
+	mkdir "$tmp.d"
+	# shellcheck disable=SC2086
+	if ! $cc $cflags -o "$tmp.d/$name" "$tmp.c" $libs ${LDLIBS:-} 2> "$tmp.ld"; then
+		cat "$tmp.ld" >&2
+		exit 1
+	fi
+	cat "$tmp.ld" >&2
+	# glibc's static binaries still dlopen libnss at run time for what the
+	# linker says it linked (getaddrinfo, getpwuid, ...: not for functions the
+	# program doesn't use); kept with the build, so a cache hit says it too
+	sed -n "s/.*warning: Using '\([A-Za-z0-9_]*\)' in statically linked.*/\1/p" "$tmp.ld" | sort -u | tr '\n' ' ' > "$tmp.d/nss"
+	rm -rf "${cache:?}/$key"
+	mv "$tmp.d" "$cache/$key" 2>/dev/null || rm -rf "$tmp.d" # another gx may have just stored it
+	# keep the newest 64 builds
+	# shellcheck disable=SC2012
+	ls -t "$cache" | grep -v '^tools$' | sed 1,64d | while read -r old; do rm -rf "${cache:?}/$old"; done
+fi
+touch "$bin" "$cache/$key"
+if [ $static = 1 ] && [ -s "$cache/$key/nss" ]; then
+	echo "gx: warning: -static with glibc: $(cat "$cache/$key/nss")needs glibc's shared libraries (libnss) at run time; build with musl (CC=musl-gcc, or in Alpine) for a binary that stands alone" >&2
+fi
+if [ $cmd = run ]; then
+	rm -f "$tmp" "$tmp.c"
+	trap - EXIT
+	exec "$bin" "$@"
+fi
+cp "$bin" "$out.gx$$"
+mv "$out.gx$$" "$out"

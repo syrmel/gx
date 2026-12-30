@@ -1,0 +1,11 @@
+// dx: a value parameter is the callee's copy: it may change it (no mut), the caller never sees
+struct P { x int }
+fn f(p P) int {
+	p.x = 2
+	return p.x
+}
+fn main() {
+	q := P{x: 1}
+	println("${f(q)} ${q.x}")
+}
+// out: 2 1

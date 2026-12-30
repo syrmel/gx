@@ -1,0 +1,13 @@
+// &x of a variable declared inside the taskgroup, or a local pointer in a variable
+fn touch(mut p &int) {
+	*p = 1
+}
+
+fn main() {
+	mut outer := 0
+	taskgroup {
+		spawn touch(&outer) // fine: outer outlives the taskgroup
+		mut inner := 0
+		spawn touch(&inner)
+	}
+}

@@ -1,0 +1,12 @@
+// #taskstack and #maphash: each once, in the main file only; different settings
+// may be given together
+import "lib/setmod.gx"
+#taskstack 1M
+#maphash fast
+#stdout full
+#taskstack 2M
+#maphash sip
+
+fn main() {
+	println("${setmod.helper()}")
+}

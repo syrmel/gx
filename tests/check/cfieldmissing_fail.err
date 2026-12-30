@@ -1,0 +1,1 @@
+tests/check/cfieldmissing_fail.gx:3:9: error: C.tm has no field 'tm_mon' [E1219]

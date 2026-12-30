@@ -1,0 +1,30 @@
+// gxc -P: C keeps the address of a pool's local and hands it back; a task of a group outside the pool may outlive the local, so
+// spawning with it panics
+C {
+	#include <stdint.h>
+	static int64_t *kept;
+	static void stash(int64_t *p) { kept = p; }
+	static int64_t *take(void) { return kept; }
+}
+fn C.stash(p &i64)
+fn C.take() &i64
+
+fn inc(mut n &i64) {
+	*n += 1
+}
+
+fn show(n &i64) {
+	println("${*n}")
+}
+
+fn main() {
+	taskgroup {
+		pool {
+			mut x := i64(3)
+			inc(&x)
+			C.stash(&x)
+			spawn show(C.take())
+		}
+	}
+	println("not caught: a local given to a task")
+}

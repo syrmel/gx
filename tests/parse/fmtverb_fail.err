@@ -1,0 +1,1 @@
+tests/parse/fmtverb_fail.gx:2:16: error: bad format spec (expected [-][0][width][.prec][verb], verb one of d x X o b f e) [E0028]

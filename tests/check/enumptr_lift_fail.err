@@ -1,0 +1,1 @@
+tests/check/enumptr_lift_fail.gx:15:18: error: lift can't copy a pointer (&Shape); allocate it outside the pool [E1181]

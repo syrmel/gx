@@ -1,0 +1,16 @@
+fn main() {
+	mut b := list[u8]{}
+	for c in "hey" {
+		b.push(c - 32)
+	}
+	b.push('!')
+	println(string(b) + string([]u8{}) + "|")
+	println(["a", "b", "c"].join(", ") + "|" + []string{}.join("-") + "|" + ["x"].join("-"))
+	for s in ["1.5", "-2e3", " 1", "1x", "", "1e999", "1e-999"] {
+		v := s.parse_float() or {
+			println("err ${err.msg}")
+			continue
+		}
+		println("${v}")
+	}
+}

@@ -1,0 +1,26 @@
+// c20: the result of a call is not memory made here unless the function says so: it may be an argument
+// expect: refused E2011
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+fn idf(p &F) &F {
+	return p
+}
+
+fn setl(into p &F) {
+	p.l = &Leaf{x: 1}
+}
+
+fn main() {
+	mut outer := &F{l: none, x: 0}
+	pool {
+		mut x := idf(outer)
+		setl(x)
+	}
+}

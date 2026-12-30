@@ -1,0 +1,32 @@
+struct P { x int }
+
+fn bad_sig(p Missing) int { return 1 }
+
+const BROKEN = 1 / 0
+
+fn f() int {
+	a := undefined_thing + 1   // error; a is poisoned
+	b := a * 2                 // silent: uses a
+	c := "s" + 1               // error
+	println("${b} ${c}")       // silent
+	mut n := 0
+	n = "str"                  // error
+	for i in 0..3 {
+		n += i
+		m := i.nope            // error inside a loop body
+	}
+	x := bad_sig(P{x: 1})      // silent: bad_sig failed
+	y := BROKEN + 1            // silent
+	return n
+}
+
+fn g() {
+	q := P{x: 1, y: 2}         // error
+	println(q.x)               // silent? no: q is poisoned
+}
+
+fn h() int {
+	if true {
+		return 1
+	}
+}

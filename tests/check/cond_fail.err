@@ -1,0 +1,1 @@
+tests/check/cond_fail.gx:3:5: error: condition must be bool, got int [E1263]

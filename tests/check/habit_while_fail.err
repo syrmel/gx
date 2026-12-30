@@ -1,0 +1,1 @@
+tests/check/habit_while_fail.gx:3:2: error: expression statement must be a call (G has one loop keyword: for cond { }, or for { } to run until break) [E0038]

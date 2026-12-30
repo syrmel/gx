@@ -1,0 +1,1 @@
+tests/check/list_borrow_for_fail.gx:5:8: error: 'l' may change here while the loop at line 4 reads it in place (sentence 4: while you change something, nothing else touches it): collect the changes, make them after the loop [E2009]

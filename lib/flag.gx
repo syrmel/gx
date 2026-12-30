@@ -1,0 +1,255 @@
+// flag: command-line options by GNU getopt_long's rules.
+//   import "lib/flag.gx"
+//   specs := [flag.Opt{short: 'n', long: "lines", arg: flag.REQUIRED}, ...]
+//   p := flag.parse(specs, os.args()) or { ... }   // err: "invalid option -- 'z'"
+//   for o in p.opts { match o.name { "lines" { ... } } }
+//   for f in p.args { ... }
+// Options and operands may be mixed; "--" ends the options; "-" is an
+// operand. parse_posix stops at the first operand instead (getopt's "+":
+// for env and timeout, whose operands are a command and its options). Short options cluster (-nb, -n5, -n 5); long ones take
+// --name=value or --name value, and may be abbreviated to a unique prefix.
+// An option's name is its long name, or its letter if it has none.
+
+import "os.gx"
+
+pub const NONE = 0     // no argument
+pub const REQUIRED = 1 // an argument, attached or the next word
+pub const OPTIONAL = 2 // an argument only when attached (-xVAL, --x=VAL)
+
+pub struct Opt {
+	short u8    // 0: long only
+	long string // "": short only
+	arg int
+}
+
+pub struct Found {
+	name string
+	value string
+	has_value bool
+}
+
+pub struct Parsed {
+	opts []Found
+	args []string
+}
+
+fn name_of(o Opt) string {
+	return if o.long != "" { o.long } else { string(o.short) }
+}
+
+// argv[1..] split into options and operands, in order
+pub fn parse(specs []Opt, argv []string) !Parsed {
+	return parse_mode(specs, argv, false)
+}
+
+// the same, but the first operand ends the options: it and all after it
+// are operands
+pub fn parse_posix(specs []Opt, argv []string) !Parsed {
+	return parse_mode(specs, argv, true)
+}
+
+fn parse_mode(specs []Opt, argv []string, stop bool) !Parsed {
+	mut opts := list[Found]{}
+	mut operands := list[string]{}
+	mut i := 1
+	for i < argv.len {
+		a := argv[i]
+		i++
+		if a == "--" {
+			for i < argv.len {
+				operands.push(argv[i])
+				i++
+			}
+			break
+		}
+		if a.starts_with("--") {
+			body := a[2..]
+			eq := body.index("=")
+			name := body[..(eq or { body.len })]
+			o := long_opt(specs, name)?
+			if e := eq {
+				if o.arg == NONE {
+					return error(ErrorKind.Invalid, "option '--${o.long}' doesn't allow an argument")
+				}
+				opts.push(Found{name: o.long, value: body[e + 1..], has_value: true})
+			} else if o.arg == REQUIRED {
+				if i >= argv.len {
+					return error(ErrorKind.Invalid, "option '--${o.long}' requires an argument")
+				}
+				opts.push(Found{name: o.long, value: argv[i], has_value: true})
+				i++
+			} else {
+				opts.push(Found{name: o.long, value: "", has_value: false})
+			}
+			continue
+		}
+		if a.len < 2 || a[0] != '-' {
+			operands.push(a)
+			if stop {
+				for i < argv.len {
+					operands.push(argv[i])
+					i++
+				}
+				break
+			}
+			continue
+		}
+		mut j := 1
+		for j < a.len {
+			c := a[j]
+			j++
+			o := short_opt(specs, c) or { return error(ErrorKind.Invalid, "invalid option -- '${string(c)}'") }
+			if o.arg == NONE {
+				opts.push(Found{name: name_of(o), value: "", has_value: false})
+				continue
+			}
+			if j < a.len {
+				opts.push(Found{name: name_of(o), value: a[j..], has_value: true})
+			} else if o.arg == REQUIRED {
+				if i >= argv.len {
+					return error(ErrorKind.Invalid, "option requires an argument -- '${string(c)}'")
+				}
+				opts.push(Found{name: name_of(o), value: argv[i], has_value: true})
+				i++
+			} else {
+				opts.push(Found{name: name_of(o), value: "", has_value: false})
+			}
+			break
+		}
+	}
+	return Parsed{opts: opts.clone(), args: operands.clone()}
+}
+
+fn short_opt(specs []Opt, c u8) ?Opt {
+	for o in specs {
+		if o.short == c && c != 0 {
+			return o
+		}
+	}
+	return none
+}
+
+fn long_opt(specs []Opt, name string) !Opt {
+	mut found := list[Opt]{}
+	for o in specs {
+		if o.long == name && name != "" {
+			return o
+		}
+		if o.long != "" && o.long.starts_with(name) {
+			found.push(o)
+		}
+	}
+	if found.len == 1 {
+		return found[0]
+	}
+	if found.len == 0 {
+		return error(ErrorKind.Invalid, "unrecognized option '--${name}'")
+	}
+	mut msg := "option '--${name}' is ambiguous; possibilities:"
+	for o in found {
+		msg = msg + " '--${o.long}'"
+	}
+	return error(ErrorKind.Invalid, msg)
+}
+
+// A count with GNU's multiplier suffixes: b 512; K k M m G T P E 1024^n,
+// also written KiB...; KB MB... 1000^n. Fails with INVALID if s isn't one,
+// TOO_LARGE past the u64 maximum (callers that treat a huge count as "all"
+// catch that one).
+pub const INVALID = "invalid"
+pub const TOO_LARGE = "Value too large for defined data type"
+
+pub fn count(s string) !u64 {
+	mut i := 0
+	mut n := u64(0)
+	mut over := false
+	for i < s.len && s[i] >= '0' && s[i] <= '9' {
+		d := u64(s[i] - '0')
+		if n > (MAX - d) / 10 {
+			over = true
+		} else {
+			n = n * 10 + d
+		}
+		i++
+	}
+	if i == 0 {
+		return error(ErrorKind.Invalid, INVALID)
+	}
+	suffix := s[i..]
+	mut k := u64(1)
+	if suffix == "b" {
+		k = 512
+	} else if suffix != "" {
+		c := if suffix[0] == 'k' { u8('K') } else if suffix[0] == 'm' { u8('M') } else { suffix[0] }
+		idx := "KMGTPE".index(string(c)) or { return error(ErrorKind.Invalid, INVALID) }
+		rest := suffix[1..]
+		base := if rest == "B" { u64(1000) } else { u64(1024) }
+		if rest != "" && rest != "B" && rest != "iB" {
+			return error(ErrorKind.Invalid, INVALID)
+		}
+		for _ in 0..idx + 1 {
+			if k > MAX / base {
+				over = true
+			} else {
+				k *= base
+			}
+		}
+	}
+	if over || n > MAX / k {
+		return error(ErrorKind.TooLarge, TOO_LARGE)
+	}
+	return n * k
+}
+
+const MAX u64 = 0xFFFFFFFFFFFFFFFF
+
+test "short options cluster and take attached or next-word arguments" {
+	specs := [Opt{short: 'n', long: "lines", arg: REQUIRED}, Opt{short: 'v', long: "", arg: NONE}]
+	p := parse(specs, ["prog", "-vn5", "a", "-n", "7"])?
+	assert_eq(p.opts.len, 3)
+	assert_eq(p.opts[0].name, "v")
+	assert_eq(p.opts[1].name, "lines")
+	assert_eq(p.opts[1].value, "5")
+	assert_eq(p.opts[2].value, "7")
+	assert_eq(p.args.len, 1)
+	assert_eq(p.args[0], "a")
+}
+
+test "long options take =VALUE, abbreviate, and -- ends the options" {
+	specs := [Opt{short: 0, long: "lines", arg: REQUIRED}, Opt{short: 0, long: "verbose", arg: NONE}]
+	p := parse(specs, ["prog", "--lin=3", "--verb", "--", "--lines"])?
+	assert_eq(p.opts.len, 2)
+	assert_eq(p.opts[0].value, "3")
+	assert_eq(p.opts[1].name, "verbose")
+	assert_eq(p.args.len, 1)
+	assert_eq(p.args[0], "--lines")
+}
+
+test "errors say what GNU says" {
+	specs := [Opt{short: 'n', long: "lines", arg: REQUIRED}]
+	parse(specs, ["prog", "-z"]) or {
+		assert_eq(err.msg, "invalid option -- 'z'")
+		parse(specs, ["prog", "-n"]) or e {
+			assert_eq(e.msg, "option requires an argument -- 'n'")
+			return
+		}
+		assert(false, "-n without an argument was accepted")
+	}
+	assert(false, "-z was accepted")
+}
+
+test "count reads sizes with suffixes" {
+	assert_eq(count("10")?, u64(10))
+	assert_eq(count("2K")?, u64(2048))
+	count("1Q") or { return }
+	assert(false, "1Q was accepted")
+}
+
+test "parse_posix stops at the first operand" {
+	specs := [Opt{short: 'i', long: "ignore-environment", arg: NONE}, Opt{short: 'u', long: "unset", arg: REQUIRED}]
+	p := parse_posix(specs, ["env", "-i", "-u", "X", "ls", "-l", "--all"])?
+	assert_eq(p.opts.len, 2)
+	assert_eq(p.args.join(" "), "ls -l --all")
+	q := parse(specs, ["env", "ls", "-i"])?
+	assert_eq(q.opts.len, 1)
+}

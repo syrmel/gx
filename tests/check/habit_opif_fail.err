@@ -1,0 +1,1 @@
+tests/check/habit_opif_fail.gx:4:6: error: expected '{', got newline (the next line begins with && or ||: end this line with the operator) [E0084]

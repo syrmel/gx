@@ -1,0 +1,43 @@
+// No shadowing: a name declared again in an inner scope says what it would
+// hide; declared twice in one scope, it is redeclared.
+import io "lib/io.gx"
+
+const MAX = 3
+
+struct width {
+	w int
+}
+
+fn fields() {}
+
+fn by_fields(fields bool) {}
+
+fn locals(n int) {
+	MAX := 1
+}
+
+fn types() {
+	width := 1
+}
+
+fn modules() {
+	io := 1
+}
+
+fn params(n int) {
+	n := 2
+}
+
+fn blocks() {
+	x := 1
+	if x > 0 {
+		x := 2
+	}
+}
+
+fn twice() {
+	y := 1
+	y := 2
+}
+
+fn main() {}

@@ -1,0 +1,19 @@
+(root
+  (struct Point (x int) (y int))
+  (struct Line (a Point) (b Point) (name string))
+  (struct Node (val int) (next (& Node)))
+  (fn len2 ((l Line)) int (block
+    (let dx (- (. (. l:Line b):Point x):int (. (. l:Line a):Point x):int):int)
+    (let dy (- (. (. l:Line b):Point y):int (. (. l:Line a):Point y):int):int)
+    (return (+ (* dx:int dx:int):int (* dy:int dy:int):int):int)))
+  (fn origin () (? Point) (block
+    (return (lit Point (x 0:int) (y 0:int)):Point)))
+  (fn main () void (block
+    (let mut l (lit Line (a (lit Point (x 1:int) (y 2:int)):Point) (b (lit Point (x 4:int) (y 6:int)):Point) (name "diag":string)):Line)
+    (= (. (. l:Line b):Point x):int 7:int)
+    (let p (& l:Line):&Line)
+    (= (. (. p:&Line a):Point y):int 3:int)
+    (let d (call len2 l:Line):int)
+    (let o (or (call origin):?Point (block
+      (lit Point (x (- 1:int):int) (y (- 1:int):int)):Point)):Point)
+    (call println (. l:Line name):string):void)))

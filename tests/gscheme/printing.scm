@@ -1,0 +1,11 @@
+; gscheme only: how procedures and unspecified values print is the implementation's
+(define (adder n) (lambda (x) (+ x n)))
+(write (lambda (x) x)) (newline)
+(write adder) (newline)
+(write car) (newline)
+(define named (lambda (y) y))
+(write named) (newline)
+(display (if #f 'no)) (newline)
+(write (list "a\"b\\c" 'sym "line\nbreak")) (newline)
+(display (list "a\"b\\c" 'sym)) (newline)
+(write '(1 . 2)) (write '(1 2 . 3)) (write ''x) (write '(quote x y)) (newline)

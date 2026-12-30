@@ -1,0 +1,22 @@
+// gxc -w through the library: Conn's methods wait in G (wait_read_for) and
+// in C (waits: the send and close that wait for what is queued)
+import "lib/net.gx"
+
+fn greet(c net.Conn) {
+	c.write("hello\n") or {}
+}
+
+fn read_one(c net.Conn) string {
+	return c.line() or { "" }
+}
+
+fn shut(c net.Conn) {
+	c.close()
+}
+
+fn main() {
+	c := net.connect("127.0.0.1", 9) or { return }
+	greet(c)
+	println(read_one(c))
+	shut(c)
+}

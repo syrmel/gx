@@ -1,0 +1,36 @@
+// hole 11, the accepted side: a store through a place that starts at no local
+// leaves a pool local its own when what goes in can reach nothing older
+struct Sub {
+	tags list[string]
+	name string
+}
+
+struct Wrap {
+	s &Sub
+}
+
+fn name(mut s &Sub, keep v string) {
+	s.name = v
+}
+
+fn put(mut s &Sub, keep t string) {
+	s.tags.push(t)
+}
+
+fn main() {
+	for r in 0..3 {
+		pool {
+			t := "value-${r} made in the pool, long enough to see"
+			mut h := &Sub{tags: list[string]{}, name: ""}
+			mut g := &Sub{tags: list[string]{}, name: "g"}
+			name(Wrap{s: h}.s, "a static name") // nothing to write through
+			println(h.name)
+			(if r > 0 { h } else { g }).name = "static too"
+			put(h, t)
+			println(h.tags[0])
+			println(h.name)
+			put(g, t)
+			println(g.name)
+		}
+	}
+}

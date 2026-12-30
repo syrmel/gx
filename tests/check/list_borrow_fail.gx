@@ -1,0 +1,7 @@
+// a view of a list is a borrow: the list may not grow while the view is used
+fn main() {
+	mut l := list[int]{1}
+	mut v := l[0..1]
+	l.push(2)
+	v[0] = 9
+}

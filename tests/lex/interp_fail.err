@@ -1,0 +1,1 @@
+tests/lex/interp_fail.gx:1:8: error: unterminated ${ in string [E0004]

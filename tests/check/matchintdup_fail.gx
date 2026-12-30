@@ -1,0 +1,8 @@
+const ONE = 1
+fn f(n int) {
+	match n {
+		1, 2 { }
+		ONE { }
+		else { }
+	}
+}

@@ -1,0 +1,19 @@
+// dx: a function value given to you can be given on, as it is
+struct S { n int }
+fn (mut s &S) inc() {
+	s.n++
+}
+fn apply(f fn (mut)()) {
+	f()
+}
+fn twice(f fn (mut)()) {
+	apply(f)
+	g := f
+	g()
+}
+fn main() {
+	mut s := &S{n: 0}
+	twice(s.inc)
+	println("${s.n}")
+}
+// out: 2

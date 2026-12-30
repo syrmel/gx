@@ -1,0 +1,11 @@
+struct Pair[K: key, V] {
+	k K
+	v V
+}
+fn (p &Pair[K, V]) swap_ok() bool {
+	return true
+}
+fn max[T: ordered, U](a T, b T, extra []Pair[T, U]) T {
+	x := Pair[string, m.Thing[int]]{k: "a", v: m.Thing[int]{}}
+	return a
+}

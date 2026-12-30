@@ -1,0 +1,18 @@
+fn label(i int) string {
+	return "item ${i}"
+}
+fn clean(s string) string {
+	return s.trim()
+}
+fn count(s string) int {
+	pool {
+		return s.fields().len
+	}
+}
+fn score(m map[string]int, k string) int {
+	return m[k] + k.len
+}
+fn main() {
+	m := map[string]int{"a": 1}
+	println("${label(1)} ${clean(" x ")} ${count("a b")} ${score(m, "a")}")
+}

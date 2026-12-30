@@ -1,0 +1,10 @@
+2 ann:10 cy:25 ann-t true
+ann:10 cyd:30 40
+true false false true
+ann ann-t
+true true false di
+true false false
+1333 true
+t0=0,t1=1,t2=2,t4=4 | t0!:0 new:99 t2!:20 t4!:40
+p0,p1,p2,p3,p4 5
+d false true

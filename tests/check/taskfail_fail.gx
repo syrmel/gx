@@ -1,0 +1,29 @@
+// A taskgroup whose tasks may fail is a result: it must be handled; one
+// whose tasks can't fail needs no or; a task gives no value
+fn may(n int) ! {
+	if n > 0 {
+		return error("n")
+	}
+}
+
+fn value(n int) !int {
+	return n
+}
+
+fn plain(n int) {
+	println("${n}")
+}
+
+fn main() {
+	taskgroup {
+		spawn may(1)
+	}
+	taskgroup {
+		spawn plain(1)
+	} or {
+		println("never")
+	}
+	taskgroup {
+		spawn value(1)
+	}
+}

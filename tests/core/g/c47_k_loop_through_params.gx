@@ -1,0 +1,23 @@
+// c47: K2: two parameters that are one list (d is c, by a call, which has no path): the checker sees two names,
+// and the loop's list changes while it is read. Accepted; the program prints nothing
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+fn id(keep l list[?&N]) list[?&N] {
+	return l
+}
+
+fn copy(l1 list[?&N], into l2 list[?&N]) {
+	for x in l1 {
+		l2.push(&N{g: none, x: 1})
+	}
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	mut d := id(c)
+	copy(c, d)
+}

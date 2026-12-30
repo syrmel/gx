@@ -1,0 +1,1 @@
+tests/check/wrapconvfloat_fail.gx:3:7: error: u8%(x) needs an integer, got f64 [E1081]

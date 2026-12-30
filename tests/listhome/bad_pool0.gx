@@ -1,0 +1,16 @@
+struct Sub {
+	tags list[string]
+}
+
+fn main() {
+	mut s := &Sub{tags: list[string]{}}
+	for r in 0..3 {
+		pool {
+			t := "value-${r}"
+			s.tags.push(t) // BUG E2005
+		}
+	}
+	for x in s.tags {
+		println(x)
+	}
+}

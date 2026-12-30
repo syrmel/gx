@@ -1,0 +1,18 @@
+[package]
+name = "race"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bumpalo = { version = "3", features = ["collections", "allocator-api2"] }
+hashbrown = { version = "0.15", features = ["allocator-api2"] }
+typed-arena = "2"
+slab = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false

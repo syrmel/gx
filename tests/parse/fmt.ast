@@ -1,0 +1,4 @@
+(root
+  (fn main () void (block
+    (let n 1)
+    (call println (interp (fmt n 5) " " (fmt n -5) " " (fmt n 05x) " " (fmt n .2) " " (fmt n 8.3e) " " (fmt (. (lit P (a 1)) a) X) " " (fmt (call f n) b))))))

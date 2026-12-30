@@ -1,0 +1,7 @@
+# an element that is not there is a panic, not a fault
+# expect: panic
+fn main() {
+    let l = new L_N{e=nil}
+    let a = l[3]
+    a.x = 1
+}

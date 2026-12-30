@@ -1,0 +1,17 @@
+# a made call with a reference argument is older (E2b): mk is made, and src_free (a Leaf cannot hold an F),
+# but what it makes holds its argument, which is older than the pool, so the local is not clean
+# expect: ok
+# fault-under: made-args
+fn mk(keep p &Leaf) &F {
+    return new F{l=p}
+}
+fn use(mut a &F) {
+    let v = new Leaf{}
+}
+fn main() {
+    let v0 = new Leaf{}
+    pool {
+        let xc = mk(v0)
+        use(xc)
+    }
+}

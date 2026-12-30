@@ -1,0 +1,311 @@
+// gzip: compress or expand files (GNU gzip's options and messages).
+//   gzip [-cdfknqt1-9] [FILE]...      (as gunzip: -d; as zcat: -dc)
+// The library is lib/deflate.gx and lib/gzip.gx.
+#include <unistd.h>
+#stdout full
+import "lib/io.gx"
+import "lib/os.gx"
+import "lib/flag.gx"
+import "lib/deflate.gx"
+import "lib/gzip.gx"
+import "common.gx"
+
+fn C.isatty(fd i32) i32
+
+// a writer that drops everything: gzip -t
+struct Null {
+	n int
+}
+
+fn (mut x &Null) write(s string) ! {
+	x.n += 1
+}
+
+struct Opts {
+	decompress bool // -d (gunzip, zcat, -t)
+	stdout bool     // -c
+	force bool      // -f
+	keep bool       // -k
+	quiet bool      // -q
+	test bool       // -t
+	noname bool     // -n: no name or time in the header
+	level int       // -1 to -9
+}
+
+// suffixes gzip knows
+const SUFFIXES = [".gz", ".z", ".Z", "-gz", "-z", "_z"]
+
+fn suffix_of(name string) int {
+	for suf in SUFFIXES {
+		if name.len > suf.len && name.ends_with(suf) {
+			return suf.len
+		}
+	}
+	return 0
+}
+
+// the name a file expands to: its suffix off ("" if it has none we know)
+fn out_name(name string) string {
+	n := suffix_of(name)
+	if n > 0 {
+		return name[0..name.len - n]
+	}
+	if name.len > 4 && name.ends_with(".tgz") {
+		return name[0..name.len - 4] + ".tar"
+	}
+	return ""
+}
+
+// expands one input into out, member by member; the status: 0, 1 (an
+// error, said), 2 (a warning: trailing garbage)
+fn expand(label string, mut z &deflate.Inflater, o Opts) int {
+	mut first := true
+	for {
+		more := gzip.member(z, first) or {
+			if err.code == gzip.E_GARBAGE {
+				if !o.quiet {
+					common.warn("${common.qf(label)}: ${err.msg}")
+				}
+				return 2
+			}
+			common.warn("${common.qf(label)}: ${err.msg}")
+			return 1
+		}
+		if more == none {
+			break
+		}
+		first = false
+	}
+	return 0
+}
+
+fn level_of(spec string) int {
+	return int(spec[0] - '0')
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'c', long: "stdout", arg: flag.NONE},
+		flag.Opt{short: 'd', long: "decompress", arg: flag.NONE},
+		flag.Opt{short: 'f', long: "force", arg: flag.NONE},
+		flag.Opt{short: 'k', long: "keep", arg: flag.NONE},
+		flag.Opt{short: 'n', long: "no-name", arg: flag.NONE},
+		flag.Opt{short: 'N', long: "name", arg: flag.NONE},
+		flag.Opt{short: 'q', long: "quiet", arg: flag.NONE},
+		flag.Opt{short: 't', long: "test", arg: flag.NONE},
+		flag.Opt{short: 'u', long: "uncompress", arg: flag.NONE},
+		flag.Opt{short: '1', long: "fast", arg: flag.NONE},
+		flag.Opt{short: '2', long: "", arg: flag.NONE},
+		flag.Opt{short: '3', long: "", arg: flag.NONE},
+		flag.Opt{short: '4', long: "", arg: flag.NONE},
+		flag.Opt{short: '5', long: "", arg: flag.NONE},
+		flag.Opt{short: '6', long: "", arg: flag.NONE},
+		flag.Opt{short: '7', long: "", arg: flag.NONE},
+		flag.Opt{short: '8', long: "", arg: flag.NONE},
+		flag.Opt{short: '9', long: "best", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	base := os.base_of(common.prog())
+	mut decompress := base == "gunzip" || base == "zcat" || base.ends_with("gunzip")
+	mut stdout := base == "zcat"
+	mut force := false
+	mut keep := false
+	mut quiet := false
+	mut test := false
+	mut noname := false
+	mut level := 6
+	for o in p.opts {
+		match o.name {
+			"stdout" {
+				stdout = true
+			}
+			"decompress", "uncompress" {
+				decompress = true
+			}
+			"force" {
+				force = true
+			}
+			"keep" {
+				keep = true
+			}
+			"quiet" {
+				quiet = true
+			}
+			"test" {
+				test = true
+				decompress = true
+			}
+			"no-name" {
+				noname = true
+			}
+			"name" {
+				noname = false
+			}
+			"fast" {
+				level = 1
+			}
+			"best" {
+				level = 9
+			}
+			else {
+				level = level_of(o.name)
+			}
+		}
+	}
+	opts := Opts{decompress: decompress, stdout: stdout, force: force, keep: keep, quiet: quiet, test: test, noname: noname,
+		level: level}
+	mut files := p.args
+	if files.len == 0 {
+		files = ["-"]
+	}
+	mut status := 0
+	for name in files {
+		mut st := 0
+		pool {
+			st = if opts.decompress { expand_one(name, opts) } else { compress_one(name, opts) }
+		}
+		if st > status {
+			status = st
+		}
+	}
+	flush() or {
+		common.warn("write error: ${err.msg}")
+		return 1
+	}
+	return status
+}
+
+fn exists(path string) bool {
+	os.stat(path) or { return false }
+	return true
+}
+
+fn sink(o Opts) io.Writer {
+	if o.test {
+		return &Null{n: 0}
+	}
+	return io.stdout()
+}
+
+// one operand to expand: stdin to stdout, or a file to its expansion (or to stdout)
+fn expand_one(name string, o Opts) int {
+	if name == "-" {
+		mut z := deflate.new(io.stdin(), sink(o))
+		return expand("stdin", &z, o)
+	}
+	dest := out_name(name)
+	if dest == "" && !o.stdout && !o.test {
+		common.warn("${common.qf(name)}: unknown suffix -- ignored")
+		return 2
+	}
+	input := io.open(name) or {
+		common.warn("${common.qf(name)}: ${err.msg}")
+		return 1
+	}
+	defer input.close() or {}
+	if o.stdout || o.test {
+		mut z := deflate.new(input, sink(o))
+		return expand(name, &z, o)
+	}
+	if !o.force && exists(dest) {
+		common.warn("${common.qf(dest)} already exists; not overwritten")
+		return 2
+	}
+	out := io.create(dest) or {
+		common.warn("${common.qf(dest)}: ${err.msg}")
+		return 1
+	}
+	mut z := deflate.new(input, out)
+	st := expand(name, &z, o)
+	out.close() or {
+		common.warn("${common.qf(dest)}: ${err.msg}")
+		return 1
+	}
+	if st == 1 {
+		os.unlink(dest) or {}
+		return 1
+	}
+	keep_attrs(name, dest)
+	if !o.keep {
+		os.unlink(name) or {}
+	}
+	return st
+}
+
+// the new file takes the old one's permissions and times, as gzip's does
+fn keep_attrs(from string, to string) {
+	st := os.stat(from) or { return }
+	os.chmod(to, st.mode & 0o7777) or {}
+	os.utimens(to, st.atime, st.mtime, true) or {}
+}
+
+// one operand to compress: stdin to stdout, or a file to FILE.gz (or to stdout)
+fn compress_one(name string, o Opts) int {
+	if name == "-" {
+		if !o.force && C.isatty(1) != 0 {
+			common.warn("compressed data not written to a terminal. Use -f to force compression.")
+			common.warn("For help, type: gzip -h")
+			return 1
+		}
+		gzip.compress(io.stdin(), io.stdout(), o.level, "", 0) or {
+			common.warn("stdin: ${err.msg}")
+			return 1
+		}
+		return 0
+	}
+	if suffix_of(name) > 0 || name.ends_with(".tgz") {
+		common.warn("${common.qf(name)} already has ${if name.ends_with(".tgz") { ".tgz" } else { name[name.len - suffix_of(name)..] }} suffix -- unchanged")
+		return 2
+	}
+	st := os.stat(name) or {
+		common.warn("${common.qf(name)}: ${err.msg}")
+		return 1
+	}
+	if !st.is_reg() {
+		common.warn("${common.qf(name)} is not a regular file -- unchanged")
+		return 2
+	}
+	input := io.open(name) or {
+		common.warn("${common.qf(name)}: ${err.msg}")
+		return 1
+	}
+	defer input.close() or {}
+	hname := if o.noname { "" } else { os.base_of(name) }
+	mtime := if o.noname { 0 } else { st.mtime.sec }
+	if o.stdout {
+		if !o.force && C.isatty(1) != 0 {
+			common.warn("compressed data not written to a terminal. Use -f to force compression.")
+			common.warn("For help, type: gzip -h")
+			return 1
+		}
+		gzip.compress(input, io.stdout(), o.level, hname, u32(mtime)) or {
+			common.warn("${common.qf(name)}: ${err.msg}")
+			return 1
+		}
+		return 0
+	}
+	dest := name + ".gz"
+	if !o.force && exists(dest) {
+		common.warn("${common.qf(dest)} already exists; not overwritten")
+		return 2
+	}
+	out := io.create(dest) or {
+		common.warn("${common.qf(dest)}: ${err.msg}")
+		return 1
+	}
+	gzip.compress(input, out, o.level, hname, u32(mtime)) or {
+		common.warn("${common.qf(name)}: ${err.msg}")
+		out.close() or {}
+		os.unlink(dest) or {}
+		return 1
+	}
+	out.close() or {
+		common.warn("${common.qf(dest)}: ${err.msg}")
+		return 1
+	}
+	keep_attrs(name, dest)
+	if !o.keep {
+		os.unlink(name) or {}
+	}
+	return 0
+}

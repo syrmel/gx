@@ -1,0 +1,106 @@
+// values to text: write (strings quoted, as the reader reads them back)
+// and display (strings as they are)
+import "val.gx"
+import "prim.gx"
+
+pub fn show(it &val.Interp, v val.Val, write bool) string {
+	mut out := list[u8]{}
+	put(it, out, v, write)
+	return string(out)
+}
+
+fn put(it &val.Interp, mut out list[u8], v val.Val, write bool) {
+	match v {
+		Nil { w(out, "()") }
+		Void {}
+		Bool(b) { w(out, if b.b { "#t" } else { "#f" }) }
+		Int(i) { w(out, "${i.n}") }
+		Str(s) {
+			if write {
+				w(out, quoted(s.s))
+			} else {
+				w(out, s.s)
+			}
+		}
+		Sym(s) { w(out, it.names[s.n]) }
+		Proc(p) {
+			name := it.heap.lambdas[p.h].name
+			if name >= 0 {
+				w(out, "#<procedure ${it.names[name]}>")
+			} else {
+				w(out, "#<procedure>")
+			}
+		}
+		Prim(p) { w(out, "#<procedure ${prim.name(p.op)}>") }
+		Pair(p) {
+			first := it.heap.cons[p.h]
+			if first.car == val.sym(val.S_QUOTE) {
+				if rest := single(it, first.cdr) {
+					w(out, "'")
+					put(it, out, rest, write)
+					return
+				}
+			}
+			w(out, "(")
+			mut cur := v
+			mut sep := false
+			for {
+				match cur {
+					Pair(q) {
+						c := it.heap.cons[q.h]
+						if sep {
+							w(out, " ")
+						}
+						put(it, out, c.car, write)
+						sep = true
+						cur = c.cdr
+					}
+					Nil { break }
+					else {
+						w(out, " . ")
+						put(it, out, cur, write)
+						break
+					}
+				}
+			}
+			w(out, ")")
+		}
+	}
+}
+
+// byte by byte: out.extend(s) would mark s as kept
+fn w(mut out list[u8], s string) {
+	for c in s.bytes() {
+		out.push(c)
+	}
+}
+
+// x when v is the one-element list (x)
+fn single(it &val.Interp, v val.Val) ?val.Val {
+	match v {
+		Pair(p) {
+			c := it.heap.cons[p.h]
+			if c.cdr == val.Val.Nil {
+				return c.car
+			}
+		}
+		else {}
+	}
+	return none
+}
+
+fn quoted(s string) string {
+	mut b := list[u8]{}
+	b.push('"')
+	for c in s.bytes() {
+		match c {
+			'"' { b.push('\\'); b.push('"') }
+			'\\' { b.push('\\'); b.push('\\') }
+			'\n' { b.push('\\'); b.push('n') }
+			'\t' { b.push('\\'); b.push('t') }
+			else { b.push(c) }
+		}
+	}
+	b.push('"')
+	return string(b)
+}

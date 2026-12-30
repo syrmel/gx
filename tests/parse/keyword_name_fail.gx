@@ -1,0 +1,21 @@
+// A keyword that reads like a name, where a name was expected, is said to be
+// one; a control-flow keyword out of place isn't (the mistake is elsewhere).
+fn spawn() {}
+
+fn f(in int) {}
+
+struct S {
+	pool int
+}
+
+fn g(s S) {
+	in := 1
+	x := s.type
+}
+
+fn h(a bool) {
+	if a {
+	}
+	else {
+	}
+}

@@ -1,0 +1,92 @@
+// gxc -w: each root of may-wait, a chain, recursion, a generic,
+// a select with and without default, a function value, an interface call
+interface Sink {
+	fn (mut) put(s string)
+}
+
+struct Buf {
+	n int
+}
+
+fn (mut b &Buf) put(s string) {
+	b.n += s.len
+}
+
+fn pure(x int) int {
+	return x * 2
+}
+
+fn rec(n int) int {
+	if n == 0 {
+		return 0
+	}
+	return rec(n - 1) + 1
+}
+
+fn nap() {
+	sleep(1) or {}
+}
+
+fn rec_nap(n int) {
+	if n > 0 {
+		rec_nap(n - 1)
+	} else {
+		nap()
+	}
+}
+
+fn chain() {
+	nap()
+}
+
+fn talk(c chan[int]) {
+	c.send(1) or {}
+}
+
+fn poll(c chan[int]) {
+	select {
+		v := c.recv() {
+			println("${v or { 0 }}")
+		}
+		default {}
+	}
+}
+
+fn wait_sel(c chan[int]) {
+	select {
+		v := c.recv() {
+			println("${v or { 0 }}")
+		}
+	} or {}
+}
+
+fn via_value(f fn(int) int) int {
+	return f(1)
+}
+
+fn via_iface(s Sink) {
+	s.put("x")
+}
+
+fn group() {
+	taskgroup {
+		spawn nap()
+	}
+}
+
+fn first[T](xs []T) ?T {
+	return xs.get(0)
+}
+
+fn main() {
+	println("${pure(1)} ${rec(3)} ${via_value(pure)}")
+	rec_nap(2)
+	chain()
+	mut b := Buf{n: 0}
+	via_iface(&b)
+	c := chan[int](4)
+	talk(c)
+	poll(c)
+	group()
+	println("${first([1]) or { 0 }}")
+}

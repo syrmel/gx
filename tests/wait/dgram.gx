@@ -1,0 +1,23 @@
+// gxc -w through the datagram part of lib/net: recv waits in G (wait_read),
+// send_to in G too (wait_write), and close at its waits declaration
+import "lib/net.gx"
+
+fn take(d net.Dgram) string {
+	p := d.recv() or { return "" }
+	return p.data
+}
+
+fn give(d net.Dgram, a net.Addr) {
+	d.send_to(a, "x") or {}
+}
+
+fn shut(d net.Dgram) {
+	d.close()
+}
+
+fn main() {
+	d := net.listen_udp(0) or { return }
+	println(take(d))
+	give(d, net.Addr{ip: "127.0.0.1", port: 9, path: ""})
+	shut(d)
+}

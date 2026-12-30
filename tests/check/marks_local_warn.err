@@ -1,0 +1,2 @@
+tests/check/marks_local_warn.gx:6:2: warning: mut isn't needed on 'b': nothing here changes it, writes through it, or hands it on where it could be written [W1003]
+tests/check/marks_local_warn.gx:5:2: warning: mut isn't needed on 'a': nothing here changes it, writes through it, or hands it on where it could be written [W1003]

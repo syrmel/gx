@@ -1,0 +1,9 @@
+fn main() {
+	mut out := list[string]{}
+	mut b := list[u8]{}
+	pool {
+		s := "x${out.len}"
+		b.extend(s) // fine: bytes are copied
+		out.extend([s])
+	}
+}

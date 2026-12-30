@@ -1,0 +1,17 @@
+(root
+  (struct Job (name string) (tags list[string]))
+  (fn total ((xs ([] int))) int (block
+    (let mut t 0:int)
+    (for-in i 0:int (. xs:read-only []int len):int (block
+      (+= t:int (index xs:read-only []int i:int):int)))
+    (return t:int)))
+  (fn main () void (block
+    (let mut xs (list int 1:int 2:int 3:int):list[int])
+    (call (. (* xs:list[int]):[]int push) 4:int):void
+    (= (index (* xs:list[int]):[]int 0:int):int 10:int)
+    (let u (array nil (call u8 1:u8):u8 2:u8 3:u8):[]u8)
+    (let mut jobs (list Job):list[Job])
+    (call (. (* jobs:list[Job]):[]Job push) (lit Job (name "a":string) (tags (list string "x":string "y":string):list[string])):Job):void
+    (call (. (* (. (index (* jobs:list[Job]):[]Job 0:int):Job tags):list[string]):[]string push) "z":string):void
+    (let grid (array nil (array nil 1:int 2:int):[]int (array nil 3:int):[]int):[][]int)
+    (let n (+ (call total (slice (* xs:list[int]):[]int 1:int 3:int):[]int):int (index (index grid:read-only [][]int 1:int):read-only []int 0:int):int):int))))

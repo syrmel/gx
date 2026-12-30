@@ -1,0 +1,22 @@
+// a list or map literal written as the argument is fresh only if all of it is: one holding a pointer
+// from outside the pool is not (the callee may store through the pointer)
+struct N {
+	g ?&N
+	x int
+}
+
+struct Reg {
+	items list[&N]
+	by map[int]&N
+}
+
+fn deep(into r &Reg) {
+	r.items[0].g = &N{g: none, x: 1}
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		deep(&Reg{items: list[&N]{outer}, by: map[int]&N{}})
+	}
+}

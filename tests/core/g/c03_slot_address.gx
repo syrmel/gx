@@ -1,0 +1,16 @@
+// c03: the address of a slot is never stored
+// expect: refused E2033
+struct N {
+	g ?&N
+	x int
+}
+
+fn f(mut o &N) {
+	mut y := N{g: none, x: 1}
+	o.g = &y
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	f(outer)
+}

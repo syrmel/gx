@@ -1,0 +1,4 @@
+tests/parse/recover_fail.gx:5:4: error: expected newline or ';' after statement, got ':=' [E0084]
+tests/parse/recover_fail.gx:8:7: error: expected identifier, got '{' [E0084]
+tests/parse/recover_fail.gx:12:13: error: expected ']', got newline [E0084]
+tests/parse/recover_fail.gx:15:2: error: expected identifier, got 'return' [E0084]

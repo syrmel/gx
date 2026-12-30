@@ -1,0 +1,9 @@
+# a constructor builds an object from its argument (E2b): the object has the argument among its sources
+# expect: ok
+fn mk(keep p &N) &M {
+    return new M{n=p}
+}
+fn main() {
+    let outer = new N{}
+    let x = mk(outer)
+}

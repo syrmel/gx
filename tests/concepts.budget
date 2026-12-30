@@ -1,0 +1,13 @@
+# The concept budget (tests/docs.sh): how much of G there is to learn,
+# counted from the source. `make test` fails when a count differs, so one
+# more of anything is decided here, in the same change, with its reason in
+# the commit message. Not counted (no single place in the source to count them): the
+# words that are marks or qualifiers only where they stand (into, keep,
+# nowait, noalloc, blocks, waits) and the built-in types (list, map, cell,
+# chan, slab, id). 2026-11-10: 0.33.0.
+keywords 28
+builtins 22
+settings 4
+escape-rules 21
+errors 531
+warnings 7

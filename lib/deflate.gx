@@ -1,0 +1,1227 @@
+// deflate: RFC 1951 decompression, streamed, and CRC-32.
+//
+//   import "lib/deflate.gx"
+//   import "lib/io.gx"
+//   mut z := deflate.new(io.stdin(), io.stdout())   // a Source and an io.Writer
+//   z.run()?                                        // one deflate stream
+//   println("crc ${z.crc()}, ${z.total} bytes")
+//   s := deflate.inflate(data, 0)?                  // all in memory; 0: no limit
+//
+// The decoder reads its input through a Source (an io.File fits; Bytes reads
+// a string) and writes through an io.Writer, a 32 KB window at a time, so a
+// stream of any size costs the same memory. It keeps what it reads ahead in
+// its own buffer: a framing layer (lib/gzip.gx) goes on reading from it with
+// byte() after run(). Malformed input is an error, never a panic: ErrorKind.
+// Invalid with a code (E_TRUNC, E_FORMAT, E_LIMIT), the text gzip uses.
+import "io.gx"
+import "strings.gx"
+
+// where the compressed bytes come from; read gives what it can into buf,
+// 0 at the end (io.File's read does)
+pub interface Source {
+	fn (mut) read(mut buf []u8) !int
+}
+
+// a Source over a string
+pub struct Bytes {
+	s string
+	at int
+}
+
+pub fn (mut b &Bytes) read(mut buf []u8) !int {
+	mut n := b.s.len - b.at
+	if n > buf.len {
+		n = buf.len
+	}
+	for i in 0..n {
+		buf[i] = b.s[b.at + i]
+	}
+	b.at += n
+	return n
+}
+
+pub const E_TRUNC = 1  // the input ended inside the stream
+pub const E_FORMAT = 2 // it is not valid deflate data
+pub const E_LIMIT = 3  // the output would pass the limit
+
+const WIN = 32768
+const MASK = 32767
+
+// a canonical Huffman code, as zlib's puff builds it: how many codes of each
+// length, and the symbols in code order
+struct Huff {
+	count []int
+	offs []int
+	symbol []int
+	fast []int // by the next 10 input bits: length << 16 | symbol, 0 for a longer code
+}
+
+fn new_huff() Huff {
+	return Huff{count: []int.zero(16), offs: []int.zero(16), symbol: []int.zero(288), fast: []int.zero(1024)}
+}
+
+// builds h from the lengths of n symbols: 0 for a complete code, more for
+// an incomplete one, less for an over-subscribed one
+fn construct(mut h &Huff, length []int, n int) int {
+	for i in 0..16 {
+		h.count[i] = 0
+	}
+	for i in 0..1024 {
+		h.fast[i] = 0
+	}
+	for sym in 0..n {
+		h.count[length[sym]]++
+	}
+	if h.count[0] == n {
+		return 0
+	}
+	mut left := 1
+	for l in 1..16 {
+		left = left * 2 - h.count[l]
+		if left < 0 {
+			return left
+		}
+	}
+	h.offs[1] = 0
+	for l in 1..15 {
+		h.offs[l + 1] = h.offs[l] + h.count[l]
+	}
+	for sym in 0..n {
+		if length[sym] != 0 {
+			h.symbol[h.offs[length[sym]]] = sym
+			h.offs[length[sym]]++
+		}
+	}
+	// the codes of up to 10 bits, found by their first 10 bits
+	mut code := 0
+	mut idx := 0
+	for l in 1..11 {
+		for _ in 0..h.count[l] {
+			r := rev_bits(code, l)
+			mut k := r
+			for k < 1024 {
+				h.fast[k] = l * 65536 + h.symbol[idx]
+				k += 1 << l
+			}
+			idx++
+			code++
+		}
+		code *= 2
+	}
+	return left
+}
+
+const LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+const LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const DBASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+	8193, 12289, 16385, 24577]
+const DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+const CLORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+pub struct Inflater {
+	src Source
+	out io.Writer
+	inbuf []u8 // read ahead from src
+	ipos int
+	iend int
+	bitbuf u64 // bits taken from inbuf and not used yet (fewer than 8 between symbols)
+	nbits int
+	win []u8  // the last 32 KB of output, circular
+	wpos int  // where the next byte goes; the bytes before it are not written out yet
+	tab []u32 // CRC-32 table
+	state u32 // the CRC-32 of what was written out, before the final inversion
+	total u64 // bytes of output so far
+	limit u64 // fail with E_LIMIT past this many bytes of output (0: none)
+}
+
+pub fn new(keep mut src Source, keep mut out io.Writer) Inflater {
+	return Inflater{src: src, out: out, inbuf: []u8.zero(32768), ipos: 0, iend: 0, bitbuf: 0, nbits: 0, win: []u8.zero(WIN),
+		wpos: 0, tab: crc_table(), state: 0xffffffff, total: 0, limit: 0}
+}
+
+// starts a new stream: the count, the CRC and the window of the last one are
+// forgotten (a framing layer calls it between members); the input in hand is kept
+pub fn (mut z &Inflater) reset() {
+	z.state = 0xffffffff
+	z.total = 0
+	z.wpos = 0
+	z.bitbuf = 0
+	z.nbits = 0
+}
+
+// the CRC-32 (zlib's, gzip's) of the output so far, all of it written out
+pub fn (z &Inflater) crc() u32 {
+	return ~z.state
+}
+
+fn crc_table() []u32 {
+	mut t := []u32.zero(256)
+	for i in 0..256 {
+		mut c := u32(i)
+		for _ in 0..8 {
+			c = if c & 1 != 0 { (c >> 1) ^ 0xEDB88320 } else { c >> 1 }
+		}
+		t[i] = c
+	}
+	return t
+}
+
+// the CRC-32 of a string
+pub fn crc32(s string) u32 {
+	t := crc_table()
+	mut c := u32(0xffffffff)
+	for b in s {
+		c = t[(c ^ u32(b)) & 0xff] ^ (c >> 8)
+	}
+	return ~c
+}
+
+fn trunc() Error {
+	return error(ErrorKind.Invalid, E_TRUNC, "unexpected end of file")
+}
+
+fn bad(why string) Error {
+	return error(ErrorKind.Invalid, E_FORMAT, "invalid compressed data--format violated (${why})")
+}
+
+fn (mut z &Inflater) refill() ! {
+	n := z.src.read(z.inbuf)?
+	if n <= 0 {
+		return error(trunc())
+	}
+	z.ipos = 0
+	z.iend = n
+}
+
+// the next input byte, past any bits in hand (byte-aligned reading: the
+// header and trailer of a framing layer, a stored block's data)
+pub fn (mut z &Inflater) byte() !int {
+	if z.ipos == z.iend {
+		z.refill()?
+	}
+	b := int(z.inbuf[z.ipos])
+	z.ipos++
+	return b
+}
+
+// the next input byte, or none at the end of the input
+pub fn (mut z &Inflater) byte_or_end() !?int {
+	if z.ipos == z.iend {
+		n := z.src.read(z.inbuf)?
+		if n <= 0 {
+			return none
+		}
+		z.ipos = 0
+		z.iend = n
+	}
+	b := int(z.inbuf[z.ipos])
+	z.ipos++
+	return b
+}
+
+fn (mut z &Inflater) bits(n int) !int {
+	for z.nbits < n {
+		if z.ipos == z.iend {
+			z.refill()?
+		}
+		z.bitbuf |= u64(z.inbuf[z.ipos]) << u64(z.nbits)
+		z.ipos++
+		z.nbits += 8
+	}
+	v := int(z.bitbuf & ((u64(1) << u64(n)) - 1))
+	z.bitbuf >>= u64(n)
+	z.nbits -= n
+	return v
+}
+
+// takes the bytes in hand into the bit buffer, as many as fit; never reads
+// the source, so they can be given back (align)
+fn (mut z &Inflater) more() {
+	for z.nbits <= 48 && z.ipos < z.iend {
+		z.bitbuf |= u64(z.inbuf[z.ipos]) << u64(z.nbits)
+		z.ipos++
+		z.nbits += 8
+	}
+}
+
+// drops the bits to the next byte boundary, and gives back whole bytes
+// that more() took in advance
+fn (mut z &Inflater) align() {
+	z.ipos -= z.nbits / 8
+	z.bitbuf = 0
+	z.nbits = 0
+}
+
+// the next symbol of the code h: by table for codes of up to 10 bits, else a bit at a time
+fn (mut z &Inflater) decode(h &Huff) !int {
+	if z.nbits < 16 {
+		z.more()
+	}
+	e := h.fast[int(z.bitbuf & 1023)]
+	if e != 0 {
+		l := e >> 16
+		if l <= z.nbits {
+			z.bitbuf >>= u64(l)
+			z.nbits -= l
+			return e & 0xffff
+		}
+	}
+	mut code := 0
+	mut first := 0
+	mut index := 0
+	for l in 1..16 {
+		code |= z.bits(1)?
+		count := h.count[l]
+		if code - count < first {
+			return h.symbol[index + (code - first)]
+		}
+		index += count
+		first = (first + count) * 2
+		code *= 2
+	}
+	return error(bad("bad code"))
+}
+
+// writes out what the window holds past the last flush
+fn (mut z &Inflater) flush() ! {
+	if z.wpos == 0 {
+		return
+	}
+	mut c := z.state
+	for i in 0..z.wpos {
+		c = z.tab[(c ^ u32(z.win[i])) & 0xff] ^ (c >> 8)
+	}
+	z.state = c
+	pool {
+		z.out.write(string(z.win[0..z.wpos]))?
+	}
+	z.wpos = 0
+}
+
+fn (mut z &Inflater) put(b u8) ! {
+	if z.limit != 0 && z.total >= z.limit {
+		return error(ErrorKind.TooLarge, E_LIMIT, "decompressed data passes the limit")
+	}
+	z.win[z.wpos] = b
+	z.wpos++
+	z.total++
+	if z.wpos == WIN {
+		z.flush()?
+	}
+}
+
+fn (mut z &Inflater) stored() ! {
+	z.align() // the rest of the byte
+	len := z.byte()? | z.byte()? << 8
+	nlen := z.byte()? | z.byte()? << 8
+	if len != (~nlen & 0xffff) {
+		return error(bad("stored block length"))
+	}
+	for _ in 0..len {
+		z.put(u8(z.byte()?))?
+	}
+}
+
+fn (mut z &Inflater) codes(lc &Huff, dc &Huff) ! {
+	for {
+		mut sym := z.decode(lc)?
+		if sym < 256 {
+			z.put(u8(sym))?
+			continue
+		}
+		if sym == 256 {
+			return
+		}
+		sym -= 257
+		if sym >= 29 {
+			return error(bad("bad length symbol"))
+		}
+		n := LBASE[sym] + z.bits(LEXT[sym])?
+		ds := z.decode(dc)?
+		if ds >= 30 {
+			return error(bad("bad distance symbol"))
+		}
+		dist := DBASE[ds] + z.bits(DEXT[ds])?
+		if u64(dist) > z.total {
+			return error(bad("distance too far back"))
+		}
+		for _ in 0..n {
+			z.put(z.win[(z.wpos - dist + WIN) & MASK])?
+		}
+	}
+}
+
+fn (mut z &Inflater) fixed(mut lc &Huff, mut dc &Huff, mut lengths []int) ! {
+	for i in 0..288 {
+		lengths[i] = if i < 144 { 8 } else if i < 256 { 9 } else if i < 280 { 7 } else { 8 }
+	}
+	construct(lc, lengths, 288)
+	for i in 0..30 {
+		lengths[i] = 5
+	}
+	construct(dc, lengths, 30)
+	z.codes(lc, dc)?
+}
+
+fn (mut z &Inflater) dynamic(mut lc &Huff, mut dc &Huff, mut cl &Huff, mut lengths []int) ! {
+	nlen := z.bits(5)? + 257
+	ndist := z.bits(5)? + 1
+	ncode := z.bits(4)? + 4
+	if nlen > 286 || ndist > 30 {
+		return error(bad("too many length or distance codes"))
+	}
+	for i in 0..19 {
+		lengths[CLORDER[i]] = if i < ncode { z.bits(3)? } else { 0 }
+	}
+	if construct(cl, lengths, 19) != 0 {
+		return error(bad("code lengths code not complete"))
+	}
+	mut i := 0
+	for i < nlen + ndist {
+		sym := z.decode(cl)?
+		if sym < 16 {
+			lengths[i] = sym
+			i++
+			continue
+		}
+		mut prev := 0
+		mut rep := 0
+		if sym == 16 {
+			if i == 0 {
+				return error(bad("repeat with no first length"))
+			}
+			prev = lengths[i - 1]
+			rep = 3 + z.bits(2)?
+		} else if sym == 17 {
+			rep = 3 + z.bits(3)?
+		} else {
+			rep = 11 + z.bits(7)?
+		}
+		if i + rep > nlen + ndist {
+			return error(bad("too many lengths"))
+		}
+		for _ in 0..rep {
+			lengths[i] = prev
+			i++
+		}
+	}
+	if lengths[256] == 0 {
+		return error(bad("no end-of-block code"))
+	}
+	mut left := construct(lc, lengths, nlen)
+	if left < 0 || (left > 0 && nlen - lc.count[0] != 1) {
+		return error(bad("literal/length code over-subscribed or incomplete"))
+	}
+	for k in 0..ndist {
+		lengths[k] = lengths[nlen + k]
+	}
+	left = construct(dc, lengths, ndist)
+	if left < 0 || (left > 0 && ndist - dc.count[0] != 1) {
+		return error(bad("distance code over-subscribed or incomplete"))
+	}
+	z.codes(lc, dc)?
+}
+
+// decodes one deflate stream, all its blocks, and writes it out. The input
+// after the stream stays unread (in the buffer: byte() goes on from there).
+pub fn (mut z &Inflater) run() ! {
+	z.blocks() or {
+		z.flush() or {} // what was decoded before the failure is still written, as gzip does
+		return error(err)
+	}
+	z.align() // the rest of the last byte
+	z.flush()?
+}
+
+fn (mut z &Inflater) blocks() ! {
+	pool {
+		mut lc := new_huff()
+		mut dc := new_huff()
+		mut cl := new_huff()
+		mut lengths := []int.zero(320)
+		for {
+			last := z.bits(1)?
+			match z.bits(2)? {
+				0 {
+					z.stored()?
+				}
+				1 {
+					z.fixed(&lc, &dc, lengths)?
+				}
+				2 {
+					z.dynamic(&lc, &dc, &cl, lengths)?
+				}
+				else {
+					return error(bad("block type 3"))
+				}
+			}
+			if last == 1 {
+				break
+			}
+		}
+	}
+}
+
+// all of a raw deflate stream held in a string; limit 0: no limit
+pub fn inflate(data string, limit u64) !string {
+	mut b := &strings.Builder{buf: list[u8]{}}
+	mut z := new(&Bytes{s: data, at: 0}, b)
+	z.limit = limit
+	z.run()?
+	return string(b.buf)
+}
+
+// ---- compression -------------------------------------------------------
+//
+//   mut c := deflate.deflater(src, out, 6)   // level 1 (fast) to 9 (small)
+//   c.run()?                                 // read src to its end, write one stream
+//   println("${c.total} bytes in, crc ${c.crc()}")
+//   z := deflate.compress(data, 6)?          // all in memory
+//
+// LZ77 with hash chains and lazy matching over a 32 KB window; each block
+// (at most 16,384 symbols) is stored, fixed or dynamic Huffman, whichever
+// is the smallest. Like the inflater it reads through a Source and writes
+// through an io.Writer in chunks: memory does not depend on the input.
+
+const BUFSZ = 65536 // the window and as much again to look ahead into
+const HSIZE = 32768
+const MIN_MATCH = 3
+const MAX_MATCH = 258
+const MIN_LOOKAHEAD = 262
+const MAX_DIST = 32506 // WIN - MIN_LOOKAHEAD
+const LIT_BUFSIZE = 16384
+
+// per level 1..9: good, lazy, nice, chain (zlib's configuration table)
+const LEVELS = [4, 4, 8, 4, 4, 5, 16, 8, 4, 6, 32, 32, 4, 4, 16, 16, 8, 16, 32, 32, 8, 16, 128, 128, 8, 32, 128, 256, 32, 128, 258,
+	1024, 32, 258, 258, 4096]
+
+// how a code alphabet is built: scratch for huff_lengths
+struct Build {
+	nf []int // node frequencies: the symbols, then the merged nodes
+	parent []int
+	depth []int
+	act []int   // the nodes not yet merged
+	nc []int    // codes of each length
+	order []int // symbols by falling frequency
+}
+
+fn new_build() Build {
+	return Build{nf: []int.zero(600), parent: []int.zero(600), depth: []int.zero(600), act: []int.zero(300), nc: []int.zero(40),
+		order: []int.zero(300)}
+}
+
+// Huffman code lengths for n symbols with these frequencies, none over limit
+// (zlib's and miniz's way: the plain tree, then the lengths that are too long
+// cut and the code made whole again, the most frequent symbols keeping the
+// shortest). A symbol of frequency 0 gets length 0.
+fn huff_lengths(freq []int, n int, limit int, mut lens []int, mut b Build) {
+	mut k := 0
+	for i in 0..n {
+		lens[i] = 0
+		b.nf[i] = freq[i]
+		b.parent[i] = -1
+		if freq[i] > 0 {
+			b.act[k] = i
+			k++
+		}
+	}
+	if k == 0 {
+		return
+	}
+	if k == 1 {
+		lens[b.act[0]] = 1
+		return
+	}
+	mut next := n
+	mut m := k
+	for m > 1 {
+		mut a := 0
+		mut c := 1
+		if b.nf[b.act[c]] < b.nf[b.act[a]] {
+			a = 1
+			c = 0
+		}
+		for j in 2..m {
+			f := b.nf[b.act[j]]
+			if f < b.nf[b.act[a]] {
+				c = a
+				a = j
+			} else if f < b.nf[b.act[c]] {
+				c = j
+			}
+		}
+		b.nf[next] = b.nf[b.act[a]] + b.nf[b.act[c]]
+		b.parent[b.act[a]] = next
+		b.parent[b.act[c]] = next
+		b.parent[next] = -1
+		b.act[a] = next
+		b.act[c] = b.act[m - 1]
+		m--
+		next++
+	}
+	root := b.act[0]
+	b.depth[root] = 0
+	mut id := next - 2
+	for id >= 0 {
+		if b.parent[id] >= 0 {
+			b.depth[id] = b.depth[b.parent[id]] + 1
+		}
+		id--
+	}
+	for i in 0..limit + 1 {
+		b.nc[i] = 0
+	}
+	mut cnt := 0
+	for i in 0..n {
+		if freq[i] > 0 {
+			mut dpt := b.depth[i]
+			if dpt > limit {
+				dpt = limit
+			}
+			b.nc[dpt]++
+			b.order[cnt] = i
+			cnt++
+		}
+	}
+	// the code must be whole: the sum of 2^-length is 1
+	mut total := 0
+	for l in 1..limit + 1 {
+		total += b.nc[l] * (1 << (limit - l))
+	}
+	for total > (1 << limit) {
+		b.nc[limit]--
+		mut l := limit - 1
+		for l >= 1 {
+			if b.nc[l] > 0 {
+				b.nc[l]--
+				b.nc[l + 1] += 2
+				break
+			}
+			l--
+		}
+		total--
+	}
+	// symbols by falling frequency (insertion sort: n is at most 288)
+	for i in 1..cnt {
+		x := b.order[i]
+		mut j := i - 1
+		for j >= 0 && freq[b.order[j]] < freq[x] {
+			b.order[j + 1] = b.order[j]
+			j--
+		}
+		b.order[j + 1] = x
+	}
+	mut at := 0
+	for l in 1..limit + 1 {
+		for _ in 0..b.nc[l] {
+			lens[b.order[at]] = l
+			at++
+		}
+	}
+}
+
+fn rev_bits(v int, n int) int {
+	mut r := 0
+	mut x := v
+	for _ in 0..n {
+		r = r * 2 + (x & 1)
+		x >>= 1
+	}
+	return r
+}
+
+// the canonical codes of these lengths, bits reversed for sending low bit first
+fn canon_codes(lens []int, n int, mut codes []int) {
+	mut bl := []int.zero(17)
+	for i in 0..n {
+		bl[lens[i]]++
+	}
+	bl[0] = 0
+	mut nxt := []int.zero(17)
+	mut c := 0
+	for l in 1..16 {
+		c = (c + bl[l - 1]) * 2
+		nxt[l] = c
+	}
+	for i in 0..n {
+		if lens[i] != 0 {
+			codes[i] = rev_bits(nxt[lens[i]], lens[i])
+			nxt[lens[i]]++
+		}
+	}
+}
+
+pub struct Deflater {
+	src Source
+	out io.Writer
+	buf []u8    // window (history) and lookahead
+	head []int  // the last position of each hash
+	prev []int  // the position before, by position in the window
+	lcode []int // length 3..258 to its code 0..28
+	dtab []int  // distance to its code, two-level
+	strstart int
+	lookahead int
+	block_start int // where the block being made starts in buf (negative: gone)
+	block_len int   // the bytes its symbols cover
+	match_start int
+	match_len int
+	prev_len int
+	prev_match int
+	have_prev bool // the byte before strstart is waiting to be a literal
+	eof bool
+	good int
+	max_lazy int
+	nice int
+	chain int
+	lbuf []int // each symbol: a literal, or a length less 3
+	dbuf []int // 0 for a literal, else the distance
+	nsym int
+	lfreq []int
+	dfreq []int
+	llen []int
+	dlen []int
+	lcodes []int
+	dcodes []int
+	clen []int
+	ccodes []int
+	cfreq []int
+	tsym []int // the code-length tokens of a dynamic header
+	text []int
+	bld Build
+	bits u64
+	nbits int
+	obuf []u8
+	opos int
+	tab []u32
+	state u32
+	total u64 // bytes read
+}
+
+pub fn deflater(keep mut src Source, keep mut out io.Writer, level int) Deflater {
+	mut lv := level
+	if lv < 1 {
+		lv = 1
+	}
+	if lv > 9 {
+		lv = 9
+	}
+	o := (lv - 1) * 4
+	mut d := Deflater{src: src, out: out, buf: []u8.zero(BUFSZ), head: []int.zero(HSIZE), prev: []int.zero(WIN),
+		lcode: []int.zero(259), dtab: []int.zero(512), strstart: 0, lookahead: 0, block_start: 0, block_len: 0, match_start: 0,
+		match_len: 2, prev_len: 2, prev_match: 0, have_prev: false, eof: false, good: LEVELS[o], max_lazy: LEVELS[o + 1],
+		nice: LEVELS[o + 2], chain: LEVELS[o + 3], lbuf: []int.zero(LIT_BUFSIZE), dbuf: []int.zero(LIT_BUFSIZE), nsym: 0,
+		lfreq: []int.zero(288), dfreq: []int.zero(30), llen: []int.zero(288), dlen: []int.zero(30),
+		lcodes: []int.zero(288), dcodes: []int.zero(30), clen: []int.zero(19), ccodes: []int.zero(19),
+		cfreq: []int.zero(19), tsym: []int.zero(330), text: []int.zero(330), bld: new_build(), bits: 0, nbits: 0,
+		obuf: []u8.zero(32768), opos: 0, tab: crc_table(), state: 0xffffffff, total: 0}
+	for c in 0..28 {
+		for l in LBASE[c]..LBASE[c] + (1 << LEXT[c]) {
+			d.lcode[l] = c
+		}
+	}
+	d.lcode[258] = 28
+	for dist in 1..257 {
+		d.dtab[dist - 1] = dist_code_slow(dist)
+	}
+	for k in 2..256 {
+		d.dtab[256 + k] = dist_code_slow(k * 128 + 1)
+	}
+	return d
+}
+
+fn dist_code_slow(dist int) int {
+	for c in 0..30 {
+		if dist < DBASE[c] + (1 << DEXT[c]) {
+			return c
+		}
+	}
+	return 29
+}
+
+// the CRC-32 of what was read, once run() has finished
+pub fn (d &Deflater) crc() u32 {
+	return ~d.state
+}
+
+fn (mut d &Deflater) obuf_flush() ! {
+	if d.opos == 0 {
+		return
+	}
+	pool {
+		d.out.write(string(d.obuf[0..d.opos]))?
+	}
+	d.opos = 0
+}
+
+// n bits of v (n up to 16), low bit first
+fn (mut d &Deflater) put(v int, n int) ! {
+	d.bits |= u64(v) << u64(d.nbits)
+	d.nbits += n
+	for d.nbits >= 8 {
+		d.obuf[d.opos] = u8(d.bits & 0xff)
+		d.opos++
+		d.bits >>= 8
+		d.nbits -= 8
+		if d.opos == 32768 {
+			d.obuf_flush()?
+		}
+	}
+}
+
+// pads to a byte
+fn (mut d &Deflater) align() ! {
+	if d.nbits > 0 {
+		d.put(0, 8 - d.nbits)?
+	}
+}
+
+// slides the window down when the data has reached its end, and reads more
+fn (mut d &Deflater) fill() ! {
+	if d.strstart >= WIN + MAX_DIST {
+		for i in 0..WIN {
+			d.buf[i] = d.buf[i + WIN]
+		}
+		d.strstart -= WIN
+		d.match_start -= WIN
+		d.prev_match -= WIN
+		d.block_start -= WIN
+		for i in 0..HSIZE {
+			d.head[i] = if d.head[i] >= WIN { d.head[i] - WIN } else { 0 }
+		}
+		for i in 0..WIN {
+			d.prev[i] = if d.prev[i] >= WIN { d.prev[i] - WIN } else { 0 }
+		}
+	}
+	for !d.eof && d.lookahead < MIN_LOOKAHEAD {
+		at := d.strstart + d.lookahead
+		if at >= BUFSZ {
+			break
+		}
+		n := d.src.read(d.buf[at..BUFSZ])?
+		if n <= 0 {
+			d.eof = true
+			break
+		}
+		mut c := d.state
+		for i in at..at + n {
+			c = d.tab[(c ^ u32(d.buf[i])) & 0xff] ^ (c >> 8)
+		}
+		d.state = c
+		d.total += u64(n)
+		d.lookahead += n
+	}
+}
+
+// links the string at pos into its hash chain; the position before it, or 0
+fn (mut d &Deflater) insert(pos int) int {
+	h := int(((u32(d.buf[pos]) << 16 | u32(d.buf[pos + 1]) << 8 | u32(d.buf[pos + 2])) *% 2654435761) >> 17)
+	old := d.head[h]
+	d.prev[pos & MASK] = old
+	d.head[h] = pos
+	return old
+}
+
+// the longest match for the string at strstart along the chain from cur,
+// longer than prev_len; sets match_start
+fn (mut d &Deflater) longest(first int) int {
+	mut chain := d.chain
+	if d.prev_len >= d.good {
+		chain >>= 2
+	}
+	mut best := d.prev_len
+	mut maxlen := MAX_MATCH
+	if maxlen > d.lookahead {
+		maxlen = d.lookahead
+	}
+	mut nice := d.nice
+	if nice > maxlen {
+		nice = maxlen
+	}
+	limit := if d.strstart > MAX_DIST { d.strstart - MAX_DIST } else { 0 }
+	mut cur := first
+	s := d.strstart
+	for {
+		if d.buf[cur + best] == d.buf[s + best] && d.buf[cur] == d.buf[s] && d.buf[cur + 1] == d.buf[s + 1] {
+			mut l := 2
+			for l < maxlen && d.buf[cur + l] == d.buf[s + l] {
+				l++
+			}
+			if l > best {
+				d.match_start = cur
+				best = l
+				if l >= nice {
+					break
+				}
+			}
+		}
+		cur = d.prev[cur & MASK]
+		chain--
+		if cur <= limit || chain == 0 {
+			break
+		}
+	}
+	return best
+}
+
+fn (mut d &Deflater) lit(b u8) ! {
+	d.lbuf[d.nsym] = int(b)
+	d.dbuf[d.nsym] = 0
+	d.nsym++
+	d.lfreq[int(b)]++
+	d.block_len++
+	if d.nsym == LIT_BUFSIZE {
+		d.block(false)?
+	}
+}
+
+fn (mut d &Deflater) emit_match(length int, dist int) ! {
+	d.lbuf[d.nsym] = length - 3
+	d.dbuf[d.nsym] = dist
+	d.nsym++
+	d.lfreq[257 + d.lcode[length]]++
+	d.dfreq[d.dcode(dist)]++
+	d.block_len += length
+	if d.nsym == LIT_BUFSIZE {
+		d.block(false)?
+	}
+}
+
+fn (d &Deflater) dcode(dist int) int {
+	return if dist <= 256 { d.dtab[dist - 1] } else { d.dtab[256 + ((dist - 1) >> 7)] }
+}
+
+// the bits of the symbols with these codes, without the end of block
+fn (d &Deflater) data_bits(ll []int, dl []int) int {
+	mut n := 0
+	for i in 0..257 {
+		n += d.lfreq[i] * ll[i]
+	}
+	for i in 257..286 {
+		n += d.lfreq[i] * (ll[i] + LEXT[i - 257])
+	}
+	for i in 0..30 {
+		n += d.dfreq[i] * (dl[i] + DEXT[i])
+	}
+	return n
+}
+
+// writes the symbols, then the end of block, with these codes
+fn (mut d &Deflater) symbols() ! {
+	for i in 0..d.nsym {
+		dist := d.dbuf[i]
+		if dist == 0 {
+			sym := d.lbuf[i]
+			d.put(d.lcodes[sym], d.llen[sym])?
+		} else {
+			length := d.lbuf[i] + 3
+			code := d.lcode[length]
+			d.put(d.lcodes[257 + code], d.llen[257 + code])?
+			if LEXT[code] > 0 {
+				d.put(length - LBASE[code], LEXT[code])?
+			}
+			dcode := d.dcode(dist)
+			d.put(d.dcodes[dcode], d.dlen[dcode])?
+			if DEXT[dcode] > 0 {
+				d.put(dist - DBASE[dcode], DEXT[dcode])?
+			}
+		}
+	}
+	d.put(d.lcodes[256], d.llen[256])?
+}
+
+// the dynamic header's code-length tokens for the lengths d.llen[0..hlit] and
+// d.dlen[0..hdist]: tsym and text, the count; cfreq counted
+fn (mut d &Deflater) tokens(hlit int, hdist int) int {
+	for i in 0..19 {
+		d.cfreq[i] = 0
+	}
+	mut nt := 0
+	total := hlit + hdist
+	mut i := 0
+	for i < total {
+		v := if i < hlit { d.llen[i] } else { d.dlen[i - hlit] }
+		mut run := 1
+		for i + run < total && (if i + run < hlit { d.llen[i + run] } else { d.dlen[i + run - hlit] }) == v {
+			run++
+		}
+		i += run
+		mut r := run
+		if v == 0 {
+			for r >= 11 {
+				k := if r > 138 { 138 } else { r }
+				d.tsym[nt] = 18
+				d.text[nt] = k - 11
+				nt++
+				d.cfreq[18]++
+				r -= k
+			}
+			if r >= 3 {
+				d.tsym[nt] = 17
+				d.text[nt] = r - 3
+				nt++
+				d.cfreq[17]++
+				r = 0
+			}
+		} else {
+			d.tsym[nt] = v
+			d.text[nt] = 0
+			nt++
+			d.cfreq[v]++
+			r--
+			for r >= 3 {
+				k := if r > 6 { 6 } else { r }
+				d.tsym[nt] = 16
+				d.text[nt] = k - 3
+				nt++
+				d.cfreq[16]++
+				r -= k
+			}
+		}
+		for _ in 0..r {
+			d.tsym[nt] = v
+			d.text[nt] = 0
+			nt++
+			d.cfreq[v]++
+		}
+	}
+	return nt
+}
+
+// ends the block being made, as stored, fixed or dynamic, the smallest
+fn (mut d &Deflater) block(last bool) ! {
+	d.lfreq[256] = 1
+	// the literal/length and distance codes of this block; two symbols at least
+	huff_lengths(d.lfreq, 286, 15, d.llen, d.bld)
+	mut nd := 0
+	for i in 0..30 {
+		if d.dfreq[i] > 0 {
+			nd++
+		}
+	}
+	if nd < 2 {
+		mut keep := 0
+		for i in 0..2 {
+			if d.dfreq[i] == 0 && nd + keep < 2 {
+				d.dfreq[i] = 1
+				keep++
+			}
+		}
+	}
+	huff_lengths(d.dfreq, 30, 15, d.dlen, d.bld)
+	mut hlit := 286
+	for hlit > 257 && d.llen[hlit - 1] == 0 {
+		hlit--
+	}
+	mut hdist := 30
+	for hdist > 1 && d.dlen[hdist - 1] == 0 {
+		hdist--
+	}
+	nt := d.tokens(hlit, hdist)
+	huff_lengths(d.cfreq, 19, 7, d.clen, d.bld)
+	mut hclen := 19
+	for hclen > 4 && d.clen[CLORDER[hclen - 1]] == 0 {
+		hclen--
+	}
+	mut dyn := 3 + 14 + 3 * hclen + d.llen[256]
+	for i in 0..19 {
+		dyn += d.cfreq[i] * d.clen[i]
+	}
+	dyn += d.cfreq[16] * 2 + d.cfreq[17] * 3 + d.cfreq[18] * 7
+	dyn += d.data_bits(d.llen, d.dlen)
+	// the fixed code
+	mut fl := []int.zero(288)
+	for i in 0..288 {
+		fl[i] = if i < 144 { 8 } else if i < 256 { 9 } else if i < 280 { 7 } else { 8 }
+	}
+	mut fd := []int.zero(30)
+	for i in 0..30 {
+		fd[i] = 5
+	}
+	fix := 3 + 7 + d.data_bits(fl, fd)
+	can_store := d.block_start >= 0 && d.block_len <= 65535
+	stored := if can_store { 3 + 7 + 32 + 8 * d.block_len } else { 1 << 60 }
+	flag := if last { 1 } else { 0 }
+	if stored < fix && stored < dyn {
+		d.put(flag, 1)?
+		d.put(0, 2)?
+		d.align()?
+		d.put(d.block_len, 16)?
+		d.put(~d.block_len & 0xffff, 16)?
+		for i in d.block_start..d.block_start + d.block_len {
+			d.put(int(d.buf[i]), 8)?
+		}
+	} else if fix <= dyn {
+		d.put(flag, 1)?
+		d.put(1, 2)?
+		for i in 0..288 {
+			d.llen[i] = fl[i]
+		}
+		for i in 0..30 {
+			d.dlen[i] = fd[i]
+		}
+		canon_codes(d.llen, 288, d.lcodes)
+		canon_codes(d.dlen, 30, d.dcodes)
+		d.symbols()?
+	} else {
+		d.put(flag, 1)?
+		d.put(2, 2)?
+		d.put(hlit - 257, 5)?
+		d.put(hdist - 1, 5)?
+		d.put(hclen - 4, 4)?
+		for i in 0..hclen {
+			d.put(d.clen[CLORDER[i]], 3)?
+		}
+		canon_codes(d.clen, 19, d.ccodes)
+		for i in 0..nt {
+			sym := d.tsym[i]
+			d.put(d.ccodes[sym], d.clen[sym])?
+			if sym == 16 {
+				d.put(d.text[i], 2)?
+			} else if sym == 17 {
+				d.put(d.text[i], 3)?
+			} else if sym == 18 {
+				d.put(d.text[i], 7)?
+			}
+		}
+		canon_codes(d.llen, 286, d.lcodes)
+		canon_codes(d.dlen, 30, d.dcodes)
+		d.symbols()?
+	}
+	d.block_start += d.block_len
+	d.block_len = 0
+	d.nsym = 0
+	for i in 0..288 {
+		d.lfreq[i] = 0
+	}
+	for i in 0..30 {
+		d.dfreq[i] = 0
+	}
+}
+
+// reads the source to its end and writes it as one deflate stream
+pub fn (mut d &Deflater) run() ! {
+	for {
+		if d.lookahead < MIN_LOOKAHEAD {
+			d.fill()?
+			if d.lookahead == 0 {
+				break
+			}
+		}
+		mut head := 0
+		if d.lookahead >= MIN_MATCH {
+			head = d.insert(d.strstart)
+		}
+		d.prev_len = d.match_len
+		d.prev_match = d.match_start
+		d.match_len = MIN_MATCH - 1
+		if head != 0 && d.prev_len < d.max_lazy && d.strstart - head <= MAX_DIST {
+			d.match_len = d.longest(head)
+			if d.match_len == MIN_MATCH && d.strstart - d.match_start > 4096 {
+				d.match_len = MIN_MATCH - 1
+			}
+		}
+		if d.prev_len >= MIN_MATCH && d.match_len <= d.prev_len {
+			// the match begun at the byte before is the best: emit it, then
+			// link the strings it covers
+			end := d.strstart + d.lookahead - MIN_MATCH
+			d.emit_match(d.prev_len, d.strstart - 1 - d.prev_match)?
+			d.lookahead -= d.prev_len - 1
+			d.prev_len -= 2
+			for d.prev_len > 0 {
+				d.strstart++
+				if d.strstart <= end {
+					d.insert(d.strstart)
+				}
+				d.prev_len--
+			}
+			d.have_prev = false
+			d.match_len = MIN_MATCH - 1
+			d.strstart++
+		} else if d.have_prev {
+			d.lit(d.buf[d.strstart - 1])?
+			d.strstart++
+			d.lookahead--
+		} else {
+			d.have_prev = true
+			d.strstart++
+			d.lookahead--
+		}
+	}
+	if d.have_prev {
+		d.lit(d.buf[d.strstart - 1])?
+	}
+	d.block(true)?
+	d.align()?
+	d.obuf_flush()?
+}
+
+// all of data as a raw deflate stream; level 1 to 9
+pub fn compress(data string, level int) !string {
+	mut b := &strings.Builder{buf: list[u8]{}}
+	mut d := deflater(&Bytes{s: data, at: 0}, b, level)
+	d.run()?
+	return string(b.buf)
+}
+
+fn unhex(h string) string {
+	mut b := list[u8]{}
+	mut i := 0
+	for i + 1 < h.len {
+		b.push(u8(strings.hex_value(h[i]) * 16 + strings.hex_value(h[i + 1])))
+		i += 2
+	}
+	return string(b)
+}
+
+test "a fixed block" {
+	s := inflate(unhex("cb48cdc9c957c8409000"), 0)?
+	assert_eq(s, "hello hello hello")
+}
+
+test "a stored block" {
+	s := inflate(unhex("010b00f4ff73746f7265642064617461"), 0)?
+	assert_eq(s, "stored data")
+}
+
+test "an empty stream" {
+	assert_eq(inflate(unhex("0300"), 0)?, "")
+}
+
+test "crc32 of a string" {
+	assert_eq(crc32("123456789"), 0xcbf43926)
+}
+
+test "the limit stops the output" {
+	e := inflate(unhex("cb48cdc9c957c8409000"), 5) or { return }
+	return error("limit not enforced: ${e}")
+}
+
+test "truncated input is E_TRUNC" {
+	inflate(unhex("cb48cd"), 0) or {
+		assert(err.code == E_TRUNC)
+		return
+	}
+	return error("accepted")
+}
+
+test "a dynamic block, 1186 bytes, its CRC" {
+	mut want := list[u8]{}
+	want.extend(strings.repeat("It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness. ", 3))
+	for i in 0..256 {
+		want.push(u8(i))
+	}
+	want.extend(strings.repeat("abc", 200))
+	s := inflate(unhex("f32c51284f2c5628c94855484a2d2e51c84f5328c9cc4d2dd651c844c894e717e1924a4c4f0549946716a7e4e7629349cbcfcfc92ccec84b2d2ed653f01cc6b631303231b3b0b2b173707271f3f0f2f10b080a098b888a894b484a49cbc8cac92b282a29aba8aaa96b686a69ebe8eae91b181a199b989a995b585a59dbd8dad93b383a39bbb8bab97b787a79fbf8faf9070406058784868547444645c7c4c6c527242625a7a4a6a567646665e7e4e6e51714021d5e5a565e5159555d535b57dfd0d8d4dcd2dad6ded1d9d5ddd3dbd73f61e2a4c953a64e9b3e63e6acd973e6ce9bbf60e1a2c54b962e5bbe62e5aad56bd6ae5bbf61e3a6cd5bb66edbbe63e7aedd7bf6eedb7fe0e0a1c3478e1e3b7ee2e4a9d367ce9e3b7fe1e2a5cb57ae5ebb7ee3e6addb77eedebbffe0e1a3c74f9e3e7bfee2e5abd76fdebe7bffe1e3a7cf5fbe7efbfee3e7afdf7ffefefb0f74de281a45544700"), 0)?
+	assert_eq(s.len, 1186)
+	assert_eq(s, string(want))
+	assert_eq(crc32(s), 0xbbae9593)
+}
+
+test "compress then inflate: empty, one byte, text" {
+	for lv in 1..10 {
+		for s in ["", "x", "hello hello hello hello", strings.repeat("abcabcabd", 500)] {
+			z := compress(s, lv)?
+			assert_eq(inflate(z, 0)?, s)
+		}
+	}
+}

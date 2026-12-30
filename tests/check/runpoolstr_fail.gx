@@ -1,0 +1,10 @@
+// a string made in a pool, stored outside it, then read
+fn main() {
+	mut s := ""
+	for i in 0..2 {
+		pool {
+			s = "x ${i}"
+		}
+	}
+	println(s)
+}

@@ -1,0 +1,4 @@
+fn main() {
+	n := -1
+	c := chan[int](n)
+}

@@ -1,0 +1,7 @@
+// imported by cbound.gx: a module's crossings are listed under its own name
+#include <unistd.h>
+fn C.getpid() i32
+
+pub fn pid() int {
+	return int(C.getpid())
+}

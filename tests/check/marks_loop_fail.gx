@@ -1,0 +1,45 @@
+// a loop's element is read-only, whatever it holds;
+// for mut names it in place (xs[i]), over a variable, a field, or a value
+// it holds for the loop (one error per function)
+struct P { n int }
+struct Row { n int; xs []int; p &P }
+
+fn plain(mut rows []Row) {
+	for r in rows {
+		r.p.n = 7                                        // refused: read-only, though rows isn't
+	}
+}
+fn plain_xs(mut rows []Row) {
+	for r in rows {
+		r.xs[0] = 5                                      // refused
+	}
+}
+fn in_place(mut rows []Row) {
+	for mut r in rows {
+		r.n = r.n * 10                                   // fine: rows[i].n
+		r.xs[0] = 5
+		r.p.n = 7
+	}
+	for i, mut r in rows {
+		r.n += i                                         // fine
+	}
+}
+fn made() []Row { return [Row{n: 1, xs: [1], p: &P{n: 1}}] }
+fn of_value() int {
+	mut t := 0
+	for mut r in made() {                                // fine: held for the loop
+		r.n++
+		t += r.n
+	}
+	return t
+}
+fn ro_rows(rows []Row) {
+	for mut r in rows {
+		r.n = 1                                          // refused: rows is read-only
+	}
+}
+fn main() {
+	mut rows := [Row{n: 1, xs: [1], p: &P{n: 1}}]
+	in_place(rows)
+	println("${rows[0].n} ${of_value()}")
+}

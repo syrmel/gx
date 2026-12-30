@@ -1,0 +1,3 @@
+tests/check/marks_keep_warn.gx:6:14: warning: keep isn't needed on 'n': look doesn't keep it past the call (what it returns needs no mark) [W1005]
+tests/check/marks_keep_warn.gx:8:18: warning: keep isn't needed on 'n': give doesn't keep it past the call (what it returns needs no mark) [W1005]
+tests/check/marks_keep_warn.gx:8:18: warning: mut isn't needed on 'n': nothing here writes through it, reassigns it, or hands it on where it could be written [W1006]

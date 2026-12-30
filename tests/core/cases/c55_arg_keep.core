@@ -1,0 +1,22 @@
+# the same through a function that passes its parameter on to a keep one: nothing is stored through any argument,
+# and what is kept comes back in the result (gxc: E2026)
+# expect: refused
+# fault-under: arg-keep
+fn mk(keep p &Leaf) &N {
+    return new N{l=p}
+}
+fn wrap(q &Leaf) &N {
+    return mk(q)
+}
+fn g(into o &N) {
+    let y = Leaf{x=7}
+    let n = wrap(&y)
+    let l = n.l
+    o.l = l
+}
+fn main() {
+    let a = new N{}
+    g(a)
+    let b = a.l
+    let c = b.x
+}

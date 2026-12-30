@@ -1,0 +1,421 @@
+// hole 10 (0.39.0): a parameter stored in a local, then data stored (the caller gives pool text) through it
+// (part 2); gxc 0.38.0 accepted every function here
+struct U {
+	name string
+	items list[int]
+}
+
+struct S {
+	t &U
+}
+
+struct O {
+	s &S
+}
+
+fn set(mut s &S, keep mut p &U) {
+	s.t = p
+}
+
+interface Setter {
+	fn (mut) put(keep mut p &U)
+}
+
+fn (mut s &S) put(keep mut p &U) {
+	s.t = p
+}
+
+struct W {
+	s &S
+}
+
+enum Box {
+	No
+	Has { s &S }
+}
+
+fn setw(mut w W, keep mut p &U) {
+	w.s.t = p
+}
+
+fn put0(mut a []&U, keep mut p &U) {
+	a[0] = p
+}
+
+fn put1(mut m map[int]&U, keep mut p &U) {
+	m[1] = p
+}
+
+fn same(keep mut s &S) &S {
+	return s
+}
+
+fn inner(keep mut o &O) &S {
+	return o.s
+}
+
+
+fn w_callee_data(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	set(s, p)
+	mut y := s
+	y.t.name = q
+}
+
+fn call_callee_data() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_callee_data(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_slab_store(keep into p &U, keep q string) {
+	mut sl := slab[S]()
+	id := sl.add(S{t: &U{name: "", items: list[int]{}}})
+	sl[id].t = p
+	sl[id].t.name = q
+}
+
+fn call_slab_store() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_slab_store(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_bind_ctx(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	g := bind(set, s)
+	g(p)
+	s.t.name = q
+}
+
+fn call_bind_ctx() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_bind_ctx(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_iface(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut i := Setter(s)
+	i.put(p)
+	s.t.name = q
+}
+
+fn call_iface() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_iface(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_method(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	s.put(p)
+	s.t.name = q
+}
+
+fn call_method() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_method(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_byvalue(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut w := W{s: s}
+	setw(w, p)
+	s.t.name = q
+}
+
+fn call_byvalue() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_byvalue(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_byvalue_lit(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	setw(W{s: s}, p)
+	s.t.name = q
+}
+
+fn call_byvalue_lit() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_byvalue_lit(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_slice_arg(keep mut p &U, keep q string) {
+	mut a := [&U{name: "", items: list[int]{}}]
+	put0(a, p)
+	a[0].name = q
+}
+
+fn call_slice_arg() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_slice_arg(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_map_arg(keep mut p &U, keep q string) {
+	mut m := map[int]&U{}
+	put1(m, p)
+	mut x := m[1]
+	x.name = q
+}
+
+fn call_map_arg() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_map_arg(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_ret_alias(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut y := same(s)
+	y.t = p
+	s.t.name = q
+}
+
+fn call_ret_alias() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_ret_alias(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_ret_field(keep mut p &U, keep q string) {
+	mut o := &O{s: &S{t: &U{name: "", items: list[int]{}}}}
+	mut y := inner(o)
+	y.t = p
+	o.s.t.name = q
+}
+
+fn call_ret_field() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_ret_field(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_opt_or(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut o := ?&S(none)
+	o = s
+	mut y := o or { return }
+	y.t = p
+	s.t.name = q
+}
+
+fn call_opt_or() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_opt_or(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_match_bind(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut e := Box.Has{s: s}
+	match e {
+		Has(h) { h.s.t = p }
+		No {}
+	}
+	s.t.name = q
+}
+
+fn call_match_bind() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_match_bind(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_task(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	taskgroup {
+		spawn set(s, p)
+	}
+	s.t.name = q
+}
+
+fn call_task() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_task(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_two_params_call(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut w := W{s: s}
+	mut w2 := w
+	setw(w2, p)
+	w.s.t.name = q
+}
+
+fn call_two_params_call() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_two_params_call(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_ring3(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut y := s
+	mut z := y
+	z.t = p
+	s.t.name = q
+}
+
+fn call_ring3() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_ring3(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn w_stored_then(keep mut p &U, keep q string) {
+	mut s := &S{t: &U{name: "", items: list[int]{}}}
+	mut o := &O{s: s}
+	s.t = p
+	o.s.t.name = q
+}
+
+fn call_stored_then() {
+	mut u := &U{name: "a", items: list[int]{}}
+	pool {
+		q := "request-${1}"
+		w_stored_then(u, q)
+	}
+	pool {
+		junk := "overwritten-${12345678}"
+		println(junk)
+	}
+	println(u.name)
+}
+
+fn main() {
+	call_callee_data()
+	call_slab_store()
+	call_bind_ctx()
+	call_iface()
+	call_method()
+	call_byvalue()
+	call_byvalue_lit()
+	call_slice_arg()
+	call_map_arg()
+	call_ret_alias()
+	call_ret_field()
+	call_opt_or()
+	call_match_bind()
+	call_task()
+	call_two_params_call()
+	call_ring3()
+	call_stored_then()
+}

@@ -1,0 +1,36 @@
+// rule 23, finer: in a pool's own block a local made there, holding only what was made for it and
+// reached by nothing else, can be given to an into parameter or to one that keeps a value made in the pool
+struct Log {
+	lines list[string]
+	sub   &Sub
+}
+
+struct Sub {
+	tag string
+}
+
+fn note(into l &Log, i int) {
+	l.lines.push("line ${i} made in the pool, long enough to see")
+	l.sub.tag = "tag ${i} made in the pool, long enough to see"
+}
+
+fn keepline(mut l &Log, keep s string) {
+	l.sub.tag = s
+}
+
+fn mkname(i int) string {
+	return "name ${i} made in the pool, long enough to see"
+}
+
+fn main() {
+	for i in 0..3 {
+		pool {
+			mut log := &Log{lines: list[string]{}, sub: &Sub{tag: "t"}}
+			note(log, i)
+			keepline(log, mkname(i))
+			println(log.lines.len)
+			println(log.lines[0])
+			println(log.sub.tag)
+		}
+	}
+}

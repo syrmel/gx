@@ -1,0 +1,1 @@
+tests/lex/define_fail.gx:1:1: error: only #include, #link, #stdout, #taskstack, #maphash and #signals are allowed here; put other preprocessor lines in a C { } block [E0074]

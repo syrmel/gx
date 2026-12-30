@@ -1,0 +1,7 @@
+fn main() {
+	mut m := map[string]string{}
+	m["a"] = "alpha"
+	x := m["a"]
+	m.remove("a")
+	println("${x} ${m.len}")
+}

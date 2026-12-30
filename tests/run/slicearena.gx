@@ -1,0 +1,76 @@
+// A list grows in the arena its storage is in, also through a helper: one
+// that pushes onto a pool's list allocates in that pool, not in the global
+// arena (SPEC 9.3). Run under ASan by e2e with poisoning.
+fn C.gxr_arena_chunks() i32
+
+fn add(mut out list[u8], s string) {
+	out.extend(s)
+}
+
+fn add_n(mut xs list[int], n int) {
+	for i in 0..n {
+		xs.push(i)
+	}
+}
+
+fn work(k int, i int, n int) []int {
+	mut r := list[int]{}
+	for j in 0..k + i {
+		r.push(j)
+	}
+	return r.take()
+}
+
+fn main() {
+	base := C.gxr_arena_chunks()
+	for round in 0..2000 {
+		pool {
+			mut out := list[u8]{}
+			for _ in 0..50 {
+				add(out, "a line of text that is long enough to grow the buffer\n")
+			}
+			if round == 0 {
+				println("${out.len}")
+			}
+		}
+	}
+	// the global arena didn't grow with the rounds
+	println("chunks grew by ${C.gxr_arena_chunks() - base}")
+
+	// an outer slice, grown through a pointer inside nested pools: outer storage
+	mut outer := list[int]{}
+	pool {
+		pool {
+			add_n(outer, 100)
+		}
+	}
+	println("${outer.len} ${outer[99]}")
+
+	// a view of an outer slice, pushed inside a pool: a copy in the outer arena
+	mut view := list(outer[10..20])
+	pool {
+		view.push(7)
+	}
+	println("${view.len} ${view[10]} ${outer[20]}")
+
+	// kept, read from a map, received, returned by threads: then grown
+	mut kept := list[int]{}
+	pool {
+		mut tmp := list[int]{1, 2}
+		add_n(tmp, 3)
+		kept.extend(tmp) // copied into kept's storage, made outside the pool (lift copies no list)
+	}
+	add_n(kept, 2)
+	println("${kept.len}")
+	mut m := map[string][]int{}
+	pool {
+		m["k"] = [1, 2, 3]
+	}
+	mut got := list(m["k"])
+	add_n(got, 5)
+	println("${got.len} ${m["k"].len}")
+	mut results := parallel(4, bind(work, 3))
+	mut first := list(results[0])
+	add_n(first, 10)
+	println("${first.len} ${results[3].len}")
+}

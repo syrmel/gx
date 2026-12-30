@@ -1,0 +1,14 @@
+# rule 13: a value made in a pool inside the taskgroup is given to a task: the task could outlive it
+# expect: refused
+# fault-under: task13
+fn work(p &N) {
+    let x = p.x
+}
+fn main() {
+    taskgroup {
+        pool {
+            let c = new N{}
+            spawn work(c)
+        }
+    }
+}

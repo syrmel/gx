@@ -1,0 +1,2 @@
+tests/check/noalloc_failing_fail.gx:6:16: error: digit allocates in its caller's arena when it fails (an interpolation), but is declared noalloc: make it in a pool { } inside, or drop noalloc [E2022]
+tests/check/noalloc_failing_fail.gx:4:9: note: digit is declared noalloc here

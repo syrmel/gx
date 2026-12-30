@@ -1,0 +1,10 @@
+struct Acc { total int }
+fn work(mut a &Acc, i int, n int) int {
+	a.total += i
+	return i
+}
+fn main() {
+	mut acc := &Acc{total: 0}
+	r := parallel(4, bind(work, acc))
+	println("${r.len}")
+}

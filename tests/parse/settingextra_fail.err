@@ -1,0 +1,1 @@
+tests/parse/settingextra_fail.gx:1:1: error: unexpected text 'oops' after the value of #stdout [E0051]

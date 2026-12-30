@@ -1,0 +1,1 @@
+tests/lex/octal_fail.gx:2:7: error: octal literal needs digits (0-7) after 0o [E0010]

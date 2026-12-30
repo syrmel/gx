@@ -1,0 +1,1 @@
+tests/check/habit_for_fail.gx:2:8: error: expected '{', got ':=' (G's for has no init; condition; step: write for i in 0..n { }, or for cond { }) [E0084]

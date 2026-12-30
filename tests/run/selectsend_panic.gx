@@ -1,0 +1,10 @@
+// a select that sends on a closed channel panics (the same check as send's, in the select path)
+fn main() {
+	c := chan[int](1)
+	c.close()
+	select {
+		c.send(1) {
+			println("sent")
+		}
+	} or {}
+}

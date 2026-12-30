@@ -1,0 +1,1 @@
+tests/parse/assign_fail.gx:2:4: error: left side is not assignable [E0036]

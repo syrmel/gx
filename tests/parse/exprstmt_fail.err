@@ -1,0 +1,1 @@
+tests/parse/exprstmt_fail.gx:2:2: error: expression statement must be a call [E0038]

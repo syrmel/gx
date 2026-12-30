@@ -1,0 +1,2 @@
+tests/check/poolfor_noblock_fail.gx:3:3: error: expected '{', got 'println' [E0084]
+tests/check/poolfor_noblock_fail.gx:5:1: error: expected declaration (fn, struct, enum, interface, const, test, import, #include, #link or C block), got '}' [E0084]

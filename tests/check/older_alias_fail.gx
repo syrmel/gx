@@ -1,0 +1,26 @@
+// rule 23, finer: an alias of a local made in the pool: what is stored through it is held by the local
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+fn deep(into w &Wrap, i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	for i in 0..3 {
+		pool {
+			mut w := &Wrap{n: &Node{name: "b", kids: list[string]{}}}
+			mut v := w
+			v.n = node
+			deep(w, i)
+		}
+	}
+	println(node.name)
+}

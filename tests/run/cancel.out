@@ -1,0 +1,21 @@
+child: sleep cancelled
+child: the next wait fails too (cancelled)
+reader: wait_read cancelled
+sender: send cancelled
+receiver: recv cancelled
+sleeper: sleep cancelled
+sleeper: the next wait fails too (cancelled)
+child: defer ran
+sleeper: defer ran
+parent: its taskgroup ended
+parent: then sleep cancelled
+--
+in a loop: sleep cancelled
+in a loop: the next wait fails too (cancelled)
+in a loop: defer ran
+--
+by ?: sleep cancelled
+by ?: the next wait fails too (cancelled)
+by ?: defer ran
+first failed: empty
+done

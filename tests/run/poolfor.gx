@@ -1,0 +1,41 @@
+// for <head> pool { }: each iteration's body is a pool; the head runs outside it
+fn find(xs []int, want int) int {
+	for x in xs pool {
+		s := "item ${x}"
+		if x == want {
+			return s.len
+		}
+	}
+	return -1
+}
+
+fn main() {
+	mut n := 0
+	for i in 0..4 pool {
+		s := "x${i}"
+		if i == 1 {
+			continue
+		}
+		n += s.len
+	}
+	println("range ${n}")
+	for n < 10 pool {
+		n += 3
+	}
+	println("cond ${n}")
+	mut k := 0
+	for pool {
+		k++
+		if k > 2 {
+			break
+		}
+	}
+	println("infinite ${k}")
+	xs := [10, 20, 30]
+	println("find ${find(xs, 20)} ${find(xs, 99)}")
+	mut total := 0
+	for i, x in xs pool {
+		total += i * x
+	}
+	println("indexed ${total}")
+}

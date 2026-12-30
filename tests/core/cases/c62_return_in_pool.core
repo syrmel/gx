@@ -1,0 +1,17 @@
+# a return from inside a pool ends the pool: the caller goes on in its own blocks
+# expect: ok
+fn f(keep p &N) &N {
+    pool {
+        loop {
+            return p
+        }
+    }
+}
+fn main() {
+    let a = new N{}
+    pool {
+        let b = new N{}
+        let c = f(b)
+    }
+    a.g = f(a)
+}

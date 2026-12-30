@@ -1,0 +1,20 @@
+# Docker build context (docker/*.Dockerfile): the sources only. Objects and
+# binaries built on the host are for its C library, and make would take
+# them as up to date.
+.git
+**/*.o
+/gxc
+/gxc-tcc
+/gxc-install
+/tests/ast_test
+/tests/gx_hello
+/examples/gcron
+/examples/gjq
+/private
+/fuzz-failures
+/editors/vscode/node_modules
+/editors/vscode/*.vsix
+/coreutils/bin
+/src/rt_tasks.h
+/src/rt_decimal.h
+/src/rt_threads.h

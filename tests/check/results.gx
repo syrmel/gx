@@ -1,0 +1,43 @@
+fn parse_digit(c u8) !int {
+	if c < '0' || c > '9' {
+		return error("not a digit: ${c}")
+	}
+	return int(c - '0')
+}
+
+fn find(s string, ch u8) ?int {
+	for i in 0..s.len {
+		if s[i] == ch {
+			return i
+		}
+	}
+	return none
+}
+
+fn sum(s string) !int {
+	mut total := 0
+	for i in 0..s.len {
+		total += parse_digit(s[i])?
+	}
+	return total
+}
+
+fn save(ok bool) ! {
+	if !ok {
+		return error("save failed")
+	}
+}
+
+fn main() {
+	a := parse_digit('7') or { -1 }
+	b := parse_digit('x') or {
+		println(err.msg)
+		0
+	}
+	pos := find("hello", 'l') or { 99 }
+	n := sum("123") or { panic(err.msg) }
+	save(true) or { println("unreachable") }
+	for i in 0..3 {
+		v := parse_digit('a') or { continue }
+	}
+}

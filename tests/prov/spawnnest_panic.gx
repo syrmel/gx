@@ -1,0 +1,37 @@
+// gxc -P, a task's task: the pool of the first spawner is found through both
+// tasks. The grandchild's store of a pointer into it, written by C past the
+// checker, into memory outside that pool panics
+C {
+	static void put(void *slot, void *p) { *(void **)slot = p; }
+}
+fn C.put(slot &void, p &void)
+
+struct Box {
+	s string
+	next ?&Box
+}
+
+fn work(keep mut outer &Box, mut raw []u8) {
+	mut held := outer
+	C.put(&held, raw.cptr())
+	outer.next = held
+}
+
+fn mid(mut outer &Box, mut raw []u8) {
+	pool {
+		taskgroup {
+			spawn work(outer, raw)
+		}
+	}
+}
+
+fn main() {
+	mut outer := &Box{s: "outer", next: none}
+	pool {
+		mut raw := []u8.zero(64)
+		taskgroup {
+			spawn mid(outer, raw)
+		}
+	}
+	println("not caught: the first spawner's pool")
+}

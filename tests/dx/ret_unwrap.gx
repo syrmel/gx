@@ -1,0 +1,19 @@
+// dx: unwrapping a result keeps what it is as given: ? and or { } too
+struct N { n int }
+fn find(xs []&N, k int) ?&N {
+	for x in xs {
+		if x.n == k {
+			return x
+		}
+	}
+	return none
+}
+fn main() {
+	mut ns := [&N{n: 1}, &N{n: 2}]
+	mut p := find(ns, 2) or { return }
+	p.n = 20
+	ro := ns.clone()
+	mut q := find(ro, 1) or { return }
+	q.n = 10 // want error
+	println("${ns[1].n}")
+}

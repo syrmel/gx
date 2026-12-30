@@ -1,0 +1,9 @@
+// dx: a map doesn't change while a loop reads it
+fn main() {
+	mut m := map[string]int{}
+	m["a"] = 1
+	for k, v in m {
+		m.remove(k) // want error
+	}
+	println("${m.len}")
+}

@@ -1,0 +1,21 @@
+// The failure's message is made where the taskgroup is: inside a pool, it
+// can't be stored outside without lift()
+struct Log {
+	last string
+}
+
+fn may(n int) ! {
+	return error("failed ${n}")
+}
+
+fn main() {
+	mut log := &Log{last: ""}
+	pool {
+		taskgroup {
+			spawn may(1)
+		} or e {
+			log.last = e.msg
+		}
+	}
+	println(log.last)
+}

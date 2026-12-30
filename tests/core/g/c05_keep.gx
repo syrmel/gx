@@ -1,0 +1,21 @@
+// c05: a callee keeps a pool value in an outer one
+// expect: refused E2012
+struct N {
+	g ?&N
+	x int
+}
+
+fn put(keep mut q &N, mut p &N) {
+	p.g = q
+}
+
+fn main() {
+	mut outer := &N{g: none, x: 0}
+	pool {
+		mut a := &N{g: none, x: 1}
+		put(a, outer)
+	}
+	if p := outer.g {
+		println("${p.x}")
+	}
+}

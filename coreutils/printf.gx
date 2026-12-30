@@ -1,0 +1,375 @@
+// printf: format and print data (GNU coreutils' printf, C locale).
+//   printf FORMAT [ARGUMENT]...
+// The format is reused while arguments remain. Conversions: d i o u x X
+// (64-bit), f F e E g G a A (double, where GNU uses long double), s b q c,
+// and %%; flags, width and precision (also *). Escapes \\ \" \a \b \c \e
+// \f \n \r \t \v \NNN \xHH \uHHHH \UHHHHHHHH. Numbers: decimal, 0x hex,
+// 0 octal, 'c for a character's code.
+#stdout full
+#include <errno.h>
+#include <stdlib.h>
+import "lib/fmt.gx"
+import "lib/strings.gx"
+import "common.gx"
+import "lib/os.gx"
+
+C {
+	/* s as an integer by C's rules (base 0): status 0 ok, 1 not a number,
+	 * 2 trailing characters, 3 out of range (clamped); *end where it stopped */
+	static int pf_int(const char *s, int is_unsigned, int64_t *v, uint64_t *u)
+	{
+		char *end;
+
+		errno = 0;
+		if (is_unsigned) {
+			*u = strtoull(s, &end, 0);
+		} else {
+			*v = strtoll(s, &end, 0);
+		}
+		if (end == s)
+			return 1;
+		if (errno == ERANGE)
+			return 3;
+		return *end ? 2 : 0;
+	}
+
+	static int pf_float(const char *s, double *d)
+	{
+		char *end;
+
+		errno = 0;
+		*d = strtod(s, &end);
+		if (end == s)
+			return 1;
+		if (errno == ERANGE)
+			return 3;
+		return *end ? 2 : 0;
+	}
+
+}
+
+fn C.pf_int(s &C.char, is_unsigned i32, v &i64, u &u64) i32
+fn C.pf_float(s &C.char, d &f64) i32
+
+// what one run of the format did
+struct Run {
+	used int       // arguments consumed
+	stop bool      // \c: stop all output
+	failed bool    // a conversion error was reported
+	directives int // conversions in the format
+}
+
+fn main() int {
+	a := os.args()
+	if a.len == 2 && (a[1] == "--help" || a[1] == "--version") {
+		println(if a[1] == "--help" { "Usage: printf FORMAT [ARGUMENT]..." } else { "printf (G coreutils)" })
+		return 0
+	}
+	if a.len < 2 {
+		return common.usage("missing operand")
+	}
+	format := a[1]
+	rest := a[2..]
+	mut at := 0
+	mut failed := false
+	for pool {
+		mut out := list[u8]{}
+		r := run(format, rest, at, out)
+		print(out)
+		failed = failed || r.failed
+		at += r.used
+		if r.stop {
+			break
+		}
+		if r.directives == 0 && at < rest.len {
+			common.warn("warning: ignoring excess arguments, starting with ${common.q(rest[at])}")
+			break
+		}
+		if at >= rest.len || r.used == 0 {
+			break
+		}
+	}
+	return if failed { 1 } else { 0 }
+}
+
+fn run(f string, a []string, start int, mut out list[u8]) Run {
+	mut r := Run{used: 0, stop: false, failed: false, directives: 0}
+	mut i := 0
+	for i < f.len {
+		c := f[i]
+		if c == '\\' {
+			e := escape(f, i + 1, false)
+			if e.stop {
+				r.stop = true
+				return r
+			}
+			out.extend(e.bytes)
+			i = e.next
+			continue
+		}
+		if c != '%' {
+			out.push(c)
+			i++
+			continue
+		}
+		if i + 1 < f.len && f[i + 1] == '%' {
+			out.push('%')
+			i += 2
+			continue
+		}
+		// %[flags][width][.precision][length]conversion
+		begin := i
+		i++
+		mut sp := fmt.plain(0)
+		for i < f.len && "-+ #0'".contains(string(f[i])) {
+			match f[i] {
+				'-' { sp.left = true }
+				'+' { sp.plus = true }
+				' ' { sp.space = true }
+				'#' { sp.alt = true }
+				'0' { sp.zero = true }
+				else {} // ' (grouping): none in the C locale
+			}
+			i++
+		}
+		if i < f.len && f[i] == '*' {
+			w := int_arg(a, start + r.used, &r)
+			if w < 0 { // a negative width is the - flag and its size, as C
+				sp.left = true
+			}
+			sp.width = if w < 0 { -w } else { w }
+			i++
+		} else {
+			for i < f.len && f[i] >= '0' && f[i] <= '9' {
+				sp.width = sp.width * 10 + int(f[i] - '0')
+				i++
+			}
+		}
+		if i < f.len && f[i] == '.' {
+			sp.prec = 0
+			i++
+			if i < f.len && f[i] == '*' {
+				p := int_arg(a, start + r.used, &r)
+				sp.prec = if p < 0 { -1 } else { p } // negative: as if none
+				i++
+			} else {
+				for i < f.len && f[i] >= '0' && f[i] <= '9' {
+					sp.prec = sp.prec * 10 + int(f[i] - '0')
+					i++
+				}
+			}
+		}
+		for i < f.len && "hlLjzt".contains(string(f[i])) {
+			i++
+		}
+		if i >= f.len || !"diouxXfFeEgGaAcsbq".contains(string(f[i])) {
+			end := if i < f.len { i + 1 } else { i }
+			print(*out) // what came before is printed, as GNU does
+			common.warn("${f[begin..end]}: invalid conversion specification")
+			exit(1)
+		}
+		conv := f[i]
+		i++
+		r.directives++
+		arg := if start + r.used < a.len { a[start + r.used] } else { "" }
+		has_arg := start + r.used < a.len
+		if has_arg {
+			r.used++
+		}
+		sp.verb = conv
+		match conv {
+			'd', 'i' {
+				out.extend(fmt.signed(signed(arg, has_arg, &r), sp))
+			}
+			'o', 'u', 'x', 'X' {
+				out.extend(fmt.unsigned(unsigned(arg, has_arg, &r), sp))
+			}
+			'f', 'F', 'e', 'E', 'g', 'G', 'a', 'A' {
+				mut d := 0.0
+				if has_arg {
+					st := C.pf_float(arg.cstr(), &d)
+					if st != 0 {
+						number_error(arg, st, &r)
+					}
+				}
+				out.extend(fmt.float(d, sp))
+			}
+			'c' {
+				sp.prec = -1
+				out.extend(fmt.str(arg, sp))
+			}
+			's' {
+				out.extend(fmt.str(arg, sp))
+			}
+			'q' { // as %s of the quoted text, its width only
+				sp.verb = 's'
+				sp.prec = -1
+				out.extend(fmt.str(quote(arg), sp))
+			}
+			else {
+				// %b: the argument's escapes, \0NNN octal; \c stops everything
+				mut b := list[u8]{}
+				mut k := 0
+				for k < arg.len {
+					if arg[k] != '\\' {
+						b.push(arg[k])
+						k++
+						continue
+					}
+					e := escape(arg, k + 1, true)
+					if e.stop {
+						out.extend(fmt.str(string(b), bsp(sp)))
+						r.stop = true
+						return r
+					}
+					b.extend(e.bytes)
+					k = e.next
+				}
+				out.extend(fmt.str(string(b), bsp(sp)))
+			}
+		}
+	}
+	return r
+}
+
+// %q: the shell-escape quoting of quotef, but '' for the empty string
+fn quote(s string) string {
+	return common.qf(s)
+}
+
+// %b's text: as %s, its width only
+fn bsp(sp fmt.Spec) fmt.Spec {
+	mut b := sp
+	b.verb = 's'
+	b.prec = -1
+	return b
+}
+
+fn number_error(arg string, st i32, mut r &Run) {
+	r.failed = true
+	match st {
+		1 {
+			common.warn("${common.q(arg)}: expected a numeric value")
+		}
+		2 {
+			common.warn("${common.q(arg)}: value not completely converted")
+		}
+		else {
+			common.warn("${common.q(arg)}: Numerical result out of range")
+		}
+	}
+}
+
+// 'c or "c: the character's code
+fn char_code(arg string) ?u64 {
+	if arg.len >= 2 && (arg[0] == '\'' || arg[0] == '"') {
+		return u64(arg[1])
+	}
+	return none
+}
+
+fn signed(arg string, has bool, mut r &Run) i64 {
+	if !has {
+		return 0
+	}
+	if code := char_code(arg) {
+		return i64(code)
+	}
+	mut v := 0
+	mut u := u64(0)
+	st := C.pf_int(arg.cstr(), 0, &v, &u)
+	if st != 0 {
+		number_error(arg, st, r)
+	}
+	return v
+}
+
+fn unsigned(arg string, has bool, mut r &Run) u64 {
+	if !has {
+		return 0
+	}
+	if code := char_code(arg) {
+		return code
+	}
+	mut v := 0
+	mut u := u64(0)
+	t := arg.trim()
+	if t.starts_with("-") {
+		st := C.pf_int(arg.cstr(), 0, &v, &u) // as C's strtoumax: -1 wraps
+		if st != 0 {
+			number_error(arg, st, r)
+		}
+		return u64%(v)
+	}
+	st := C.pf_int(arg.cstr(), 1, &v, &u)
+	if st != 0 {
+		number_error(arg, st, r)
+	}
+	return u
+}
+
+fn int_arg(a []string, at int, mut r &Run) i64 {
+	if at >= a.len {
+		return 0
+	}
+	r.used++
+	return signed(a[at], true, r)
+}
+
+struct Esc {
+	bytes string
+	next int
+	stop bool
+}
+
+// the escape after a backslash at s[i]; in %b arguments (b), octal is \0NNN
+fn escape(s string, i int, b bool) Esc {
+	if i >= s.len {
+		return Esc{bytes: "\\", next: i, stop: false}
+	}
+	c := s[i]
+	simple := "\\\"abefnrtv"
+	values := [u8('\\'), '"', 7, 8, 27, 12, 10, 13, 9, 11]
+	if k := simple.index(string(c)) {
+		return Esc{bytes: string(values[k]), next: i + 1, stop: false}
+	}
+	if c == 'c' {
+		return Esc{bytes: "", next: i + 1, stop: true}
+	}
+	if c >= '0' && c <= '7' {
+		mut j := i
+		mut max := 3
+		if b && c == '0' {
+			j++ // \0NNN
+		}
+		mut v := u32(0)
+		for j < s.len && max > 0 && s[j] >= '0' && s[j] <= '7' {
+			v = v * 8 + u32(s[j] - '0')
+			j++
+			max--
+		}
+		return Esc{bytes: string(u8(v)), next: j, stop: false}
+	}
+	if c == 'x' || c == 'u' || c == 'U' {
+		max := match c {
+			'x' { 2 }
+			'u' { 4 }
+			else { 8 }
+		}
+		mut j := i + 1
+		mut v := u32(0)
+		for j < s.len && j < i + 1 + max && strings.hex_value(s[j]) >= 0 {
+			v = v * 16 + u32(strings.hex_value(s[j]))
+			j++
+		}
+		if j == i + 1 {
+			common.warn("missing hexadecimal number in escape")
+			exit(1)
+		}
+		if c != 'x' && v >= 0x80 { // the C locale has no such character: GNU writes the escape
+			return Esc{bytes: if c == 'u' { "\\u${v:04X}" } else { "\\U${v:08X}" }, next: j, stop: false}
+		}
+		return Esc{bytes: string(u8(v)), next: j, stop: false}
+	}
+	return Esc{bytes: string([u8('\\'), c]), next: i + 1, stop: false}
+}

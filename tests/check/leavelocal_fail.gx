@@ -1,0 +1,20 @@
+// A return in a match expression's arm is checked as any return: a local's
+// address can't be returned
+struct S {
+	n int
+}
+
+fn make(k int) &S {
+	mut v := S{n: k}
+	x := match k {
+		0 { 1 }
+		else { return &v }
+	}
+	return &S{n: x}
+}
+
+fn main() {
+	q := make(1)
+	r := &S{n: 2}
+	println("${q.n + r.n}")
+}

@@ -1,0 +1,13 @@
+# the limit K2 (INVARIANTS 7): two names for one object reached through memory are not seen. a and b are
+# different variables whose g fields are one node, so the callee that changes a's part changes b's. Accepted, and
+# the model's oracle says K2 (not a fault: the two names differ)
+# expect: K2
+fn put(mut p &N, q &N) {
+    let x = q.x
+}
+fn main() {
+    let c = new N{}
+    let a = new N{g=c}
+    let b = new N{g=c}
+    put(a, b)
+}

@@ -1,0 +1,248 @@
+// ptr: the order book as it is natural to write it, with pointers: each
+// side a treap of price levels, each level a doubly linked list of its
+// orders, oldest first; a map from id to order for cancels.
+//
+//   ptr [-q] < messages      (tests/book/gen.gx's format; ref.py's output)
+//
+// It leaks: levels and orders are allocated in the program's arena, which
+// G frees only at exit, so memory grows with every order ever added, not
+// with the orders resting. This is the program today's G can't bound.
+#stdout full
+
+import "lib/io.gx"
+import "msg.gx"
+import "lib/os.gx"
+
+struct Order {
+	id int
+	buy bool
+	price int
+	qty int
+	owner string
+	prev ?&Order
+	next ?&Order
+	level &Level
+}
+
+struct Level {
+	price int
+	qty int
+	count int
+	head ?&Order
+	tail ?&Order
+	left ?&Level
+	right ?&Level
+	prio u64
+}
+
+struct Book {
+	bids ?&Level
+	asks ?&Level
+	nbids int
+	nasks int
+	orders map[int]&Order
+	rng u64
+	st msg.Stats
+}
+
+fn (mut b &Book) prio() u64 {
+	b.rng ^= b.rng << 13
+	b.rng ^= b.rng >> 7
+	b.rng ^= b.rng << 17
+	return b.rng
+}
+
+fn find(mut root ?&Level, price int) ?&Level {
+	mut cur := root
+	for {
+		mut n := cur or { return none }
+		if price == n.price {
+			return n
+		}
+		cur = if price < n.price { n.left } else { n.right }
+	}
+}
+
+fn lowest(mut root ?&Level) ?&Level {
+	mut n := root or { return none }
+	for {
+		n = n.left or { return n }
+	}
+}
+
+fn highest(mut root ?&Level) ?&Level {
+	mut n := root or { return none }
+	for {
+		n = n.right or { return n }
+	}
+}
+
+fn insert(keep into root ?&Level, keep into n &Level) &Level {
+	mut r := root or { return n }
+	if n.price < r.price {
+		mut l := insert(r.left, n)
+		r.left = l
+		if l.prio > r.prio {
+			r.left = l.right
+			l.right = r
+			return l
+		}
+	} else {
+		mut g := insert(r.right, n)
+		r.right = g
+		if g.prio > r.prio {
+			r.right = g.left
+			g.left = r
+			return g
+		}
+	}
+	return r
+}
+
+// every price in a is below every price in b
+fn merge(keep into a ?&Level, keep into b ?&Level) ?&Level {
+	mut x := a or { return b }
+	mut y := b or { return a }
+	if x.prio > y.prio {
+		x.right = merge(x.right, y)
+		return x
+	}
+	y.left = merge(x, y.left)
+	return y
+}
+
+fn remove(into root ?&Level, price int) ?&Level {
+	mut r := root or { return none }
+	if price < r.price {
+		r.left = remove(r.left, price)
+		return r
+	}
+	if price > r.price {
+		r.right = remove(r.right, price)
+		return r
+	}
+	return merge(r.left, r.right)
+}
+
+// take o off its level, and the level off its side once it is empty
+fn unlink(keep into b &Book, keep into o &Order) {
+	l := o.level
+	if o.prev == none {
+		l.head = o.next
+	}
+	if o.next == none {
+		l.tail = o.prev
+	}
+	mut p := o.prev or { o }
+	if p != o {
+		p.next = o.next
+	}
+	mut n := o.next or { o }
+	if n != o {
+		n.prev = o.prev
+	}
+	l.qty -= o.qty
+	l.count--
+	b.orders.remove(o.id)
+	if l.count == 0 {
+		if o.buy {
+			b.bids = remove(b.bids, l.price)
+			b.nbids--
+		} else {
+			b.asks = remove(b.asks, l.price)
+			b.nasks--
+		}
+	}
+}
+
+fn rest(keep into b &Book, keep m msg.Msg, qty int) {
+	mut side := if m.buy { b.bids } else { b.asks }
+	mut l := find(side, m.price) or {
+		mut n := &Level{price: m.price, qty: 0, count: 0, head: none, tail: none, left: none, right: none, prio: b.prio()}
+		if m.buy {
+			b.bids = insert(b.bids, n)
+			b.nbids++
+		} else {
+			b.asks = insert(b.asks, n)
+			b.nasks++
+		}
+		n
+	}
+	mut o := &Order{id: m.id, buy: m.buy, price: m.price, qty: qty, owner: m.owner, prev: l.tail, next: none, level: l}
+	mut t := l.tail or { o }
+	if t != o {
+		t.next = o
+	} else {
+		l.head = o
+	}
+	l.tail = o
+	l.qty += qty
+	l.count++
+	b.orders[m.id] = o
+}
+
+fn apply(keep into b &Book, keep m msg.Msg) {
+	if m.cancel {
+		b.st.cancels++
+		mut o := b.orders.get(m.id) or {
+			b.st.misses++
+			return
+		}
+		unlink(b, o)
+		return
+	}
+	mut qty := m.qty
+	for qty > 0 {
+		mut best := (if m.buy { lowest(b.asks) } else { highest(b.bids) }) or { break }
+		if m.buy && best.price > m.price || !m.buy && best.price < m.price {
+			break
+		}
+		mut o := best.head or { break }
+		t := if qty < o.qty { qty } else { o.qty }
+		b.st.trade(m.id, o.id, best.price, t, o.owner == m.owner)
+		qty -= t
+		if t == o.qty {
+			unlink(b, o)
+		} else {
+			o.qty -= t
+			best.qty -= t
+		}
+	}
+	if qty > 0 {
+		rest(b, m, qty)
+	}
+}
+
+// the best 3 levels of a side: in order, or highest first (desc)
+fn tops(root ?&Level, desc bool, mut out list[msg.Top]) {
+	n := root or { return }
+	tops(if desc { n.right } else { n.left }, desc, out)
+	if out.len < 3 {
+		out.push(msg.Top{price: n.price, qty: n.qty, count: n.count})
+	}
+	if out.len < 3 {
+		tops(if desc { n.left } else { n.right }, desc, out)
+	}
+}
+
+fn main() {
+	a := os.args()
+	mut b := &Book{bids: none, asks: none, nbids: 0, nasks: 0, orders: map[int]&Order{}, rng: 2463534242, st: msg.stats(a.len > 1 && a[1] == "-q")}
+	// not msg.each: apply allocates what it keeps in the program's arena (gxc
+	// warns that this loop grows it: the leak this file shows), so
+	// it runs outside the pools, with each message kept there too
+	mut r := io.reader(io.stdin())
+	for {
+		mut m := msg.Msg{cancel: false, id: 0, buy: false, price: 0, qty: 0, owner: ""}
+		pool {
+			line := r.line() or { break }
+			m = lift(msg.parse(line))
+		}
+		apply(b, m)
+	}
+	mut bids := list[msg.Top]{}
+	mut asks := list[msg.Top]{}
+	tops(b.bids, true, bids)
+	tops(b.asks, false, asks)
+	msg.summary(b.st, b.orders.len, b.nbids, b.nasks, bids, asks)
+}

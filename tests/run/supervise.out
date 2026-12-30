@@ -1,0 +1,4 @@
+flaky: started 3 times
+proc.supervise: 3 crashes within 10000 ms, the last of worker 0, which exited with status 2
+always: started 3 times
+stopper: stopped

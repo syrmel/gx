@@ -1,0 +1,576 @@
+// gsyslog: a syslog collector. A G program meant to run for a long time.
+//
+//   gsyslog -o FILE [-u PORT] [-s PATH] [-t PORT] [options]
+//
+//   -u PORT   listen for UDP datagrams on PORT (0: one the system picks)
+//   -s PATH   listen on the Unix datagram socket PATH (/dev/log: a local syslog)
+//   -t PORT   listen for TCP, one message per line
+//   -o FILE   append the messages to FILE, one line each (see syslog.gx)
+//   -x RE     drop a message whose line matches RE (extended syntax; repeatable)
+//   -g RE     keep only messages whose line matches one of the -g (repeatable)
+//   -q N      the queue holds N messages (4096), and -Q BYTES at most BYTES (16 MiB)
+//   -b BYTES  ask for a kernel receive buffer of BYTES on the datagram sockets
+//             (4 MiB; 0: the system's default); the kernel clamps it to
+//             net.core.rmem_max, and what it gave is printed
+//   -m BYTES  the longest message taken (8192): a longer one is dropped, counted
+//   -c N      at most N TCP connections at once (1000)
+//   -I SECS   a TCP connection silent for SECS seconds is closed (60; 0: never);
+//             what it left unfinished is taken as its last message
+//   -R BYTES  start a new FILE when it reaches BYTES; -k N keeps N old ones (5):
+//             FILE.1 is the newest
+//   -i SECS   print the counters to stderr every SECS seconds
+//   -F FILE   read messages from FILE (- is stdin), one per line, instead of
+//             listening, and wait for each: a replay, nothing is dropped. A
+//             line longer than -m ends it, says so and exits 1 (raise -m)
+//   -T TIME   stamp every message with TIME (for tests)
+//
+// Messages are RFC 5424 or RFC 3164, or anything else, which is kept whole
+// and counted as unparsed. Bounded state: the queue, the message size, the
+// number of connections; nothing grows with uptime. Each datagram and each
+// line is parsed in a pool of its own.
+//
+// The drop policy: a receiver never waits for the writer. A message that finds
+// the queue full is dropped, counted as dropped_queue. A sink that can't be
+// written (the disk is full, the directory is gone) loses what it had buffered
+// and every message while it is down (dropped_sink); it is opened again at
+// most once a second, and a line is written to stderr when it fails and when
+// it is back. On SIGINT or SIGTERM the sockets close first, the writer then
+// has up to 5 s to write what is queued (what is left is dropped_shutdown),
+// and the counters are printed:
+//
+//   received = filtered + written + dropped_queue + dropped_sink
+//            + dropped_toolong + dropped_shutdown
+//
+// A message counts as written once it has been written out of the program's
+// buffer, which is every 100 ms of quiet, when it is full, and at the end.
+import "lib/flag.gx"
+import "lib/io.gx"
+import "lib/net.gx"
+import "lib/os.gx"
+import "lib/regex.gx"
+import "lib/time.gx"
+import "syslog.gx"
+
+struct Cfg {
+	udp int     // a port, -1: none
+	unix string // "": none
+	tcp int     // a port, -1: none
+	out string
+	from string
+	qcap int
+	qbytes int
+	rcvbuf int
+	max int
+	conns int
+	idle int   // seconds a TCP connection may be silent, 0: no limit
+	rotate int // bytes, 0: never
+	keep int
+	every int
+	stamp string
+	keep_re list[string]
+	drop_re list[string]
+}
+
+struct Stats {
+	received int
+	unparsed int
+	filtered int
+	written int
+	dropped_queue int
+	dropped_sink int
+	dropped_toolong int
+	dropped_shutdown int
+	tcp_refused int
+	conns int  // open now
+	qbytes int // the bytes in the queue now
+	rotations int
+	sink_errors int
+	failed int // the replay did not finish
+}
+
+fn counters(st &Stats) string {
+	return "received=${st.received} unparsed=${st.unparsed} filtered=${st.filtered} written=${st.written} dropped_queue=${st.dropped_queue} dropped_sink=${st.dropped_sink} dropped_toolong=${st.dropped_toolong} dropped_shutdown=${st.dropped_shutdown} tcp_refused=${st.tcp_refused} rotations=${st.rotations} sink_errors=${st.sink_errors}"
+}
+
+// the time of a message: the collector's own clock, in UTC
+fn stamp(cfg &Cfg) string {
+	if cfg.stamp != "" {
+		return cfg.stamp
+	}
+	tm := time.utc(os.now().sec)
+	return "${tm.year}-${tm.month:02}-${tm.day:02}T${tm.hour:02}:${tm.min:02}:${tm.sec:02}Z"
+}
+
+// takes a message: parsed, written as a line, and queued, or dropped if the
+// queue is full (wait: it waits instead, for a replay)
+fn submit(cfg &Cfg, mut st &Stats, q chan[string], raw string, wait bool) {
+	st.received++
+	e := syslog.parse(raw)
+	if e.unparsed {
+		st.unparsed++
+	}
+	line := syslog.format(e, stamp(cfg))
+	if (q.len >= cfg.qcap || st.qbytes + line.len > cfg.qbytes) && !wait {
+		st.dropped_queue++
+		return
+	}
+	st.qbytes += line.len
+	q.send(line) or {
+		st.qbytes -= line.len
+		st.dropped_shutdown++ // the queue is closed or the task cancelled
+	}
+}
+
+// datagrams from one socket, until the task is cancelled
+fn datagrams(cfg &Cfg, mut st &Stats, q chan[string], d net.Dgram) {
+	mut n := 0
+	mut errs := 0
+	for {
+		n++
+		if n % 64 == 0 {
+			yield() // let the writer run: a burst already in the socket must not fill the queue first
+		}
+		pool {
+			p := d.recv_max(cfg.max) or {
+				if err.kind == ErrorKind.TooLarge {
+					st.received++
+					st.dropped_toolong++
+					continue
+				}
+				if err.kind == ErrorKind.Cancelled || err.kind == ErrorKind.Broken {
+					break // shutting down, or the socket is closed
+				}
+				// anything else (ENOBUFS, ENOMEM): say so, the first of a run of them and every
+				// hundredth, wait a moment and read on: a collector that stops listening and says
+				// nothing is worse than one that complains
+				errs++
+				if errs % 100 == 1 {
+					eprintln("gsyslog: receive failed (${errs} in a row): ${err.msg}")
+				}
+				sleep(100) or { break }
+				continue
+			}
+			errs = 0
+			submit(cfg, st, q, p.data, false)
+		}
+	}
+}
+
+// one TCP connection: a message per line
+fn connection(cfg &Cfg, mut st &Stats, q chan[string], c net.Conn) {
+	defer c.close()
+	c.timeouts(cfg.idle * 1000, 0)
+	mut n := 0
+	for {
+		n++
+		if n % 64 == 0 {
+			yield()
+		}
+		pool {
+			line := c.line_max(cfg.max) or {
+				if c.buffered() > cfg.max {
+					// a line over the limit (whole, or begun): one dropped message; the rest of
+					// the line is skipped and the connection goes on with the next
+					st.received++
+					st.dropped_toolong++
+					if c.skip_line() {
+						continue
+					}
+					break
+				}
+				// the end, a sender silent for -I seconds, or a failed read: what is buffered is
+				// a line that never ended, taken as the last message as at the end of the input
+				if c.buffered() > 0 {
+					submit(cfg, st, q, c.bytes(c.buffered()) or { "" }, false)
+				}
+				break
+			}
+			submit(cfg, st, q, line, false)
+		}
+	}
+	st.conns--
+}
+
+fn listener(cfg &Cfg, mut st &Stats, q chan[string], ln net.Listener) {
+	taskgroup {
+		for {
+			c := ln.accept() or { break }
+			if st.conns >= cfg.conns {
+				st.tcp_refused++
+				c.close()
+				continue
+			}
+			st.conns++ // counted here: the task starts later, and a burst of accepts must see it
+			spawn connection(cfg, st, q, c)
+		}
+	}
+}
+
+// -F: the lines of a file, each waited for. A line over -m, or a read that
+// fails, ends the replay with an error: nothing in a replay is dropped without
+// a word (the reader, which stops at a long line, can't go on past it).
+// -m counts the message, the reader its line with the terminator: max + 1.
+fn replay(cfg &Cfg, mut st &Stats, q chan[string]) ! {
+	f := if cfg.from == "-" { io.stdin() } else { io.open(cfg.from)? }
+	mut r := io.reader(f)
+	for {
+		pool {
+			line := r.line_max(cfg.max + 1) or { break }
+			submit(cfg, st, q, line, true)
+		}
+	}
+	e := r.error() or { return }
+	return error("${cfg.from}: after ${st.received} lines: ${e.msg}; raise -m")
+}
+
+fn ticker(cfg &Cfg, st &Stats) {
+	for {
+		sleep(cfg.every * 1000) or { break }
+		pool {
+			eprintln("gsyslog: ${counters(st)}")
+		}
+	}
+}
+
+// ---- the sink
+
+struct Sink {
+	f io.File
+	w io.BufWriter
+	up bool
+	size int
+	pending int // lines in the buffer, not yet written out
+	retry int   // the second before which it isn't opened again
+}
+
+fn now_sec() int {
+	return os.now().sec
+}
+
+fn (mut s &Sink) try_open(cfg &Cfg) {
+	if now_sec() < s.retry {
+		return
+	}
+	s.retry = now_sec() + 1
+	f := io.append(cfg.out) or { return }
+	s.f = f
+	s.w.f = f // the one buffer, kept: reopening allocates nothing
+	s.w.errno = 0
+	s.w.fill = 0
+	s.size = 0
+	s.pending = 0
+	s.up = true
+	st := os.stat(cfg.out) or { return }
+	s.size = st.size
+}
+
+// the sink failed: what was buffered is lost, and counted
+fn (mut s &Sink) fail(mut st &Stats, cfg &Cfg) {
+	st.sink_errors++
+	st.dropped_sink += s.pending
+	s.pending = 0
+	s.f.close() or {}
+	s.up = false
+	s.retry = now_sec() + 1
+	eprintln("gsyslog: cannot write ${cfg.out}: dropping messages until it can be opened again")
+}
+
+fn (mut s &Sink) flush(mut st &Stats, cfg &Cfg) {
+	if !s.up {
+		return
+	}
+	s.w.flush() or {
+		s.fail(st, cfg)
+		return
+	}
+	st.written += s.pending
+	s.pending = 0
+}
+
+// moves path to path.1 (and path.1 to path.2, ...: the oldest goes); false if
+// path itself could not be moved (or removed, with keep 0). The others may be
+// missing: that is not a failure.
+fn rotate_files(path string, keep int) bool {
+	if keep < 1 {
+		os.unlink(path) or { return false }
+		return true
+	}
+	os.unlink("${path}.${keep}") or {}
+	mut i := keep - 1
+	for i >= 1 {
+		os.rename("${path}.${i}", "${path}.${i + 1}") or {}
+		i--
+	}
+	os.rename(path, "${path}.1") or { return false }
+	return true
+}
+
+fn (mut s &Sink) put(cfg &Cfg, mut st &Stats, line string) {
+	if !s.up {
+		s.try_open(cfg)
+		if s.up {
+			eprintln("gsyslog: ${cfg.out} is open again")
+		}
+	}
+	if !s.up {
+		st.dropped_sink++
+		return
+	}
+	// one write, line and newline: a full buffer is written out whole, never between them
+	fill0 := s.w.fill
+	s.w.write("${line}\n") or {
+		s.fail(st, cfg)
+		st.dropped_sink++
+		return
+	}
+	if s.w.fill < fill0 + line.len + 1 {
+		// the buffer was full and went out with what was pending: those are written (a flush
+		// at the end or after 100 ms of quiet must not be the only thing that counts them,
+		// or a failure later would drop what is on the disk). The new line is in the buffer,
+		// or, over its size, was written by itself
+		st.written += s.pending
+		s.pending = 0
+		if s.w.fill == 0 {
+			st.written++
+		} else {
+			s.pending++
+		}
+	} else {
+		s.pending++
+	}
+	s.size += line.len + 1
+	if cfg.rotate > 0 && s.size >= cfg.rotate {
+		s.flush(st, cfg)
+		if s.up {
+			s.f.close() or {}
+			s.up = false
+			moved := rotate_files(cfg.out, cfg.keep)
+			if moved {
+				st.rotations++
+			} else {
+				eprintln("gsyslog: cannot rotate ${cfg.out}: it grows on")
+			}
+			s.retry = 0
+			s.try_open(cfg)
+			if !moved {
+				s.size = 0 // try again after another -R bytes, not at the next message
+			}
+		}
+	}
+}
+
+fn filter(pats []string) regex.Regex {
+	return regex.compile_many(if pats.len > 0 { pats } else { ["^$"] }, regex.ERE) or { panic(err.msg) }
+}
+
+// drains the queue into the file until the queue is closed and empty
+fn writer(cfg &Cfg, mut st &Stats, q chan[string]) {
+	mut keep := filter(cfg.keep_re)
+	mut drop := filter(cfg.drop_re)
+	mut sink := Sink{f: io.File{fd: -1}, w: io.writer(io.File{fd: -1}), up: false, size: 0, pending: 0, retry: 0}
+	sink.try_open(cfg)
+	for {
+		pool {
+			line := q.recv_for(100) or {
+				if err.kind == ErrorKind.TimedOut {
+					sink.flush(st, cfg)
+					continue
+				}
+				break // cancelled: the grace is over
+			} or { break } // closed and empty
+			st.qbytes -= line.len
+			if cfg.keep_re.len > 0 && !keep.matches(line) {
+				st.filtered++
+				continue
+			}
+			if cfg.drop_re.len > 0 && drop.matches(line) {
+				st.filtered++
+				continue
+			}
+			sink.put(cfg, st, line)
+		}
+	}
+	st.dropped_shutdown += q.len
+	sink.flush(st, cfg)
+	if sink.up {
+		sink.f.close() or {}
+	}
+}
+
+// asks for -b bytes of receive buffer, and says what the kernel gave
+fn receive_buffer(cfg &Cfg, d net.Dgram) ! {
+	if cfg.rcvbuf <= 0 {
+		return
+	}
+	got := d.set_recv_buffer(cfg.rcvbuf)?
+	if got < cfg.rcvbuf {
+		eprintln("gsyslog: receive buffer ${got} bytes (asked ${cfg.rcvbuf}: net.core.rmem_max limits it)")
+	} else {
+		eprintln("gsyslog: receive buffer ${got} bytes")
+	}
+}
+
+// closes what is open: a listener that fails to open must not leave the ones before it
+// behind (a Unix socket's file would stay, and look live to a client)
+fn close_all(dgs []net.Dgram, lns []net.Listener) {
+	for d in dgs {
+		d.close()
+	}
+	for l in lns {
+		l.close()
+	}
+}
+
+fn run(cfg &Cfg) ! {
+	// a bad pattern or an output that can't be opened: before anything listens
+	regex.compile_many(if cfg.keep_re.len > 0 { cfg.keep_re } else { ["^$"] }, regex.ERE)?
+	regex.compile_many(if cfg.drop_re.len > 0 { cfg.drop_re } else { ["^$"] }, regex.ERE)?
+	io.append(cfg.out)?.close()?
+	if cfg.from != "" && cfg.from != "-" {
+		io.open(cfg.from)?.close()?
+	}
+	mut dgs := list[net.Dgram]{}
+	mut lns := list[net.Listener]{}
+	if cfg.udp >= 0 {
+		d := net.listen_udp(cfg.udp) or {
+			close_all(dgs, lns)
+			return error(err)
+		}
+		dgs.push(d)
+		eprintln("gsyslog: udp port ${d.port}")
+		receive_buffer(cfg, d) or {
+			close_all(dgs, lns)
+			return error(err)
+		}
+	}
+	if cfg.unix != "" {
+		d := net.listen_unixgram(cfg.unix) or {
+			close_all(dgs, lns)
+			return error(err)
+		}
+		dgs.push(d)
+		eprintln("gsyslog: unix ${cfg.unix}")
+		receive_buffer(cfg, d) or {
+			close_all(dgs, lns)
+			return error(err)
+		}
+	}
+	if cfg.tcp >= 0 {
+		l := net.listen(cfg.tcp) or {
+			close_all(dgs, lns)
+			return error(err)
+		}
+		lns.push(l)
+		eprintln("gsyslog: tcp port ${l.port}")
+	}
+	mut st := Stats{received: 0, unparsed: 0, filtered: 0, written: 0, dropped_queue: 0, dropped_sink: 0, dropped_toolong: 0, dropped_shutdown: 0, tcp_refused: 0, conns: 0, qbytes: 0, rotations: 0, sink_errors: 0, failed: 0}
+	q := chan[string](cfg.qcap)
+	taskgroup(0, 5000) { // the writer gets 5 s after a signal to write what is queued
+		spawn writer(cfg, &st, q)
+		taskgroup {
+			if cfg.from != "" {
+				replay(cfg, &st, q) or {
+					eprintln("gsyslog: ${err.msg}")
+					st.failed = 1
+				}
+			} else {
+				for d in dgs {
+					spawn datagrams(cfg, &st, q, d)
+				}
+				for l in lns {
+					spawn listener(cfg, &st, q, l)
+				}
+				if cfg.every > 0 {
+					spawn ticker(cfg, &st)
+				}
+			}
+		}
+		// the receivers are done: close the sockets now (the Unix socket's file goes, new
+		// connections are refused), then the writer drains what is queued
+		close_all(dgs, lns)
+		q.close()
+	}
+	eprintln("gsyslog: ${counters(&st)}")
+	if st.failed != 0 {
+		return error("the replay did not finish")
+	}
+}
+
+fn usage() int {
+	eprintln("usage: gsyslog -o FILE [-u PORT] [-s PATH] [-t PORT] [-x RE] [-g RE] [-q N] [-Q BYTES] [-b BYTES] [-m BYTES] [-c N] [-I SECS] [-R BYTES [-k N]] [-i SECS]")
+	eprintln("       gsyslog -o FILE -F FILE|-    (read the messages from a file)")
+	return 2
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'u', long: "udp", arg: flag.REQUIRED},
+		flag.Opt{short: 's', long: "unix", arg: flag.REQUIRED},
+		flag.Opt{short: 't', long: "tcp", arg: flag.REQUIRED},
+		flag.Opt{short: 'o', long: "output", arg: flag.REQUIRED},
+		flag.Opt{short: 'x', long: "exclude", arg: flag.REQUIRED},
+		flag.Opt{short: 'g', long: "grep", arg: flag.REQUIRED},
+		flag.Opt{short: 'q', long: "queue", arg: flag.REQUIRED},
+		flag.Opt{short: 'Q', long: "queue-bytes", arg: flag.REQUIRED},
+		flag.Opt{short: 'b', long: "rcvbuf", arg: flag.REQUIRED},
+		flag.Opt{short: 'm', long: "max", arg: flag.REQUIRED},
+		flag.Opt{short: 'c', long: "conns", arg: flag.REQUIRED},
+		flag.Opt{short: 'I', long: "idle", arg: flag.REQUIRED},
+		flag.Opt{short: 'R', long: "rotate", arg: flag.REQUIRED},
+		flag.Opt{short: 'k', long: "keep", arg: flag.REQUIRED},
+		flag.Opt{short: 'i', long: "interval", arg: flag.REQUIRED},
+		flag.Opt{short: 'F', long: "from", arg: flag.REQUIRED},
+		flag.Opt{short: 'T', long: "stamp", arg: flag.REQUIRED},
+	]
+	p := flag.parse(specs, os.args()) or {
+		eprintln("gsyslog: ${err.msg}")
+		return usage()
+	}
+	if p.args.len > 0 {
+		return usage()
+	}
+	mut cfg := Cfg{udp: -1, unix: "", tcp: -1, out: "", from: "", qcap: 4096, qbytes: 16777216, rcvbuf: 4194304, max: 8192, conns: 1000, idle: 60, rotate: 0, keep: 5, every: 0, stamp: "", keep_re: list[string]{}, drop_re: list[string]{}}
+	for o in p.opts {
+		n := o.value.parse_int() or { -1 }
+		match o.name {
+			"udp" { if n < 0 || n > 65535 { return usage() }
+				cfg.udp = int(n) }
+			"tcp" { if n < 0 || n > 65535 { return usage() }
+				cfg.tcp = int(n) }
+			"unix" { cfg.unix = o.value }
+			"output" { cfg.out = o.value }
+			"exclude" { cfg.drop_re.push(o.value) }
+			"grep" { cfg.keep_re.push(o.value) }
+			"queue" { if n < 1 { return usage() }
+				cfg.qcap = int(n) }
+			"queue-bytes" { if n < 1 { return usage() }
+				cfg.qbytes = int(n) }
+			"rcvbuf" { if n < 0 { return usage() }
+				cfg.rcvbuf = int(n) }
+			"max" { if n < 1 || n > 65535 { return usage() }
+				cfg.max = int(n) }
+			"conns" { if n < 1 { return usage() }
+				cfg.conns = int(n) }
+			"idle" { if n < 0 { return usage() }
+				cfg.idle = int(n) }
+			"rotate" { if n < 1 { return usage() }
+				cfg.rotate = int(n) }
+			"keep" { if n < 0 { return usage() }
+				cfg.keep = int(n) }
+			"interval" { if n < 1 { return usage() }
+				cfg.every = int(n) }
+			"from" { cfg.from = o.value }
+			"stamp" { cfg.stamp = o.value }
+			else {}
+		}
+	}
+	listening := cfg.udp >= 0 || cfg.unix != "" || cfg.tcp >= 0
+	if cfg.out == "" || (listening == (cfg.from != "")) {
+		return usage()
+	}
+	run(&cfg) or {
+		eprintln("gsyslog: ${err.msg}")
+		return 1
+	}
+	return 0
+}

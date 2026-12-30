@@ -1,0 +1,15 @@
+# a literal given for an into parameter, and older memory for a keep one: the callee stores the older object in
+# the new one, loads it back, and stores what it makes in the older one (hole 6; gxc: tests/check/litkeep_fail)
+# expect: refused
+# fault-under: call-fresh
+fn f(into p0 &N, keep mut p1 &N) {
+    p0.g = p1
+    let z = p0.g
+    z.g = new N{}
+}
+fn main() {
+    let a = new N{}
+    pool {
+        f(new N{}, a)
+    }
+}

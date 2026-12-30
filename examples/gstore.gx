@@ -1,0 +1,148 @@
+// gstore: store "STAMP JOB" lines (gcron's output) in an SQLite database.
+//
+//   gcron crontab | gstore sched.db     insert each line into fires(at, job)
+//   gstore -s sched.db                  summary per job: count, first, last
+//
+// Each line is committed on its own, so a crash loses at most the line being
+// written. The job is everything after the first space.
+
+import "lib/flag.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+
+#link sqlite3
+#include <sqlite3.h>
+
+const C.SQLITE_OK i32
+const C.SQLITE_ROW i32
+const C.SQLITE_DONE i32
+
+fn C.sqlite3_open(path &C.char, db &?&C.sqlite3) i32
+fn C.sqlite3_close(db &C.sqlite3) i32
+fn C.sqlite3_errmsg(db &C.sqlite3) &C.char
+fn C.sqlite3_prepare_v2(db &C.sqlite3, sql &C.char, n i32, stmt &?&C.sqlite3_stmt, tail ?&?&C.char) i32
+fn C.sqlite3_step(s &C.sqlite3_stmt) i32
+fn C.sqlite3_reset(s &C.sqlite3_stmt) i32
+fn C.sqlite3_finalize(s &C.sqlite3_stmt) i32
+fn C.sqlite3_column_int64(s &C.sqlite3_stmt, col i32) i64
+fn C.sqlite3_column_text(s &C.sqlite3_stmt, col i32) ?&C.char
+fn C.hs_bind_text(s &C.sqlite3_stmt, i i32, v &C.char) i32
+
+C {
+	/* SQLITE_TRANSIENT is a function-pointer cast; keep it on the C side. */
+	static int hs_bind_text(sqlite3_stmt *s, int i, const char *v)
+	{
+		return sqlite3_bind_text(s, i, v, -1, SQLITE_TRANSIENT);
+	}
+}
+
+fn open(path string) !&C.sqlite3 {
+	mut db := ?&C.sqlite3(none)
+	rc := C.sqlite3_open(path.cstr(), &db)
+	h := db or { return error("${path}: out of memory") }
+	if rc != C.SQLITE_OK {
+		defer C.sqlite3_close(h)
+		return error("${path}: ${string(C.sqlite3_errmsg(h))}")
+	}
+	return h
+}
+
+fn prepare(db &C.sqlite3, sql string) !&C.sqlite3_stmt {
+	mut st := ?&C.sqlite3_stmt(none)
+	if C.sqlite3_prepare_v2(db, sql.cstr(), -1, &st, none) != C.SQLITE_OK {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+	s := st or { return error("empty SQL statement") }
+	return s
+}
+
+fn exec(db &C.sqlite3, sql string) ! {
+	s := prepare(db, sql)?
+	defer C.sqlite3_finalize(s)
+	if C.sqlite3_step(s) != C.SQLITE_DONE {
+		return error(string(C.sqlite3_errmsg(db)))
+	}
+}
+
+// Column text is valid until the next step; callers use it right away.
+fn col(q &C.sqlite3_stmt, i i32) string {
+	p := C.sqlite3_column_text(q, i) or { return "" }
+	return string(p)
+}
+
+// e with where it happened in front, its kind kept
+fn at(e Error, where string) Error {
+	return error(e.kind, e.code, "${where}: ${e.msg}")
+}
+
+fn store(path string) ! {
+	mut db := open(path)?
+	defer C.sqlite3_close(db)
+	exec(db, "CREATE TABLE IF NOT EXISTS fires (at TEXT NOT NULL, job TEXT NOT NULL)") or {
+		return error(at(err, path))
+	}
+	ins := prepare(db, "INSERT INTO fires (at, job) VALUES (?1, ?2)") or {
+		return error(at(err, path))
+	}
+	defer C.sqlite3_finalize(ins)
+	mut n := 0
+	for pool {
+		line := io.read_line() or { break }
+		n++
+		t := line.trim()
+		if t.len == 0 {
+			continue
+		}
+		sp := t.index(" ") or { return error("line ${n}: expected 'STAMP JOB', got '${t}'") }
+		C.hs_bind_text(ins, 1, t[..sp].cstr())
+		C.hs_bind_text(ins, 2, t[sp + 1..].trim().cstr())
+		if C.sqlite3_step(ins) != C.SQLITE_DONE {
+			return error("${path}: ${string(C.sqlite3_errmsg(db))}")
+		}
+		C.sqlite3_reset(ins)
+	}
+}
+
+fn summary(path string) ! {
+	mut db := open(path)?
+	defer C.sqlite3_close(db)
+	q := prepare(db, "SELECT job, COUNT(*), MIN(at), MAX(at) FROM fires GROUP BY job ORDER BY job") or {
+		return error(at(err, path))
+	}
+	defer C.sqlite3_finalize(q)
+	for {
+		rc := C.sqlite3_step(q)
+		if rc == C.SQLITE_DONE {
+			break
+		}
+		if rc != C.SQLITE_ROW {
+			return error("${path}: ${string(C.sqlite3_errmsg(db))}")
+		}
+		println("${col(q, 0)}: count=${C.sqlite3_column_int64(q, 1)} first=${col(q, 2)} last=${col(q, 3)}")
+	}
+}
+
+fn usage() int {
+	eprintln("usage: gstore DB < lines     store \"STAMP JOB\" lines")
+	eprintln("       gstore -s DB          print a summary per job")
+	return 2
+}
+
+fn main() int {
+	p := flag.parse([flag.Opt{short: 's', long: "", arg: flag.NONE}], os.args()) or { return usage() }
+	if p.args.len != 1 {
+		return usage()
+	}
+	if p.opts.len > 0 {
+		summary(p.args[0]) or {
+			eprintln("gstore: " + err.msg)
+			return 1
+		}
+		return 0
+	}
+	store(p.args[0]) or {
+		eprintln("gstore: " + err.msg)
+		return 1
+	}
+	return 0
+}

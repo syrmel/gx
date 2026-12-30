@@ -1,0 +1,4 @@
+fn C.gmtime(t &C.time_t) &C.tm
+fn f(t &C.time_t) int {
+	return C.gmtime(t).tm_year
+}

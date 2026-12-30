@@ -1,0 +1,15 @@
+#include <stdio.h>
+fn C.printf(fmt &C.char, ...) i32
+fn C.twice(x i32) i32
+fn C.hello()
+
+C {
+	static int twice(int x) { return 2 * x; }
+	static void hello(void) { printf("from a C block\n"); }
+}
+
+fn main() int {
+	C.hello()
+	C.printf("twice: %d\n", C.twice(21))
+	return 0
+}

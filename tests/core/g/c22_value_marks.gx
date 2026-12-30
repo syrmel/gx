@@ -1,0 +1,27 @@
+// c22: a call through a function value is checked against the marks of its type: run's body may
+// not store through a parameter without into, whichever function it is given (G also needs `mut a`:
+// a parameter that is not mut is read-only, E1086, before the escape rule is asked)
+// expect: refused E2024
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+fn setl(into p &F) {
+	p.l = &Leaf{x: 1}
+}
+
+fn run(mut a &F, f fn(into &F)) {
+	f(a)
+}
+
+fn main() {
+	mut outer := &F{l: none, x: 0}
+	pool {
+		run(outer, setl)
+	}
+}

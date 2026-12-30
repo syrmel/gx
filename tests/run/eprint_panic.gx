@@ -1,0 +1,7 @@
+// eprint: stderr without a newline (stdout flushed first)
+fn main() {
+	eprint("remove x? ")
+	eprint("")
+	eprintln("no")
+	panic("stop")
+}

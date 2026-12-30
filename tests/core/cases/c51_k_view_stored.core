@@ -1,0 +1,8 @@
+# a view is second-class: stored in memory it would outlive its meaning (E2001)
+# expect: refused
+fn main() {
+    let c = new L_N{e=new N{}}
+    let h = new L_N{e=nil}
+    let v = view(c)
+    h.e = v
+}

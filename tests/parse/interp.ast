@@ -1,0 +1,6 @@
+(root
+  (fn f () void (block
+    (let a (interp "x=" x " y=" (+ y 1) "!"))
+    (let b (interp n))
+    (let c (interp "cost: \$" p))
+    (let d (interp (call g "}") " " '}')))))

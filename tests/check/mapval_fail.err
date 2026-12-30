@@ -1,0 +1,1 @@
+tests/check/mapval_fail.gx:2:27: error: map value must be int, got string [E1245]

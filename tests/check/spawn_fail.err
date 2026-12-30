@@ -1,0 +1,6 @@
+tests/check/spawn_fail.gx:16:2: error: spawn outside a taskgroup: a task belongs to a taskgroup { } that waits for it [E1311]
+tests/check/spawn_fail.gx:18:9: error: a spawned function returns nothing or ! (a task's value has nowhere to go): value returns int [E1315]
+tests/check/spawn_fail.gx:20:9: error: spawn takes a call of a G function or method [E1314]
+tests/check/spawn_fail.gx:22:9: error: spawn takes a call of a G function or method [E1314]
+tests/check/spawn_fail.gx:24:4: error: cannot spawn in a deferred statement [E1312]
+tests/check/spawn_fail.gx:17:2: error: this taskgroup spawns functions that may fail, so it fails with the first failure: handle it (taskgroup { ... } or { ... }, or ? after it) [E1329]

@@ -1,0 +1,11 @@
+{
+  "name": "glang",
+  "version": 0.14,
+  "tags": ["c", "arena", "small"],
+  "authors": [
+    {"name": "gm", "langs": ["C", "Go"], "active": true},
+    {"name": "Zoë é ☃", "langs": [], "active": false}
+  ],
+  "milestones": {"done": 14, "next": null, "note": "line\tone\n\"two\""},
+  "empty": {}
+}

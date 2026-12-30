@@ -1,0 +1,8 @@
+tests/check/chan_fail.gx:15:12: error: a channel's values are copied between tasks: &Box can't hold pointers, maps or channels [E1026]
+tests/check/chan_fail.gx:16:12: error: a channel's values are copied between tasks: Holder can't hold pointers, maps or channels [E1026]
+tests/check/chan_fail.gx:17:12: error: a channel's values are copied between tasks: map[string]int can't hold pointers, maps or channels [E1026]
+tests/check/chan_fail.gx:18:12: error: a channel's values are copied between tasks: chan[int] can't hold pointers, maps or channels [E1026]
+tests/check/chan_fail.gx:20:12: error: lift can't copy a channel (chan[int]); make it outside the pool [E1178]
+tests/check/chan_fail.gx:21:2: error: chan[int] has no method 'push' (send, recv, send_for, recv_for, close) [E1189]
+tests/check/chan_fail.gx:22:7: error: recv() takes no arguments [E1117]
+tests/check/chan_fail.gx:23:13: error: cannot compare values of type chan[int] [E1070]

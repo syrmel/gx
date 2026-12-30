@@ -1,0 +1,1 @@
+tests/check/genericcon_fail.gx:2:11: error: unknown constraint 'shiny' (comparable, ordered, number, key or an interface) [E1369]

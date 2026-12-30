@@ -1,0 +1,1 @@
+tests/check/mapunknown_fail.gx:3:2: error: map[string]int has no method 'clear' (get, has, remove, keys) [E1196]

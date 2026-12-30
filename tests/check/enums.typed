@@ -1,0 +1,18 @@
+(root
+  (enum Shape (Circle (r f64)) (Rect (w f64) (h f64)) (Empty))
+  (fn area ((s Shape)) f64 (block
+    (match s:Shape
+      (arm (call Circle c) (block
+        (return (* (* (. c:Shape.Circle r):f64 (. c:Shape.Circle r):f64):f64 3.0:f64):f64)))
+      (arm (call Rect r) (block
+        (return (* (. r:Shape.Rect w):f64 (. r:Shape.Rect h):f64):f64)))
+      (arm Empty (block
+        (return 0.0:f64))))))
+  (fn main () void (block
+    (let a (lit Shape.Circle (r 1.0:f64)):Shape)
+    (let e (. Shape Empty):Shape)
+    (match 3:int
+      (arm 1:int 2:int (block
+        (call println "small":string):void))
+      (else (block
+        (call println "big":string):void))))))

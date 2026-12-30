@@ -1,0 +1,27 @@
+fn trace(s string, v int) int {
+	println("  eval ${s}")
+	return v
+}
+
+fn parse(s string) !int {
+	return int(s.parse_int()?)
+}
+
+fn sign(n int) string {
+	return if n < 0 { "-" } else if n == 0 { "0" } else { "+" }
+}
+
+fn main() {
+	for n in [-5, 0, 7] {
+		println("${n}: ${sign(n)} ${if n % 2 == 0 { "even" } else { "odd" }}")
+	}
+	// only the chosen branch runs, also with hoisted parts
+	x := if true { trace("a", 1) } else { trace("b", 2) }
+	y := trace("first", 10) + if x > 5 { trace("c", 3) } else { parse("42") or { -1 } }
+	println("x=${x} y=${y}")
+	z := if x == 1 { parse("x") or { 100 } } else { 0 }
+	big := if z > 50 { u64(1) << 40 } else { 0 }
+	println("z=${z} big=${big}")
+	mut p := if z > 0 { ?&int(none) } else { none }
+	println("${p == none}")
+}

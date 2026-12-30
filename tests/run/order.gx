@@ -1,0 +1,50 @@
+fn t(tag string, v int) int {
+	print(tag)
+	return v
+}
+
+fn add(a int, b int, c int) int {
+	return a + b + c
+}
+
+fn bump(mut p &int) int {
+	*p += 10
+	return 1
+}
+
+fn main() {
+	x := t("a", 1) + t("b", 2) * t("c", 3)
+	println(" = ${x}")
+	y := add(t("d", 1), t("e", 2), t("f", 3))
+	println(" = ${y}")
+	s := "${t("g", 1)}${t("h", 2)}${t("i", 3)}"
+	println(" = " + s)
+	if t("j", 0) == 1 && t("k", 1) == 1 {
+		println("no")
+	}
+	println("")
+	if t("l", 1) == 1 || t("m", 1) == 1 {
+		println(" short")
+	}
+	if t("A", 0) == 1 {
+		println("no")
+	} else if t("B", 1) + t("C", 1) == 2 {
+		println(" else-if")
+	}
+	mut n := 1
+	r := n + bump(&n)
+	println("r=${r} n=${n}")
+	mut m := 1
+	q := bump(&m) + m
+	println("q=${q} m=${m}")
+	mut k := 0
+	for t("w", k) + t("v", 0) < 3 {
+		k++
+	}
+	println("")
+	mut acc := 5
+	acc += bump(&acc)
+	println("acc=${acc}")
+	z := t("p", 1) == 1 && add(t("q", 1), t("r", 2), 0) == 3
+	println(" z=${z}")
+}

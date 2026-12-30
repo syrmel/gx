@@ -1,0 +1,33 @@
+// rule 23: an into callee stores what it makes through a pointer held by a struct made in the pool
+// (the hole of 2026-11-10: accepted by 0.32.0, a use after free)
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+fn deep(into w &Wrap, i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn deepkid(into w &Wrap, i int) {
+	w.n.kids.push("kid ${i} made in the pool, long enough to see")
+}
+
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	for i in 0..3 {
+		pool {
+			mut w := &Wrap{n: node}
+			deep(w, i)
+			deepkid(w, i)
+		}
+	}
+	println(node.name)
+	for x in node.kids {
+		println(x)
+	}
+}

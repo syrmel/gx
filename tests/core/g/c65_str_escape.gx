@@ -1,0 +1,16 @@
+// c65: a string made in a pool, stored outside it
+// expect: refused E2005
+
+struct T {
+	s string
+	x int
+}
+
+fn main() {
+	mut o := &T{s: "", x: 0}
+	pool {
+		a := "f${1}"
+		o.s = a
+	}
+	println(o.s)
+}

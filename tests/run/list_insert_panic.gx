@@ -1,0 +1,4 @@
+fn main() {
+	mut l := list[int]{1}
+	l.insert(2, 5)
+}

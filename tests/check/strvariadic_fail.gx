@@ -1,0 +1,5 @@
+fn C.printf(fmt &C.char, ...) i32
+fn f() {
+	s := "x"
+	C.printf("%s", s)
+}

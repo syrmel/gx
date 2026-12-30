@@ -1,0 +1,23 @@
+fn total(xs []int) int {
+	mut t := 0
+	for x in xs {
+		t += x
+	}
+	return t
+}
+fn main() {
+	mut n := 0
+	mut j := 0
+	for j < 1000 {
+		table := [1, 2, 3]
+		n += table[j % 3]
+		j++
+	}
+	mut k := 0
+	for k < 1000 {
+		table := [1, 2, 3]
+		n += total(table)
+		k++
+	}
+	println("${n}")
+}

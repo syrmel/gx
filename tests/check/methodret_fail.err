@@ -1,0 +1,1 @@
+tests/check/methodret_fail.gx:2:1: error: method P.get must end in a return statement [E1398]

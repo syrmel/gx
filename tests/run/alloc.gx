@@ -1,0 +1,109 @@
+struct Node {
+	key int
+	name string
+	left ?&Node
+	right ?&Node
+}
+
+// returns its argument's root, or a new node
+fn insert(into n ?&Node, key int, keep name string) &Node {
+	mut m := n or { return &Node{key: key, name: name, left: none, right: none} }
+	if key < m.key {
+		m.left = insert(m.left, key, name)
+	} else if key > m.key {
+		m.right = insert(m.right, key, name)
+	}
+	return m
+}
+
+fn walk(n ?&Node, into out list[string]) {
+	m := n or { return }
+	walk(m.left, out)
+	out.push("${m.key}=${m.name}")
+	walk(m.right, out)
+}
+
+struct Tree {
+	root ?&Node
+	size int
+}
+
+fn (into t &Tree) add(key int, keep name string) {
+	t.root = insert(t.root, key, name)
+	t.size++
+}
+
+// the result points into the tree it was given
+fn (mut t &Tree) find(key int) ?&Node {
+	mut cur := t.root
+	for {
+		mut n := cur or { return none }
+		if key == n.key {
+			return n
+		}
+		cur = if_less(key, n)
+	}
+	return none
+}
+
+fn if_less(key int, n &Node) ?&Node {
+	if key < n.key {
+		return n.left
+	}
+	return n.right
+}
+
+struct Item {
+	v int
+	next ?&Item
+}
+
+fn C.gxr_arena_chunks() i32
+
+fn main() {
+	mut t := Tree{root: none, size: 0}
+	for k in [50, 30, 70, 20, 40, 60, 80, 30] {
+		t.add(k, "n${k}")
+	}
+	mut out := list[string]{}
+	walk(t.root, out)
+	println("${t.size} added: ${out.len} nodes")
+	for s in out {
+		print("${s} ")
+	}
+	println("")
+	mut hit := t.find(60) or { panic("60 missing") }
+	println("found ${hit.name}")
+	hit.name = "sixty"           // a pointer into the tree: writes are visible
+	again := t.find(60) or { panic("gone") }
+	println("now ${again.name}; 65 found: ${t.find(65) != none}")
+
+	// a stack as a linked list
+	mut top := ?&Item(none)
+	for i in 0..5 {
+		top = &Item{v: i * i, next: top}
+	}
+	mut sum := 0
+	for {
+		mut it := top or { break }
+		sum += it.v
+		top = it.next
+	}
+	println("stack sum ${sum}")
+
+	// pools free nodes made inside them: memory stays flat
+	base := C.gxr_arena_chunks()
+	for round in 0..200 {
+		pool {
+			mut head := ?&Item(none)
+			for i in 0..100 {
+				head = &Item{v: i + round, next: head}
+			}
+			first := head or { panic("empty") }
+			if round == 199 {
+				println("last round head ${first.v}")
+			}
+		}
+	}
+	println("chunks grew by ${C.gxr_arena_chunks() - base}")
+}

@@ -1,0 +1,1 @@
+tests/parse/fnmarkonly_fail.gx:1:19: error: expected type after the mark, got ')' [E0084]

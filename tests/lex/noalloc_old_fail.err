@@ -1,0 +1,1 @@
+tests/lex/noalloc_old_fail.gx:2:1: error: #noalloc is now a qualifier, like nowait: noalloc fn f() [E0019]

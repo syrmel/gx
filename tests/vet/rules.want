@@ -1,0 +1,9 @@
+tests/vet/rules.gx:9:2: vet value-if: every branch only assigns x: x = if ... { } else { } says it once
+tests/vet/rules.gx:32:2: vet value-if: every branch only returns: return if ... { } else { }
+tests/vet/rules.gx:40:2: vet value-match: every arm only returns: return match ... { }
+tests/vet/rules.gx:48:2: vet value-match: every arm only assigns x: x = match ... { } says it once
+tests/vet/rules.gx:62:2: vet chain: 3 comparisons of k with constants: match k { ... else { } }
+tests/vet/rules.gx:78:2: vet chain: 4 comparisons of k with constants: match k { ... else { } }
+tests/vet/rules.gx:103:2: vet bind: 'q != none', and the body unwraps it: if v := q { ... v ... } gives the value, narrowed
+tests/vet/rules.gx:119:2: vet guard: 'q == none' leaves, and q is unwrapped after: v := q or { return ... } says it once
+tests/vet/rules.gx:129:2: vet get: 'm.has(k)', and the body reads m[k]: if v := m.get(k) { ... v ... } reads it once

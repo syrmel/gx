@@ -1,0 +1,13 @@
+# a task may be given &y of a variable declared outside the taskgroup (the group waits for it, so y lives
+# longer), not of one declared inside it (rule 14: a core that has no block for the group refuses the second
+# only when it is in a pool; the first is the one shown here)
+# expect: ok
+fn work(p &Leaf) {
+    let x = p.x
+}
+fn main() {
+    let y = Leaf{x=0}
+    taskgroup {
+        spawn work(&y)
+    }
+}

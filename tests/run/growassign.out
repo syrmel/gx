@@ -1,0 +1,10 @@
+assign 7
+op= 14
+read first 21
+push 1 7
+extend 3
+nested 7
+through another name 7
+through &H 7
+iv -> 8 of 100
+0 3

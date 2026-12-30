@@ -1,0 +1,42 @@
+// c54: a literal holding a parameter that is not keep may carry the address of a slot out in a result
+// expect: refused E2026
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn mk(mut p &Leaf) &N {
+	return &N{g: none, l: p, x: 0}
+}
+
+fn g(into o &N) {
+	mut y := Leaf{x: 7}
+	mut n := mk(&y)
+	mut l := (n.l or { panic("nil") })
+	o.l = l
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	g(a)
+	b := (a.l or { panic("nil") })
+	c := b.x
+}
+

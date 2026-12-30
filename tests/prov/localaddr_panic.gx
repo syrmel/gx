@@ -1,0 +1,28 @@
+// gxc -P: C smuggles a local's address; storing it in memory of an arena
+// (anywhere but a local variable) panics
+C {
+	static void *smuggle(void *p) { return p; }
+}
+fn C.smuggle(p &void) &void
+
+struct N {
+	v int
+}
+
+struct Box {
+	p ?&N
+}
+
+fn inc(mut n &N) {
+	n.v++
+}
+
+fn main() {
+	mut x := N{v: 1}
+	inc(&x)
+	mut heap := &Box{p: none}
+	mut q := &N{v: 2}
+	q = &N(C.smuggle(&x))
+	heap.p = q
+	println("not reached")
+}

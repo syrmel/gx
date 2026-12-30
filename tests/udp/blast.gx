@@ -1,0 +1,93 @@
+// make check-udp: a million datagrams to sockets that share a port
+// (listen_udp_shared, one per thread), a pool per datagram. Prints what was
+// sent and received, and the process's resident memory at a tenth of the way
+// and at the end, for tests/udp.sh to judge. Usage: blast N
+// e2e: a network namespace of its own
+import "lib/io.gx"
+import "lib/net.gx"
+import "lib/os.gx"
+#include <signal.h>
+#include <unistd.h>
+
+fn C.getpid() i32
+fn C.kill(pid i32, sig i32) i32
+const C.SIGTERM i32
+
+const WORKERS = 3
+const SOCKETS = 16 // sending sockets: the kernel picks a receiver by the sender's port
+
+fn rss_kb() int {
+	s := io.read_file("/proc/self/status") or { return -1 }
+	for line in s.split("\n") {
+		if line.starts_with("VmRSS:") {
+			return int(line.fields()[1].parse_int() or { -1 })
+		}
+	}
+	return -1
+}
+
+fn sender(port int, n int) {
+	mut socks := list[net.Dgram]{}
+	for i in 0..SOCKETS {
+		socks.push(net.dial_udp("127.0.0.1", port) or { panic(err.msg) })
+	}
+	mut early := 0
+	for i in 0..n {
+		pool {
+			socks[i % SOCKETS].send("datagram ${i}") or { panic(err.msg) }
+		}
+		if i % 256 == 255 {
+			sleep(1) or {}
+		}
+		if i == n / 10 {
+			pool {
+				early = rss_kb()
+			}
+		}
+	}
+	sleep(300) or {}
+	println("sent ${n}")
+	println("rss early ${early} late ${rss_kb()}")
+	C.kill(C.getpid(), C.SIGTERM) // every worker's recv ends
+}
+
+fn count() int {
+	args := os.args()
+	return if args.len > 1 { int(args[1].parse_int() or { 0 }) } else { 0 }
+}
+
+fn worker(port int, i int, workers int) string {
+	d := net.listen_udp_shared(port) or {
+		C.kill(C.getpid(), C.SIGTERM)
+		return "listen: ${err.msg}"
+	}
+	mut got := 0
+	taskgroup {
+		if i == 0 {
+			spawn sender(port, count())
+		}
+		for {
+			pool {
+				d.recv() or { break }
+				got++
+			}
+		}
+	}
+	return "${got}"
+}
+
+fn main() {
+	n := count()
+	if n < 1 {
+		println("blast: N must be 1 or more")
+		return
+	}
+	probe := net.listen_udp(0) or { return }
+	port := probe.port
+	probe.close()
+	mut total := 0
+	for r in parallel(WORKERS, bind(worker, port)) {
+		total += int(r.parse_int() or { 0 })
+	}
+	println("received ${total}")
+}

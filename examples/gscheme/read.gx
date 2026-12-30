@@ -1,0 +1,176 @@
+// the reader: Scheme text to values. Lists are made in the heap as they
+// are read, since quoted data is data the program may keep.
+import "val.gx"
+
+pub struct Reader {
+	src string
+	pos int
+	line int
+}
+
+pub fn reader(src string) Reader {
+	return Reader{src: src, pos: 0, line: 1}
+}
+
+fn skip(mut r &Reader) {
+	for r.pos < r.src.len {
+		c := r.src[r.pos]
+		match c {
+			'\n' {
+				r.line++
+				r.pos++
+			}
+			' ', '\t', '\r' {
+				r.pos++
+			}
+			';' {
+				for r.pos < r.src.len && r.src[r.pos] != '\n' {
+					r.pos++
+				}
+			}
+			else {
+				return
+			}
+		}
+	}
+}
+
+fn delimiter(c u8) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '(' || c == ')' || c == '"' || c == ';' || c == '\''
+}
+
+// the next datum, or none at the end of the text
+pub fn next(mut r &Reader, mut it &val.Interp) !?val.Val {
+	skip(r)
+	if r.pos >= r.src.len {
+		return none
+	}
+	return datum(r, it)?
+}
+
+fn fail(r &Reader, msg string) Error {
+	return error(ErrorKind.Invalid, "line ${r.line}: ${msg}")
+}
+
+fn datum(mut r &Reader, mut it &val.Interp) !val.Val {
+	skip(r)
+	if r.pos >= r.src.len {
+		return error(fail(r, "unexpected end of input"))
+	}
+	c := r.src[r.pos]
+	if c == '(' {
+		r.pos++
+		return rest_of_list(r, it)?
+	}
+	if c == ')' {
+		return error(fail(r, "unexpected )"))
+	}
+	if c == '\'' {
+		r.pos++
+		d := datum(r, it)?
+		return val.list_of(it, [val.sym(val.S_QUOTE), d], val.Val.Nil)
+	}
+	if c == '"' {
+		return text(r)?
+	}
+	start := r.pos
+	for r.pos < r.src.len && !delimiter(r.src[r.pos]) {
+		r.pos++
+	}
+	return atom(r, it, r.src[start..r.pos])?
+}
+
+fn rest_of_list(mut r &Reader, mut it &val.Interp) !val.Val {
+	mut items := list[val.Val]{}
+	for {
+		skip(r)
+		if r.pos >= r.src.len {
+			return error(fail(r, "unexpected end of input: a ( isn't closed"))
+		}
+		if r.src[r.pos] == ')' {
+			r.pos++
+			return val.list_of(it, items, val.Val.Nil)
+		}
+		d := datum(r, it)?
+		if d == val.sym(val.S_DOT) {
+			if items.len == 0 {
+				return error(fail(r, "a . with nothing before it"))
+			}
+			tail := datum(r, it)?
+			skip(r)
+			if r.pos >= r.src.len || r.src[r.pos] != ')' {
+				return error(fail(r, "expected ) after the datum following ."))
+			}
+			r.pos++
+			return val.list_of(it, items, tail)
+		}
+		items.push(d)
+	}
+}
+
+fn text(mut r &Reader) !val.Val {
+	r.pos++
+	mut out := list[u8]{}
+	for {
+		if r.pos >= r.src.len {
+			return error(fail(r, "unexpected end of input in a string"))
+		}
+		c := r.src[r.pos]
+		r.pos++
+		if c == '"' {
+			return val.Val.Str{s: string(out)}
+		}
+		if c == '\n' {
+			r.line++
+		}
+		if c != '\\' {
+			out.push(c)
+			continue
+		}
+		if r.pos >= r.src.len {
+			return error(fail(r, "unexpected end of input in a string"))
+		}
+		e := r.src[r.pos]
+		r.pos++
+		match e {
+			'n' { out.push('\n') }
+			't' { out.push('\t') }
+			'\\', '"' { out.push(e) }
+			else { return error(fail(r, "unknown escape \\${string([e])}")) }
+		}
+	}
+}
+
+fn atom(r &Reader, mut it &val.Interp, s string) !val.Val {
+	if s == "#t" {
+		return val.Val.Bool{b: true}
+	}
+	if s == "#f" {
+		return val.Val.Bool{b: false}
+	}
+	if number(s) {
+		n := s.parse_int() or { return error(fail(r, "${s}: ${err.msg}")) }
+		return val.Val.Int{n: int(n)}
+	}
+	if s[0] == '#' {
+		return error(fail(r, "unknown syntax ${s}"))
+	}
+	return val.sym(val.intern(it, s))
+}
+
+fn number(s string) bool {
+	mut i := 0
+	if s.len > 1 && (s[0] == '-' || s[0] == '+') {
+		i = 1
+	}
+	if i >= s.len {
+		return false
+	}
+	for i < s.len {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		i++
+	}
+	return true
+}

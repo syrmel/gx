@@ -1,0 +1,19 @@
+struct N {
+	v int
+}
+
+fn pick(mut a &N, mut b &N) &N {
+	mut r := a // a parameter isn't reassigned under the marks: a local of its own
+	r = b
+	return r
+}
+
+fn main() {
+	mut outer := &N{v: 1}
+	mut keep_n := outer
+	pool {
+		mut inner := &N{v: 2}
+		keep_n = pick(outer, inner)
+	}
+	println("${keep_n.v}")
+}

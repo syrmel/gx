@@ -1,0 +1,6 @@
+// a list or slice in a slab can't be changed in place
+fn main() {
+	mut s := slab[[]int]()
+	id := s.add([]int{1})
+	s[id].sort()
+}

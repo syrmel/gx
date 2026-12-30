@@ -1,0 +1,473 @@
+// the compiler: an expression (a list in the heap) into a tree of Code, once,
+// where the first evaluator took its forms apart again at every step. The
+// variables are resolved here: a local is a number of frames up and a slot, a
+// global is a symbol; special forms are tags; and an expression that needs no
+// continuation (a constant, a variable, a lambda, a built-in applied to such)
+// is marked simple, for eval.gx to evaluate at once.
+import "val.gx"
+import "prim.gx"
+import "eval.gx"
+
+fn text(it &val.Interp, v val.Val) string {
+	return eval.text(it, v)
+}
+
+// scope: the frames in sight, each as -1 and then its symbols, the
+// innermost last; a symbol's slot is its place in its frame
+struct Place {
+	depth int
+	idx int
+}
+
+fn resolve(scope []int, s int) ?Place {
+	mut i := scope.len
+	mut depth := 0
+	for i > 0 {
+		i--
+		if scope[i] == s {
+			mut j := i
+			for scope[j] != -1 {
+				j--
+			}
+			return Place{depth: depth, idx: i - j - 1}
+		}
+		if scope[i] == -1 {
+			depth++
+		}
+	}
+	return none
+}
+
+fn with_frame(scope []int, syms []int) []int {
+	mut out := list(scope)
+	out.push(-1)
+	for s in syms {
+		out.push(s)
+	}
+	return out.take()
+}
+
+fn add(mut it &val.Interp, c val.Code) id[val.Code] {
+	return it.code.add(c)
+}
+
+fn is_simple(it &val.Interp, h id[val.Code]) bool {
+	return it.code[h].simple
+}
+
+// the nodes of ids made a chain, by next; the first
+fn chain(mut it &val.Interp, ids []id[val.Code]) id[val.Code] {
+	for i in 1..ids.len {
+		it.code[ids[i - 1]].next = ids[i]
+	}
+	return ids[0]
+}
+
+fn all_simple(it &val.Interp, ids []id[val.Code]) bool {
+	for h in ids {
+		if !is_simple(it, h) {
+			return false
+		}
+	}
+	return true
+}
+
+fn constant(mut it &val.Interp, v val.Val) id[val.Code] {
+	return it.code.add(val.Code{form: val.Form.Const, simple: true, flag: false, op: prim.Op.Add, n: 0, m: 0, x: -1, a: none, b: none, c: none, next: none, v: v})
+}
+
+fn variable(mut it &val.Interp, scope []int, s int) id[val.Code] {
+	mut c := val.code(val.Form.Global)
+	c.simple = true
+	c.n = s
+	if at := resolve(scope, s) {
+		c.form = val.Form.Local
+		c.n = at.depth
+		c.m = at.idx
+	}
+	return add(it, c)
+}
+
+// a top-level expression
+pub fn top(mut it &val.Interp, x val.Val) !id[val.Code] {
+	return expr(it, []int{}, x)?
+}
+
+fn expr(mut it &val.Interp, scope []int, x val.Val) !id[val.Code] {
+	return match x {
+		Sym(s) { variable(it, scope, s.n) }
+		Pair(p) { form(it, scope, p.h)? }
+		Nil { return error(eval.fail("() isn't an expression")) }
+		else { constant(it, x) }
+	}
+}
+
+fn exprs(mut it &val.Interp, scope []int, forms val.Val, what string) ![]id[val.Code] {
+	mut out := list[id[val.Code]]{}
+	for x in eval.items(it, forms, what)? {
+		out.push(expr(it, scope, x)?)
+	}
+	return out.take()
+}
+
+// forms as one expression: the only one, or a Seq
+fn sequence(mut it &val.Interp, scope []int, forms val.Val) !id[val.Code] {
+	if forms == val.Val.Nil {
+		return error(eval.fail("cdr: not a pair: ()"))
+	}
+	ids := exprs(it, scope, forms, "body")?
+	if ids.len == 1 {
+		return ids[0]
+	}
+	mut c := val.code(val.Form.Seq)
+	c.simple = all_simple(it, ids)
+	c.a = chain(it, ids)
+	return add(it, c)
+}
+
+// the names a body defines (directly, or inside a begin of it)
+fn scan(it &val.Interp, forms val.Val, mut out list[int]) ! {
+	mut cur := forms
+	for {
+		match cur {
+			Pair(p) {
+				f := it.heap.cons[p.h].car
+				match f {
+					Pair(q) {
+						head := it.heap.cons[q.h].car
+						if head == val.sym(val.S_DEFINE) {
+							target := eval.car(it, eval.cdr(it, f)?)?
+							match target {
+								Sym(s) { out.push(s.n) }
+								Pair(t) { out.push(eval.symbol(it, it.heap.cons[t.h].car, "define")?) }
+								else {}
+							}
+						} else if head == val.sym(val.S_BEGIN) {
+							scan(it, eval.cdr(it, f)?, out)?
+						}
+					}
+					else {}
+				}
+				cur = it.heap.cons[p.h].cdr
+			}
+			else { break }
+		}
+	}
+}
+
+// a body in a frame that has syms (its parameters or bindings) and then the
+// names the body defines: the number of slots, and the chain of the body's
+// expressions after any leading nodes
+struct Body {
+	slots int
+	ids []id[val.Code]
+}
+
+fn frame_body(mut it &val.Interp, scope []int, syms []int, forms val.Val) !Body {
+	mut names := list(syms)
+	scan(it, forms, names)?
+	inner := with_frame(scope, names.take())
+	// the frame's slots: the length of the innermost frame in inner
+	mut n := 0
+	mut i := inner.len
+	for i > 0 && inner[i - 1] != -1 {
+		n++
+		i--
+	}
+	if forms == val.Val.Nil {
+		return error(eval.fail("cdr: not a pair: ()"))
+	}
+	return Body{slots: n, ids: exprs(it, inner, forms, "body")?}
+}
+
+fn lambda(mut it &val.Interp, scope []int, params val.Val, forms val.Val, name int) !id[val.Code] {
+	mut syms := list[int]{}
+	mut rest := false
+	mut cur := params
+	for {
+		match cur {
+			Nil { break }
+			Sym(s) {
+				syms.push(s.n)
+				rest = true
+				break
+			}
+			Pair(p) {
+				syms.push(eval.symbol(it, it.heap.cons[p.h].car, "lambda")?)
+				cur = it.heap.cons[p.h].cdr
+			}
+			else { return error(eval.fail("lambda: bad parameter list: ${text(it, params)}")) }
+		}
+	}
+	if forms == val.Val.Nil {
+		return error(eval.fail("lambda: no body"))
+	}
+	nparams := if rest { syms.len - 1 } else { syms.len }
+	b := frame_body(it, scope, syms.take(), forms)?
+	mut c := val.code(val.Form.Lambda)
+	c.simple = true
+	c.n = nparams
+	c.m = b.slots
+	c.flag = rest
+	c.x = name
+	c.a = chain(it, b.ids)
+	return add(it, c)
+}
+
+fn mark_user(mut it &val.Interp, s int) {
+	it.user[s] = true
+}
+
+fn form(mut it &val.Interp, scope []int, h id[val.Cons]) !id[val.Code] {
+	head := it.heap.cons[h].car
+	xs := it.heap.cons[h].cdr
+	f := match head {
+		Sym(s) { s.n }
+		else { -1 }
+	}
+	nil := val.Val.Nil
+	match f {
+		val.S_QUOTE { return constant(it, eval.car(it, xs)?) }
+		val.S_IF {
+			t := expr(it, scope, eval.car(it, xs)?)?
+			rest := eval.cdr(it, xs)?
+			yes := expr(it, scope, eval.car(it, rest)?)?
+			more := eval.cdr(it, rest)?
+			no := if more == nil { constant(it, val.Val.Void) } else { expr(it, scope, eval.car(it, more)?)? }
+			return conditional(it, t, yes, no, false)
+		}
+		val.S_DEFINE {
+			target := eval.car(it, xs)?
+			match target {
+				Sym(s) {
+					return define(it, scope, s.n, eval.car(it, eval.cdr(it, xs)?)?, nil, false, nil)?
+				}
+				Pair(p) {
+					name := eval.symbol(it, it.heap.cons[p.h].car, "define")?
+					return define(it, scope, name, nil, it.heap.cons[p.h].cdr, true, eval.cdr(it, xs)?)?
+				}
+				else { return error(eval.fail("define: bad target: ${text(it, target)}")) }
+			}
+		}
+		val.S_SET {
+			s := eval.symbol(it, eval.car(it, xs)?, "set!")?
+			mark_user(it, s)
+			v := expr(it, scope, eval.car(it, eval.cdr(it, xs)?)?)?
+			mut c := val.code(val.Form.SetGlobal)
+			c.n = s
+			if at := resolve(scope, s) {
+				c.form = val.Form.SetLocal
+				c.n = at.depth
+				c.m = at.idx
+			}
+			c.a = v
+			return add(it, c)
+		}
+		val.S_LAMBDA { return lambda(it, scope, eval.car(it, xs)?, eval.cdr(it, xs)?, -1)? }
+		val.S_BEGIN {
+			if xs == nil {
+				return constant(it, val.Val.Void)
+			}
+			return sequence(it, scope, xs)?
+		}
+		val.S_LET { return let_form(it, scope, xs)? }
+		val.S_LETSTAR, val.S_LETREC { return scoped(it, scope, xs, f == val.S_LETREC)? }
+		val.S_COND { return cond(it, scope, xs)? }
+		val.S_AND {
+			if xs == nil {
+				return constant(it, val.Val.Bool{b: true})
+			}
+			return and_from(it, scope, xs)?
+		}
+		val.S_OR {
+			if xs == nil {
+				return constant(it, val.Val.Bool{b: false})
+			}
+			ids := exprs(it, scope, xs, "or")?
+			if ids.len == 1 {
+				return ids[0]
+			}
+			mut c := val.code(val.Form.Or)
+			c.simple = all_simple(it, ids)
+			c.a = chain(it, ids)
+			return add(it, c)
+		}
+		val.S_WHEN, val.S_UNLESS {
+			t := expr(it, scope, eval.car(it, xs)?)?
+			body := eval.cdr(it, xs)?
+			yes := if body == nil { constant(it, val.Val.Void) } else { sequence(it, scope, body)? }
+			return conditional(it, t, yes, constant(it, val.Val.Void), f == val.S_UNLESS)
+		}
+		else { return call(it, scope, head, xs)? }
+	}
+}
+
+fn conditional(mut it &val.Interp, t id[val.Code], yes id[val.Code], no id[val.Code], unless bool) id[val.Code] {
+	mut c := val.code(val.Form.If)
+	c.simple = is_simple(it, t) && is_simple(it, yes) && is_simple(it, no)
+	c.flag = unless
+	c.a = t
+	c.b = yes
+	c.c = no
+	return add(it, c)
+}
+
+// (and a b ...): a, and if it is true the rest
+fn and_from(mut it &val.Interp, scope []int, xs val.Val) !id[val.Code] {
+	first := expr(it, scope, eval.car(it, xs)?)?
+	rest := eval.cdr(it, xs)?
+	if rest == val.Val.Nil {
+		return first
+	}
+	more := and_from(it, scope, rest)?
+	return conditional(it, first, more, constant(it, val.Val.Bool{b: false}), false)
+}
+
+// the clauses from cs on: the first whose test is true (else is)
+fn cond(mut it &val.Interp, scope []int, cs val.Val) !id[val.Code] {
+	if cs == val.Val.Nil {
+		return constant(it, val.Val.Void)
+	}
+	clause := eval.car(it, cs)?
+	test := eval.car(it, clause)?
+	body := eval.cdr(it, clause)?
+	if test == val.sym(val.S_ELSE) {
+		if body == val.Val.Nil {
+			return constant(it, val.Val.Void)
+		}
+		return sequence(it, scope, body)?
+	}
+	t := expr(it, scope, test)?
+	rest := cond(it, scope, eval.cdr(it, cs)?)?
+	if body == val.Val.Nil {
+		mut c := val.code(val.Form.Or)
+		c.simple = is_simple(it, t) && is_simple(it, rest)
+		c.a = chain(it, [t, rest])
+		return add(it, c)
+	}
+	return conditional(it, t, sequence(it, scope, body)?, rest, false)
+}
+
+// (define name expr), or (define (name . params) body ...) when proc
+fn define(mut it &val.Interp, scope []int, name int, x val.Val, params val.Val, proc bool, forms val.Val) !id[val.Code] {
+	mark_user(it, name)
+	mut c := val.code(val.Form.DefGlobal)
+	c.n = name
+	if scope.len > 0 {
+		at := resolve(scope, name) or { return error(eval.fail("define: not at the start of a body: ${it.names[name]}")) }
+		if at.depth != 0 {
+			return error(eval.fail("define: not at the start of a body: ${it.names[name]}"))
+		}
+		c.form = val.Form.DefLocal
+		c.m = at.idx
+		c.x = name
+	}
+	c.a = if proc { lambda(it, scope, params, forms, name)? } else { expr(it, scope, x)? }
+	return add(it, c)
+}
+
+// the elements of a let's bindings: names and expressions
+struct Binds {
+	syms []int
+	exprs []val.Val
+}
+
+fn binds(it &val.Interp, bs val.Val, what string) !Binds {
+	mut syms := list[int]{}
+	mut es := list[val.Val]{}
+	for b in eval.items(it, bs, what)? {
+		bd := eval.binding(it, b, what)?
+		syms.push(bd.s)
+		es.push(bd.e)
+	}
+	return Binds{syms: syms.take(), exprs: es.take()}
+}
+
+fn let_form(mut it &val.Interp, scope []int, xs val.Val) !id[val.Code] {
+	first := eval.car(it, xs)?
+	if s := eval.sym_of(first) {
+		return expr(it, scope, eval.named_let(it, s, eval.cdr(it, xs)?)?)?
+	}
+	forms := eval.cdr(it, xs)?
+	bs := binds(it, first, "let")?
+	mut inits := list[id[val.Code]]{}
+	for e in bs.exprs {
+		inits.push(expr(it, scope, e)?)
+	}
+	b := frame_body(it, scope, bs.syms, forms)?
+	if bs.syms.len == 0 {
+		return scope_node(it, b.slots, b.ids)
+	}
+	mut c := val.code(val.Form.Let)
+	c.n = b.slots
+	c.m = bs.syms.len
+	c.a = chain(it, inits.take())
+	c.b = chain(it, b.ids)
+	return add(it, c)
+}
+
+fn scope_node(mut it &val.Interp, slots int, ids []id[val.Code]) id[val.Code] {
+	mut c := val.code(val.Form.Scope)
+	c.n = slots
+	c.a = chain(it, ids)
+	return add(it, c)
+}
+
+// let* and letrec: one frame, its slots set in order, then the body
+fn scoped(mut it &val.Interp, scope []int, xs val.Val, rec bool) !id[val.Code] {
+	what := if rec { "letrec" } else { "let*" }
+	bs := binds(it, eval.car(it, xs)?, what)?
+	forms := eval.cdr(it, xs)?
+	mut ids := list[id[val.Code]]{}
+	for i, e in bs.exprs {
+		// letrec sees every name; let* the ones before
+		sees := if rec { bs.syms } else { bs.syms[..i] }
+		v := expr(it, with_frame(scope, sees), e)?
+		mut c := val.code(val.Form.DefLocal)
+		c.m = i
+		c.x = bs.syms[i]
+		c.a = v
+		ids.push(add(it, c))
+	}
+	b := frame_body(it, scope, bs.syms, forms)?
+	for h in b.ids {
+		ids.push(h)
+	}
+	return scope_node(it, b.slots, ids.take())
+}
+
+fn call(mut it &val.Interp, scope []int, head val.Val, xs val.Val) !id[val.Code] {
+	ops := exprs(it, scope, xs, "call")?
+	if s := eval.sym_of(head) {
+		if resolve(scope, s) == none && !it.user.has(s) && all_simple(it, ops) {
+			if f := it.globals.get(s) {
+				match f {
+					Prim(p) {
+						if p.op != prim.Op.Apply {
+							it.inlined[s] = true
+							mut c := val.code(val.Form.PrimCall)
+							c.simple = true
+							c.op = p.op
+							c.n = ops.len
+							c.x = s
+							if ops.len > 0 {
+								c.a = chain(it, ops)
+							}
+							return add(it, c)
+						}
+					}
+					else {}
+				}
+			}
+		}
+	}
+	mut all := list[id[val.Code]]{}
+	all.push(expr(it, scope, head)?)
+	for h in ops {
+		all.push(h)
+	}
+	mut c := val.code(val.Form.Call)
+	c.n = all.len
+	c.a = chain(it, all.take())
+	return add(it, c)
+}

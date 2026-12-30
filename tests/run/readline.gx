@@ -1,0 +1,15 @@
+import "lib/io.gx"
+
+fn main() {
+	mut n := 0
+	mut total := 0
+	for {
+		pool {
+			line := io.read_line() or { break }
+			n++
+			v := line.trim().parse_int() or { continue }
+			total += int(v)
+		}
+	}
+	println("lines=${n} total=${total}")
+}

@@ -1,0 +1,6 @@
+fn inc(x int) int { return x + 1 }
+fn neg(x i32) i32 { return -x }
+fn main() {
+	mut f := inc
+	f = neg
+}

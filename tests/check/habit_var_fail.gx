@@ -1,0 +1,4 @@
+fn main() {
+	var z = 3
+	print(z)
+}

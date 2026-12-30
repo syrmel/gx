@@ -1,0 +1,2 @@
+before fork, unflushed: 4 parts, total 499999500000
+proc.run: worker 2 exited with status 2

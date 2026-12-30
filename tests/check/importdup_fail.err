@@ -1,0 +1,1 @@
+tests/check/importdup_fail.gx:4:7: error: undefined: sq [E1105]

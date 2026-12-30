@@ -1,0 +1,2 @@
+tests/check/structimm_fail.gx:6:2: error: cannot assign to immutable 'p'; declare it with mut [E1279]
+tests/check/structimm_fail.gx:5:2: note: 'p' isn't mut, so it is read-only: declare it `mut p := ...` to write through it or hand it to a writer (gx fix writes it)

@@ -1,0 +1,1 @@
+tests/check/importmethod_fail.gx:3:5: error: methods of types.P must be declared in its own module [E1340]

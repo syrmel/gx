@@ -1,0 +1,1 @@
+tests/check/shadow_fail.gx:4:3: error: 'x' would hide the variable declared at 2:2 (no shadowing in G: rename one) [E1009]

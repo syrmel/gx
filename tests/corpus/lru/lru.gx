@@ -1,0 +1,141 @@
+// lru: an LRU cache. A port to G of golang/groupcache's lru/lru.go (2c02b82),
+// Copyright 2013 Google Inc., under the Apache License, Version 2.0 (the
+// text is in LICENSE; THIRD-PARTY names this port). Changed from the
+// original: translated to G; keys and values are strings (G's map keys can't
+// be structs and it has no value of any type); Go's container/list is the
+// part of it the cache uses, written here over a slab. Not safe for
+// concurrent access.
+
+// an entry, and its place in the list
+struct Entry {
+	key string
+	value string
+	prev ?id[Entry]
+	next ?id[Entry]
+}
+
+pub struct Cache {
+	// the maximum number of entries before one is evicted; zero: no limit
+	max_entries int
+	// called, if set, when an entry is purged from the cache
+	on_evicted ?fn (mut)(string, string)
+	// the list, front the most recently used
+	ll slab[Entry]
+	front ?id[Entry]
+	back ?id[Entry]
+	cache map[string]id[Entry]
+}
+
+pub fn new(max_entries int) &Cache {
+	return &Cache{max_entries: max_entries, on_evicted: none, ll: slab[Entry](), front: none, back: none,
+		cache: map[string]id[Entry]{}}
+}
+
+// adds a value to the cache
+pub fn (mut c &Cache) add(key string, value string) {
+	if h := c.cache.get(key) {
+		c.move_to_front(h)
+		e := c.ll[h]
+		c.ll[h] = Entry{key: e.key, value: value, prev: e.prev, next: e.next}
+		return
+	}
+	h := c.ll.add(Entry{key: key, value: value, prev: none, next: none})
+	c.push_front(h)
+	c.cache[key] = h
+	if c.max_entries != 0 && c.ll.len > c.max_entries {
+		c.remove_oldest()
+	}
+}
+
+// looks up a key's value
+pub fn (mut c &Cache) get(key string) ?string {
+	if h := c.cache.get(key) {
+		c.move_to_front(h)
+		return c.ll[h].value
+	}
+	return none
+}
+
+// removes the key
+pub fn (mut c &Cache) remove(key string) {
+	if h := c.cache.get(key) {
+		c.remove_element(h)
+	}
+}
+
+// removes the oldest entry
+pub fn (mut c &Cache) remove_oldest() {
+	if h := c.back {
+		c.remove_element(h)
+	}
+}
+
+fn (mut c &Cache) remove_element(h id[Entry]) {
+	e := c.ll[h]
+	c.unlink(h)
+	c.ll.remove(h)
+	c.cache.remove(e.key)
+	if f := c.on_evicted {
+		f(e.key, e.value)
+	}
+}
+
+// the number of entries
+pub fn (c &Cache) len() int {
+	return c.ll.len
+}
+
+// purges all entries
+pub fn (mut c &Cache) clear() {
+	if f := c.on_evicted {
+		for _, h in c.cache {
+			e := c.ll[h]
+			f(e.key, e.value)
+		}
+	}
+	// one at a time: a new slab and map would be new memory at each call, the
+	// old ones kept to the end of the cache's arena
+	for {
+		h := c.front or { break }
+		e := c.ll[h]
+		c.unlink(h)
+		c.ll.remove(h)
+		c.cache.remove(e.key)
+	}
+}
+
+// container/list: h, which is in no list, at the front
+fn (mut c &Cache) push_front(h id[Entry]) {
+	c.ll[h].prev = none
+	c.ll[h].next = c.front
+	if f := c.front {
+		c.ll[f].prev = h
+	} else {
+		c.back = h
+	}
+	c.front = h
+}
+
+// container/list: h taken out of the list (not out of the slab)
+fn (mut c &Cache) unlink(h id[Entry]) {
+	prev := c.ll[h].prev
+	next := c.ll[h].next
+	if p := prev {
+		c.ll[p].next = next
+	} else {
+		c.front = next
+	}
+	if n := next {
+		c.ll[n].prev = prev
+	} else {
+		c.back = prev
+	}
+}
+
+fn (mut c &Cache) move_to_front(h id[Entry]) {
+	if c.front == h {
+		return
+	}
+	c.unlink(h)
+	c.push_front(h)
+}

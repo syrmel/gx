@@ -1,0 +1,1 @@
+tests/check/variantmissing_fail.gx:2:19: error: missing field 'x' in E.A literal [E1227]

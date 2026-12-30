@@ -1,0 +1,1 @@
+tests/check/methodtemp_fail.gx:5:2: error: method P.inc takes &P; call it on a variable, not a temporary value [E1089]

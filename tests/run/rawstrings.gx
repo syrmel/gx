@@ -1,0 +1,15 @@
+// raw strings: `...` spans lines; no escapes, no interpolation; \r is dropped
+const HELP = `usage: tool [-v] FILE
+	prints "things"
+	costs $5 and ${not} interpolated\n`
+
+fn main() {
+	print(HELP)
+	println("|")
+	c := `int main(void) { return 0; }`
+	println("${c.len} ${`a` + "b"} ${`\x41`}")
+	match "x" {
+		`x` { println("matched raw") }
+		else { }
+	}
+}

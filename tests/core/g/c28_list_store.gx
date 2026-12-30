@@ -1,0 +1,15 @@
+// c28: a collection is an object with an abstract element field (CORE.md 3.11): a value made in a pool,
+// added to a list made outside it, is refused as a store into the older object is
+// expect: refused E2004
+struct N {
+	g ?&N
+	x int
+}
+
+fn main() {
+	mut l := list[?&N]{none}
+	pool {
+		mut a := &N{g: none, x: 1}
+		l.push(a)
+	}
+}

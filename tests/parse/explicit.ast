@@ -1,0 +1,5 @@
+(root
+  (fn f () void (block
+    (let a (call g[int ([] string)] x))
+    (let b (call (. m h[(map string int)])))
+    (let c (call (index xs i) y)))))

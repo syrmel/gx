@@ -1,0 +1,27 @@
+// A taskgroup with a timeout (anything but the literal 0) is a result: it
+// fails with TimedOut; the _for waits take milliseconds
+fn plain(n int) {
+	println("${n}")
+}
+
+fn main() {
+	ms := 100
+	taskgroup(1000) {
+		spawn plain(1)
+	}
+	taskgroup(ms) {
+		spawn plain(2)
+	}
+	taskgroup(0) {
+		spawn plain(3)
+	} or {
+		println("never")
+	}
+	c := chan[int](1)
+	c.recv_for() or { return } or { return }
+	c.send_for(1) or { return }
+	c.recv_for("soon") or { return } or { return }
+	wait_read_for(0) or { return }
+	wait_write_for(0, 1, 2) or { return }
+	wait_read_for(0, 10)
+}

@@ -1,0 +1,21 @@
+// Interfaces across modules: an imported interface, implemented here and
+// there; a type whose method is private to its module fits only there.
+import "lib/sinks.gx"
+
+struct Lines {
+	n int
+}
+
+fn (mut l &Lines) write(s string) ! {
+	l.n += 1
+}
+
+fn main() {
+	mut l := Lines{n: 0}
+	sinks.twice(&l, "abc") or {}
+	mut t := sinks.Total{n: 0}
+	sinks.twice(&t, "abc") or {}
+	mut s := &sinks.Secret{n: 0} // allocated: gxc -P can't follow a local's address through a return
+	sinks.twice(sinks.secret_sink(s), "abc") or {}
+	println("${l.n} ${t.count()} ${s.n}")
+}

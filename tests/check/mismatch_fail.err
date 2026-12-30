@@ -1,0 +1,1 @@
+tests/check/mismatch_fail.gx:2:7: error: mismatched types u8 and i32 in + [E1066]

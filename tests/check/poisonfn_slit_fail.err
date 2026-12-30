@@ -1,0 +1,1 @@
+tests/check/poisonfn_slit_fail.gx:1:10: error: unknown type 'Nope' [E1101]

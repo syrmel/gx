@@ -1,0 +1,246 @@
+// tests/lsp.sh's client for tools/gx lsp:
+//   lspclient requests FILE    LSP messages for a session on FILE, on stdout
+//   lspclient summary FILE     the language server's responses (stdin) as stable text lines
+// The session: open FILE, hover a name and a function, go to the definition of a type,
+// the outline, break the file (diagnostics, hover still answers), mess up
+// its layout (formatting must restore it), completions (members, a module,
+// names in scope; after typing "kv." on a new line, which doesn't parse),
+// an unsupported request, shutdown. FILE is examples/gkv.gx.
+import "lib/json.gx"
+import "lib/io.gx"
+import "lib/os.gx"
+#include <stdio.h>
+#include <stdlib.h>
+
+fn C.hc_cwd() &C.char
+C {
+	#include <unistd.h>
+	static char *hc_cwd(void)
+	{
+		static char buf[4096];
+		return getcwd(buf, sizeof buf) ? buf : ".";
+	}
+}
+
+fn frame(body string) string {
+	return "Content-Length: ${body.len}\r\n\r\n${body}"
+}
+
+fn msg(id int, method string, params string) string {
+	idpart := if id > 0 { "\"id\":${id}," } else { "" }
+	return frame("{\"jsonrpc\":\"2.0\",${idpart}\"method\":\"${method}\",\"params\":${params}}")
+}
+
+fn at_doc(uri string, line int, ch int) string {
+	return "{\"textDocument\":{\"uri\":${json.quote(uri)}},\"position\":{\"line\":${line},\"character\":${ch}}}"
+}
+
+fn change(uri string, v int, text string) string {
+	return msg(0, "textDocument/didChange",
+		"{\"textDocument\":{\"uri\":${json.quote(uri)},\"version\":${v}},\"contentChanges\":[{\"text\":${json.quote(text)}}]}")
+}
+
+// the 0-based line and character just after the first needle in text
+fn after(text string, needle string) string {
+	at := text.index(needle) or { panic("not in the file: ${needle}") }
+	end := at + needle.len
+	mut line := 0
+	mut start := 0
+	for i, c in text[..end] {
+		if c == '\n' {
+			line++
+			start = i + 1
+		}
+	}
+	return "{\"line\":${line},\"character\":${end - start}}"
+}
+
+fn at_text(uri string, text string, needle string) string {
+	return "{\"textDocument\":{\"uri\":${json.quote(uri)}},\"position\":${after(text, needle)}}"
+}
+
+fn complete(id int, uri string, text string, needle string) string {
+	return msg(id, "textDocument/completion", "{\"textDocument\":{\"uri\":${json.quote(uri)}},\"position\":${after(text, needle)}}")
+}
+
+fn absolute(path string) string {
+	return if path.starts_with("/") { path } else { "${string(C.hc_cwd())}/${path}" }
+}
+
+fn requests(path string) ! {
+	text := io.read_file(path)?
+	uri := "file://" + absolute(path)
+	doc := "{\"textDocument\":{\"uri\":${json.quote(uri)}}}"
+	broken := text.replace("kv.requests++", "kv.requests++\n\tnope := undefined_thing")
+	messy := text.replace("\tkv.requests++", "\t   kv.requests  ++")
+	mut out := list[string]{}
+	out.push(msg(1, "initialize", "{\"capabilities\":{}}"))
+	out.push(msg(0, "initialized", "{}"))
+	out.push(msg(0, "textDocument/didOpen",
+		"{\"textDocument\":{\"uri\":${json.quote(uri)},\"languageId\":\"gx\",\"version\":1,\"text\":${json.quote(text)}}}"))
+	out.push(msg(2, "textDocument/hover", at_text(uri, text, "fn handle(mut kv &Kv, mut r")))
+	out.push(msg(9, "textDocument/hover", at_text(uri, text, "bind(ha"))) // a function: what it allocates
+	out.push(msg(3, "textDocument/definition", at_text(uri, text, "req &http.R")))
+	out.push(msg(4, "textDocument/documentSymbol", doc))
+	out.push(change(uri, 2, broken))
+	out.push(msg(5, "textDocument/hover", at_text(uri, broken, "fn handle(mut kv &Kv, mut r")))
+	out.push(change(uri, 3, messy))
+	out.push(msg(6, "textDocument/formatting", doc))
+	out.push(change(uri, 4, text))
+	out.push(complete(10, uri, text, "if req."))
+	out.push(complete(11, uri, text, "req.body."))
+	out.push(complete(12, uri, text, "req &http."))
+	out.push(complete(13, uri, text, "\n\tkey := req.path[4..]\n\t"))
+	out.push(msg(15, "textDocument/semanticTokens/full", doc))
+	typing := text.replace("\tkey := req.path[4..]\n", "\tkey := req.path[4..]\n\tnote := kv.\n")
+	out.push(change(uri, 5, typing))
+	out.push(complete(14, uri, typing, "note := kv."))
+	out.push(msg(7, "textDocument/references", at_doc(uri, 1, 1)))
+	out.push(msg(8, "shutdown", "null"))
+	out.push(msg(0, "exit", "null"))
+	print(out.join(""))
+}
+
+fn n(mut v &json.Json, path []string) int {
+	mut cur := v
+	for k in path {
+		cur = json.get(cur, k) or { return -1 }
+	}
+	return int(json.num(cur) or { -1.0 })
+}
+
+fn s(mut v &json.Json, path []string) string {
+	mut cur := v
+	for k in path {
+		cur = json.get(cur, k) or { return "?" }
+	}
+	return json.str(cur) or { "?" }
+}
+
+// paths in URIs, relative to the repository (the test runs from it)
+fn rel(uri string) string {
+	cwd := "file://" + string(C.hc_cwd()) + "/"
+	return if uri.starts_with(cwd) { uri[cwd.len..] } else { uri }
+}
+
+fn summary(path string) ! {
+	original := io.read_file(path)?
+	mut all := list[u8]{}
+	for {
+		line := io.read_line() or { break }
+		all.extend(line + "\n")
+	}
+	data := string(all)
+	mut pos := 0
+	for pos < data.len {
+		rest := data[pos..]
+		h := rest.index("\r\n\r\n") or { break }
+		len := rest[15..h].trim().parse_int() or { return error("bad header") }
+		body := rest[h + 4..h + 4 + len]
+		pos += h + 4 + len
+		mut v := json.parse(body)?
+		method := s(v, ["method"])
+		id := n(v, ["id"])
+		if method == "textDocument/publishDiagnostics" {
+			mut p := json.get(v, "params") or { return error("no params") }
+			mut ds := json.elements(json.get(p, "diagnostics") or { v }) or { return error("no diagnostics") }
+			println("diagnostics ${rel(s(p, ["uri"]))}: ${ds.len}")
+			for mut d in ds {
+				println("  ${n(d, ["range", "start", "line"])}:${n(d, ["range", "start", "character"])}-${n(d, ["range", "end", "character"])} ${s(d, ["message"])}")
+			}
+			continue
+		}
+		mut res := json.get(v, "result")
+		if json.get(v, "error") != none {
+			println("${id}: error ${n(v, ["error", "code"])}")
+			continue
+		}
+		mut r := res or { return error("no result") }
+		match id {
+			1 { println("1: capabilities ${json.encode(json.get(r, "capabilities") or { r }, false)}") }
+			2, 5, 9 { println("${id}: hover ${s(r, ["contents", "value"]).replace("\n", " | ")} at ${n(r, ["range", "start", "line"])}:${n(r, ["range", "start", "character"])}") }
+			3 { println("3: definition ${rel(s(r, ["uri"]))}:${n(r, ["range", "start", "line"])}") }
+			4 {
+				for mut sym in json.elements(r) or { []&json.Json{} } {
+					mut kids := list[string]{}
+					for mut k in json.elements(json.get(sym, "children") or { sym }) or { []&json.Json{} } {
+						kids.push(s(k, ["name"]))
+					}
+					println("4: symbol ${n(sym, ["kind"])} ${s(sym, ["name"])} lines ${n(sym, ["range", "start", "line"])}-${n(sym, ["range", "end", "line"])} [${kids.join(" ")}]")
+				}
+			}
+			6 {
+				mut edits := json.elements(r) or { []&json.Json{} }
+				println("6: formatting: ${edits.len} edit, restores the file: ${edits.len == 1 && s(edits[0], ["newText"]) == original}")
+			}
+			8 { println("8: shutdown") }
+			15 { // the names marked writable and the pure functions, decoded: each once, in order, and how many marks
+				mut nums := list[int]{}
+				for x in json.elements(json.get(r, "data") or { r }) or { []&json.Json{} } {
+					nums.push(int(json.num(x) or { 0.0 }))
+				}
+				lines := original.split("\n")
+				mut names := list[string]{}
+				mut pures := list[string]{}
+				mut seen := map[string]bool{}
+				mut seenp := map[string]bool{}
+				mut nw := 0
+				mut np := 0
+				mut l := 0
+				mut c := 0
+				for t in 0..nums.len / 5 {
+					i := t * 5
+					c = if nums[i] == 0 { c + nums[i + 1] } else { nums[i + 1] }
+					l += nums[i]
+					name := lines[l][c..c + nums[i + 2]] // gkv.gx is ASCII: UTF-16 columns are bytes
+					if nums[i + 3] == 1 { // type function, modifier pure
+						np += 1
+						if !seenp.has(name) {
+							seenp[name] = true
+							pures.push(name)
+						}
+					} else {
+						nw += 1
+						if !seen.has(name) {
+							seen[name] = true
+							names.push(name)
+						}
+					}
+				}
+				println("15: writable ${nw}: ${names.join(" ")}")
+				println("15: pure ${np}: ${pures.join(" ")}")
+			}
+			10, 11, 12, 13, 14 {
+				mut labels := list[string]{}
+				for mut it in json.elements(json.get(r, "items") or { r }) or { []&json.Json{} } {
+					k := n(it, ["kind"])
+					if k != 14 && s(it, ["detail"]) != "builtin" && s(it, ["detail"]) != "type" {
+						labels.push(s(it, ["label"]))
+					}
+				}
+				println("${id}: completion ${labels.join(" ")}")
+			}
+			else { println("${id}: ${body}") }
+		}
+	}
+}
+
+fn main() int {
+	a := os.args()
+	if a.len != 3 {
+		eprintln("usage: lspclient requests|summary FILE")
+		return 2
+	}
+	if a[1] == "requests" {
+		requests(a[2]) or {
+			eprintln("lspclient: " + err.msg)
+			return 1
+		}
+		return 0
+	}
+	summary(a[2]) or {
+		eprintln("lspclient: " + err.msg)
+		return 1
+	}
+	return 0
+}

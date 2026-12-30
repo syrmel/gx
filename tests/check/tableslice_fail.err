@@ -1,0 +1,2 @@
+tests/check/tableslice_fail.gx:5:1: error: a read-only []S can't hold its field tags, a writable []string [E1012]
+tests/check/tableslice_fail.gx:7:13: error: the table T isn't known yet here (a table can't name another) [E1235]

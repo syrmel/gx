@@ -1,0 +1,6 @@
+(root
+  (fn f () void (block
+    (defer (call println "a"))
+    (defer (block
+      (let x 1)
+      (call println "b"))))))

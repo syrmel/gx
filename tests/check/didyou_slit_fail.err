@@ -1,0 +1,1 @@
+tests/check/didyou_slit_fail.gx:11:9: error: P has no field 'nmae' (did you mean 'name'?) [E1219]

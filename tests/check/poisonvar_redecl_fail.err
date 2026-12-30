@@ -1,0 +1,1 @@
+tests/check/poisonvar_redecl_fail.gx:2:7: error: undefined: Nope [E1105]

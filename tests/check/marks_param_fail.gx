@@ -1,0 +1,37 @@
+// mut on a parameter means its caller sees the change:
+// a reference parameter isn't reassigned or pushed onto (one error per
+// function); a value parameter is the callee's copy
+struct N { n int; next ?&N }
+
+fn walk(mut n &N) int {
+	n = n.next or { return 0 }                           // refused: the caller doesn't see it
+	return n.n
+}
+fn grow(mut xs list[int]) {
+	xs.push(1)                                           // refused: nor this
+}
+fn grows(mut xs list[int]) { xs.push(1) }                   // fine: through a pointer
+fn sorts(mut xs []int) { xs.sort() }                     // fine: in place, seen
+fn sets(mut xs []int) { xs[0] = 1 }                      // fine
+fn walks(n &N) int {
+	mut cur := n                                         // fine: a local copy
+	mut k := 0
+	for {
+		k++
+		cur = cur.next or { break }
+	}
+	return k
+}
+fn counts(k int) int {
+	k++                                                  // fine: a value, the callee's own
+	return k
+}
+fn main() {
+	mut n := &N{n: 1, next: none}
+	mut xs := list[int]{3, 1}
+	grows(xs)
+	sorts(xs)
+	sets(xs)
+	println("${walk(n)} ${walks(n)} ${counts(1)}")
+	grow(xs)
+}

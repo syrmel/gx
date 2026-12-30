@@ -1,0 +1,1 @@
+tests/parse/signals_fail.gx:1:1: error: #signals takes cancel (the default: SIGINT and SIGTERM cancel the taskgroups) or default (the system's action), not 'ignore' [E0049]

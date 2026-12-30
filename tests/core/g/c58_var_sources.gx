@@ -1,0 +1,38 @@
+// c58: what x may be is what was ever assigned to it
+// expect: refused E2026
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn f(mut o &N, keep mut q &N, mut p &N) {
+	mut x := q
+	x = p
+	o.g = x
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	mut b := &N{g: none, l: none, x: 0}
+	pool {
+		mut c := &N{g: none, l: none, x: 0}
+		f(a, b, c)
+	}
+}

@@ -1,0 +1,12 @@
+// a pointer allocated in a pool, stored outside it, then read
+struct B {
+	n int
+}
+
+fn main() {
+	mut p := &B{n: 1}
+	pool {
+		p = &B{n: 2}
+	}
+	println("${p.n}")
+}

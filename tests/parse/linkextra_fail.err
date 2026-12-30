@@ -1,0 +1,1 @@
+tests/parse/linkextra_fail.gx:1:1: error: unexpected text 'extra' after #link sqlite3 [E0046]

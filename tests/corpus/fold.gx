@@ -1,0 +1,227 @@
+// fold: line wrap input. A port to G of toybox's toys/posix/fold.c
+// (landley/toybox 6a0c0ef), Copyright 2023 Rob Landley <rob@landley.net>;
+// toybox is under the 0BSD licence (its LICENSE: permission to use, copy,
+// modify, and/or distribute this software for any purpose with or without
+// fee is hereby granted).
+//
+//   fold [-bs] [-w WIDTH] [FILE...]
+//
+//   -b  count bytes instead of utf-8 unicode columns
+//   -s  wrap at whitespace when possible
+//   -w  break at WIDTH columns (default 80)
+//
+// Valid UTF-8 only (an invalid byte counts as one column of its own), and
+// a NUL ends its line, as the original's C strings do. The original's
+// fold_main calls loopfiles and then loopfiles_rw on the same list, which
+// read literally runs every FILE twice; this port runs it once (the
+// documented behaviour): LOG-fold.md.
+#stdout full
+import "lib/flag.gx"
+import "lib/io.gx"
+import "../../coreutils/common.gx"
+import "lib/os.gx"
+#include <locale.h>
+#include <wchar.h>
+#include <wctype.h>
+
+C {
+	/* XSI, not in <wchar.h> under the _POSIX_C_SOURCE the generated C asks for */
+	int wcwidth(wchar_t wc);
+
+	static void fold_init(void)
+	{
+		setlocale(LC_CTYPE, "C.UTF-8");
+	}
+
+	static int fold_width(uint32_t c)
+	{
+		return wcwidth((wchar_t)c);
+	}
+
+	static int fold_isspace(uint32_t c)
+	{
+		return iswspace((wint_t)c);
+	}
+}
+
+fn C.fold_init()
+fn C.fold_width(c u32) i32
+fn C.fold_isspace(c u32) i32
+
+struct Fold {
+	w int
+	b bool
+	s bool
+}
+
+struct Char {
+	cc u32
+	n int // bytes; 0 at a NUL or the end
+}
+
+fn at(s string, i int) u8 {
+	return if i < s.len { s[i] } else { 0 }
+}
+
+// the character at s[i..]: its code point and length in bytes; an invalid
+// byte is its own character
+fn decode(s string, i int) Char {
+	c := at(s, i)
+	if c == 0 {
+		return Char{cc: 0, n: 0}
+	}
+	if c < 0x80 {
+		return Char{cc: u32(c), n: 1}
+	}
+	mut n := 0
+	mut cc := u32(0)
+	if c >= 0xF0 && c < 0xF5 {
+		n = 4
+		cc = u32(c & 0x07)
+	} else if c >= 0xE0 && c < 0xF0 {
+		n = 3
+		cc = u32(c & 0x0F)
+	} else if c >= 0xC2 && c < 0xE0 {
+		n = 2
+		cc = u32(c & 0x1F)
+	} else {
+		return Char{cc: u32(c), n: 1}
+	}
+	for k in 1..n {
+		d := at(s, i + k)
+		if d & 0xC0 != 0x80 {
+			return Char{cc: u32(c), n: 1}
+		}
+		cc = cc << 6 | u32(d & 0x3F)
+	}
+	// an overlong form, a surrogate or past U+10FFFF
+	if (n == 3 && (cc < 0x800 || (cc >= 0xD800 && cc < 0xE000))) || (n == 4 && (cc < 0x10000 || cc > 0x10FFFF)) {
+		return Char{cc: u32(c), n: 1}
+	}
+	return Char{cc: cc, n: n}
+}
+
+fn do_fold(f &Fold, line string) {
+	mut ss := 0
+	mut ii := 0
+	mut width := 0
+	mut space := 0
+	for {
+		mut bb := 1
+		mut ww := 1
+		c := at(line, ss + ii)
+		if c < 32 {
+			ww = if f.b { 1 } else { 0 }
+		}
+		mut cc := u32(0)
+		if f.b {
+			cc = u32(c)
+		} else {
+			d := decode(line, ss + ii)
+			cc = d.cc
+			bb = d.n
+			if bb > 0 {
+				ww = int(C.fold_width(cc))
+				if ww < 0 {
+					ww = 0
+				}
+			}
+			if cc == 9 {
+				ww = 8 - (width & 7)
+			}
+		}
+		next := at(line, ss + ii + bb)
+		if cc == 0 || cc == 13 || cc == 10 {
+			if cc != 0 {
+				ii++
+			}
+			if ii > 0 {
+				print(line[ss..ss + ii])
+				ss += ii
+				ii = 0
+				width = 0
+				space = 0
+			} else {
+				break
+			}
+		} else if !f.b && cc == 8 {
+			if width > 0 {
+				width--
+			}
+			ii++
+		} else if width + ww > f.w && next != 8 && (ii > 0 || !(next == 0 || next == 13 || next == 10)) {
+			if ii == 0 {
+				ii += bb
+			}
+			if space == 0 {
+				space = ii
+			}
+			print(line[ss..ss + space])
+			print("\n")
+			ss += space
+			ii = 0
+			width = 0
+			space = 0
+		} else {
+			ii += bb
+			width += ww
+			// -b: the original's char is signed, so no byte above ASCII is space
+			if f.s && (!f.b || cc < 0x80) && C.fold_isspace(cc) != 0 {
+				space = ii
+			}
+		}
+	}
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'b', long: "", arg: flag.NONE},
+		flag.Opt{short: 's', long: "", arg: flag.NONE},
+		flag.Opt{short: 'w', long: "", arg: flag.REQUIRED},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	C.fold_init()
+	mut f := &Fold{w: 80, b: false, s: false}
+	for o in p.opts {
+		match o.name {
+			"b" {
+				f.b = true
+			}
+			"s" {
+				f.s = true
+			}
+			"w" {
+				f.w = o.value.parse_int() or { 0 }
+				if f.w < 1 {
+					common.warn("bad -w ${common.q(o.value)}")
+					return 1
+				}
+			}
+			else {}
+		}
+	}
+	files := if p.args.len == 0 { ["-"] } else { p.args }
+	mut status := 0
+	for name in files {
+		file := if name == "-" { io.stdin() } else {
+			io.open(name) or {
+				common.warn("${name}: ${err.msg}")
+				status = 1
+				continue
+			}
+		}
+		mut r := io.reader(file)
+		for {
+			pool {
+				line := r.line() or { break }
+				do_fold(f, line)
+			}
+		}
+		msg := (r.error() or { error(ErrorKind.Other, "") }).msg
+		if msg != "" {
+			common.warn("${name}: ${msg}")
+			status = 1
+		}
+	}
+	return status
+}

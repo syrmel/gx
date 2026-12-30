@@ -1,0 +1,37 @@
+// te1 through `or`: the value of the block is kept past the pool
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Node {
+	v f64
+}
+
+fn compile(text string) !&Node {
+	if text.ends_with("+") {
+		return error("cannot compile '${text}'")
+	}
+	v := if text.contains("^") { 1.0e18 } else { f64(text.len) }
+	return &Node{v: v}
+}
+
+fn lines() []string {
+	text := io.read_file(os.args()[1]) or { panic(err.msg) }
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		return all[..all.len - 1]
+	}
+	return all
+}
+
+fn main() {
+	mut last := &Node{v: 0.0}
+	for line in lines() {
+		println(last.v)
+		pool {
+			if line == "reset+" || line == "reset" {
+				mut n := compile("${line}+") or e { &Node{v: f64(e.msg.len)} }
+				last = n // BUG
+			}
+		}
+	}
+}

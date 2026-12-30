@@ -1,0 +1,46 @@
+// rule 23: an into callee stores through a pointer held by a slice made in the pool
+// (the hole of 2026-11-10: accepted by 0.32.0, a use after free)
+struct Node {
+	name string
+	kids list[string]
+}
+
+struct Wrap {
+	n &Node
+}
+
+fn deep(into w &Wrap, i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn deepkeep(mut w &Wrap, keep s string) {
+	w.n.name = s
+}
+
+fn deeplist(into ws list[&Node], i int) {
+	ws[0].name = "made ${i} in the pool, long enough to see"
+}
+
+fn deepslice(into ws []&Node, i int) {
+	ws[0].name = "made ${i} in the pool, long enough to see"
+}
+
+fn deepmap(into m map[string]&Node, i int) {
+	mut n := m["a"]
+	n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn (into w &Wrap) meth(i int) {
+	w.n.name = "made ${i} in the pool, long enough to see"
+}
+
+fn main() {
+	mut node := &Node{name: "a", kids: list[string]{}}
+	for i in 0..3 {
+		pool {
+			mut ws := [node]
+			deepslice(ws, i)
+		}
+	}
+	println(node.name)
+}

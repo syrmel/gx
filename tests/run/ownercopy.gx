@@ -1,0 +1,83 @@
+// storing into what copies it in keeps nothing (0.22.0): a map or slab
+// entry, a channel, extend's bytes copy strings and slices, so these take
+// no keep, and pool-made data may be given to them from inside a pool
+enum V {
+	N { n int }
+	S { s string }
+}
+
+struct E {
+	v V
+	tags []string
+}
+
+fn put(mut m map[int]V, k int, v V) {
+	m[k] = v
+}
+
+fn add(mut sl slab[E], v V, tags []string) id[E] {
+	return sl.add(E{v: v, tags: tags.clone()})
+}
+
+fn bytes(mut b list[u8], s string) {
+	b.extend(s)
+}
+
+fn send(c chan[E], v V) {
+	c.send(E{v: v, tags: ["sent"]}) or {}
+}
+
+// a list of its own, built and returned: nothing kept (it is the
+// caller's to keep, as any result)
+fn pair(a string, b string) []string {
+	mut l := list[string]{}
+	l.push(a)
+	l.push(b)
+	return l.take()
+}
+
+fn with_first(xs []string, s string) []string {
+	mut c := xs.clone()
+	c[0] = s
+	return c
+}
+
+fn text(v V) string {
+	return match v {
+		N(x) { "${x.n}" }
+		S(x) { x.s }
+	}
+}
+
+fn main() {
+	mut m := map[int]V{}
+	mut sl := slab[E]()
+	mut b := list[u8]{}
+	c := chan[E](4)
+	mut hs := list[id[E]]{}
+	for i in 0..3 {
+		pool {
+			made := "made ${i}"
+			put(m, i, V.S{s: made})
+			hs.push(add(sl, V.S{s: "${made}!"}, ["t${i}", made]))
+			bytes(b, "${made};")
+			send(c, V.N{n: i})
+		}
+	}
+	for i in 0..3 {
+		e := sl[hs[i]]
+		println("${text(m[i])} | ${text(e.v)} ${e.tags.join(",")}")
+	}
+	println(string(b))
+	pool {
+		t := "pooled"
+		println(pair(t, "x").join(" ") + " " + with_first(["a", "b"], t).join(" "))
+	}
+	c.close()
+	for {
+		pool {
+			e := c.recv() or { break } or { break }
+			println("${text(e.v)} ${e.tags[0]}")
+		}
+	}
+}

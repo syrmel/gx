@@ -1,0 +1,10 @@
+// lift() copies one pool out, not two
+fn main() {
+	mut s := ""
+	pool {
+		pool {
+			s = lift("x ${s.len}")
+		}
+	}
+	println(s)
+}

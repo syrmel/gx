@@ -1,0 +1,16 @@
+(root
+  (cfn printf ((fmt (& C.char)) ...) i32)
+  (cfn getenv ((name (& C.char))) (& C.char))
+  (fn greet ((name string)) string (block
+    (return (+ "hello, ":string name:string):string)))
+  (fn main () void (block
+    (let s (call greet "world":string):string)
+    (let n (. s:string len):int)
+    (let c (index s:string 0:int):u8)
+    (let t (slice s:string 7:int nil):string)
+    (let eq (== t:string "world":string):bool)
+    (let mut acc "":string)
+    (+= acc:string (slice s:string nil 5:int):string)
+    (call (. C printf) "%s %d\n":&C.char (call (. s:string cstr)):&C.char eq:bool):i32
+    (call println acc:string):void
+    (let h (call string (call (. C getenv) "HOME":&C.char):&C.char):string))))

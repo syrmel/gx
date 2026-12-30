@@ -1,0 +1,1 @@
+tests/check/cstructret_fail.gx:5:1: error: C function f can't return P: not G structs, decimals, slices, maps, channels or options (pointers are fine) [E1352]

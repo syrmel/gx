@@ -1,0 +1,44 @@
+struct Node {
+	val int
+	next ?&Node
+}
+
+fn find(mut n &Node, want int) ?&Node {
+	mut cur := ?&Node(n)
+	for cur != none {
+		mut c := cur or { break }
+		if c.val == want {
+			return c
+		}
+		cur = c.next
+	}
+	return none
+}
+
+fn set(mut out &?&Node, keep mut n &Node) {
+	*out = n
+}
+
+fn main() {
+	mut c := &Node{val: 3, next: none}
+	mut b := &Node{val: 2, next: c}
+	mut a := &Node{val: 1, next: b}
+	hit := find(a, 3) or { panic("not found") }
+	println("found ${hit.val}")
+	mut miss := find(a, 9)
+	if miss == none {
+		println("9 missing")
+	}
+	mut cur := ?&Node(a)
+	mut sum := 0
+	for {
+		mut n := cur or { break }
+		sum += n.val
+		cur = n.next
+	}
+	println("sum=${sum}")
+	mut slot := ?&Node(none)
+	set(&slot, b)
+	got := slot or { panic("unset") }
+	println("slot=${got.val}")
+}

@@ -1,0 +1,66 @@
+// a struct that holds a container of itself: slab[T], map[K]T, cell[T], []T
+// and ?slab[T] inside T. The checker's classifiers (tclass.c) and gxc -P's
+// has_ref_ asked about such a type again inside their own question and
+// overflowed the stack (crashfuzz seed 20800016164).
+
+struct Tree {
+	name string
+	kids slab[Tree]
+}
+
+struct Dir {
+	name string
+	subs map[string]Dir
+}
+
+struct Hold {
+	name string
+	slot ?cell[Hold]
+}
+
+struct Chain {
+	name string
+	rest []Chain
+}
+
+struct Opt {
+	name string
+	kids ?slab[Opt]
+}
+
+fn tree_name(t Tree) string {
+	return t.name
+}
+
+fn dir_subs(d Dir) int {
+	return d.subs.keys().len
+}
+
+fn hold_name(h Hold) string {
+	return h.name
+}
+
+fn chain_len(c Chain) int {
+	mut n := 1
+	for r in c.rest {
+		n += chain_len(r)
+	}
+	return n
+}
+
+fn opt_name(o Opt) string {
+	return o.name
+}
+
+fn main() {
+	t := Tree{name: "root", kids: slab[Tree]()}
+	println(tree_name(t))
+	d := Dir{name: "etc", subs: map[string]Dir{}}
+	println("${d.name} ${dir_subs(d)}")
+	h := Hold{name: "h", slot: none}
+	println(hold_name(h))
+	c := Chain{name: "a", rest: [Chain{name: "b", rest: []Chain{}}, Chain{name: "c", rest: []Chain{}}]}
+	println(chain_len(c))
+	o := Opt{name: "o", kids: none}
+	println(opt_name(o))
+}

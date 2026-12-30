@@ -1,0 +1,62 @@
+// a server per thread on one port (listen_shared), each with a scheduler of
+// its own; a client in one of them; SIGTERM stops every server
+// e2e: a network namespace of its own
+import "lib/http.gx"
+import "lib/net.gx"
+#include <signal.h>
+#include <unistd.h>
+
+fn C.getpid() i32
+fn C.kill(pid i32, sig i32) i32
+const C.SIGTERM i32
+
+struct Count {
+	n int
+}
+
+fn handle(mut served &Count, mut req &http.Request) {
+	served.n++
+	req.reply(200, "text/plain", "${req.path}")
+}
+
+fn client(port int, n int, mut got &Count) {
+	for i in 0..n {
+		c := net.connect("127.0.0.1", port) or { break } // fail (the count is short), don't hang
+		r := http.request(c, "GET", "test", "/r${i}", "") or { break }
+		c.close()
+		if r.body == "/r${i}" {
+			got.n++
+		}
+	}
+	C.kill(C.getpid(), C.SIGTERM) // every thread's server stops
+}
+
+fn server(port int, i int, n int) string {
+	mut srv := http.listen_shared(port) or {
+		C.kill(C.getpid(), C.SIGTERM) // the port was taken meanwhile: stop the others, don't hang
+		return "listen: ${err.msg}"
+	}
+	mut served := Count{n: 0}
+	mut got := Count{n: 0}
+	taskgroup {
+		if i == 0 {
+			spawn client(port, 30, &got)
+		}
+		http.serve(srv, bind(handle, &served))
+	}
+	return "${served.n} ${got.n}"
+}
+
+fn main() {
+	probe := net.listen(0) or { return }
+	port := probe.port
+	probe.close()
+	mut served := 0
+	mut answered := 0
+	for r in parallel(3, bind(server, port)) {
+		f := r.fields()
+		served += int(f[0].parse_int() or { 0 })
+		answered += int(f[1].parse_int() or { 0 })
+	}
+	println("${answered} answers, ${served} requests served by 3 threads")
+}

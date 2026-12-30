@@ -1,0 +1,38 @@
+// c32: an enum value is a struct that is built and read, never written (CORE.md 3.12): an older node held by
+// one made in the pool, given to an into parameter, is refused as for any struct. In G the payload is read
+// through a match
+// expect: refused E2011
+struct Leaf {
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn put(into p &N) {
+	p.l = &Leaf{x: 1}
+}
+
+fn main() {
+	mut n := &N{g: none, l: none, x: 0}
+	pool {
+		mut m := &M.V{n: n, x: 0}
+		match *m {
+			V(h) {
+				if q := h.n {
+					put(q)
+				}
+			}
+		}
+	}
+}

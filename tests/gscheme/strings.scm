@@ -1,0 +1,10 @@
+; strings and symbols
+(define s "hello")
+(write (list (string-length s) (string-append s ", " "world") (substring s 1 3) (substring s 2 5))) (newline)
+(write (list (string=? s "hello") (string<? "abc" "abd") (string<? "b" "a"))) (newline)
+(write (list (number->string 42) (number->string -7) (string->number "123") (string->number "x1"))) (newline)
+(write (list (symbol->string 'abc) (string->symbol "xyz") (eq? (string->symbol "q") 'q))) (newline)
+(write (list (symbol? 'a) (symbol? "a") (string? "a") (number? 1) (boolean? #f) (procedure? car) (procedure? (lambda () 1)))) (newline)
+(display "tab:\there") (newline)
+(write "esc: \\ \" \n") (newline)
+(write (string-length "\n\t\\\"")) (newline)

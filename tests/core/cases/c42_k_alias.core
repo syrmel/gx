@@ -1,0 +1,11 @@
+# a let names part of something, and is followed: b is a, and a part of a is a part of b
+# expect: refused
+# fault-under: k-args
+fn put(mut p &N, q &Leaf) {
+    let x = q.x
+}
+fn main() {
+    let a = new N{l=new Leaf{}}
+    let b = a.l
+    put(a, b)
+}

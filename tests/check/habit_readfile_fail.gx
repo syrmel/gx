@@ -1,0 +1,4 @@
+fn main() {
+	s := read_file("x") or { "" }
+	println(s)
+}

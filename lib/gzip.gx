@@ -1,0 +1,209 @@
+// gzip: RFC 1952 framing around lib/deflate.gx: the members of a .gz file.
+//
+//   import "lib/gzip.gx"
+//   mut z := deflate.new(io.stdin(), io.stdout())
+//   h := gzip.member(z, true)?     // ?Header: none at the end of the input
+//   s := gzip.gunzip(data, 0)?     // every member of a string, joined
+//
+// member() reads one header, inflates the stream, and checks the trailer's
+// CRC-32 and length. A file may hold several members (cat a.gz b.gz); what
+// follows the last that isn't a member is E_GARBAGE, which gzip ignores with
+// a warning. Errors are ErrorKind.Invalid with a code and gzip's message.
+import "io.gx"
+import "deflate.gx"
+import "strings.gx"
+
+pub const E_MAGIC = 11   // not a gzip file (the first member only)
+pub const E_METHOD = 12  // a compression method other than deflate, or unknown flags
+pub const E_CRC = 13     // the trailer's CRC-32 doesn't match
+pub const E_LEN = 14     // the trailer's length doesn't match
+pub const E_GARBAGE = 15 // bytes after a member that don't begin another
+
+pub struct Header {
+	name string // the original file name, "" if none
+	comment string
+	mtime u32 // seconds since 1970, 0: none
+	xfl int   // 2: slowest compression, 4: fastest
+	os int    // 3: Unix
+}
+
+fn le16(mut z &deflate.Inflater) !int {
+	return z.byte()? | z.byte()? << 8
+}
+
+fn cstring(mut z &deflate.Inflater) !string {
+	mut b := list[u8]{}
+	for {
+		c := z.byte()?
+		if c == 0 {
+			break
+		}
+		b.push(u8(c))
+	}
+	return string(b)
+}
+
+// the next member: none when the input has ended; first: it is the first, so
+// bytes that aren't a header mean "not in gzip format" and not trailing garbage
+pub fn member(mut z &deflate.Inflater, first bool) !?Header {
+	c1 := z.byte_or_end()? or {
+		if first {
+			return error(ErrorKind.Invalid, deflate.E_TRUNC, "unexpected end of file") // an empty file is not an empty list of members
+		}
+		return none
+	}
+	c2 := z.byte()?
+	if c1 != 0x1f || c2 != 0x8b {
+		if first {
+			return error(ErrorKind.Invalid, E_MAGIC, "not in gzip format")
+		}
+		return error(ErrorKind.Invalid, E_GARBAGE, "decompression OK, trailing garbage ignored")
+	}
+	cm := z.byte()?
+	if cm != 8 {
+		return error(ErrorKind.Invalid, E_METHOD, "unknown method ${cm} -- not supported")
+	}
+	flags := z.byte()?
+	if flags & 0xe0 != 0 {
+		return error(ErrorKind.Invalid, E_METHOD, "has flags 0x${flags:x} -- not supported")
+	}
+	mtime := u32(z.byte()?) | u32(z.byte()?) << 8 | u32(z.byte()?) << 16 | u32(z.byte()?) << 24
+	xfl := z.byte()?
+	os := z.byte()?
+	if flags & 4 != 0 { // FEXTRA
+		n := le16(z)?
+		for _ in 0..n {
+			z.byte()?
+		}
+	}
+	mut name := ""
+	mut comment := ""
+	if flags & 8 != 0 {
+		name = cstring(z)?
+	}
+	if flags & 16 != 0 {
+		comment = cstring(z)?
+	}
+	if flags & 2 != 0 { // FHCRC
+		le16(z)?
+	}
+	z.reset()
+	z.run()?
+	crc := u32(z.byte()?) | u32(z.byte()?) << 8 | u32(z.byte()?) << 16 | u32(z.byte()?) << 24
+	size := u32(z.byte()?) | u32(z.byte()?) << 8 | u32(z.byte()?) << 16 | u32(z.byte()?) << 24
+	if crc != z.crc() {
+		return error(ErrorKind.Invalid, E_CRC, "crc error")
+	}
+	if size != u32%(z.total) {
+		return error(ErrorKind.Invalid, E_LEN, "length error")
+	}
+	return Header{name: name, comment: comment, mtime: mtime, xfl: xfl, os: os}
+}
+
+fn le32(v u32) string {
+	return string([u8%(v), u8%(v >> 8), u8%(v >> 16), u8%(v >> 24)])
+}
+
+// writes src as one gzip member: header (name "" for none; mtime 0 for none),
+// the deflate stream at this level (1 to 9), CRC-32 and length
+pub fn compress(keep mut src deflate.Source, keep mut out io.Writer, level int, name string, mtime u32) ! {
+	mut h := list[u8]{}
+	h.extend(string([u8(0x1f), 0x8b, 8, if name != "" { 8 } else { 0 }]))
+	h.extend(le32(mtime))
+	h.push(if level >= 9 { 2 } else if level == 1 { 4 } else { 0 })
+	h.push(3) // Unix
+	if name != "" {
+		h.extend(name)
+		h.push(0)
+	}
+	out.write(string(h))?
+	mut d := deflate.deflater(src, out, level)
+	d.run()?
+	out.write(le32(d.crc()) + le32(u32%(d.total)))?
+}
+
+// a string as one gzip member; level 1 to 9, mtime 0
+pub fn gzip(data string, level int) !string {
+	mut b := &strings.Builder{buf: list[u8]{}}
+	compress(&deflate.Bytes{s: data, at: 0}, b, level, "", 0)?
+	return string(b.buf)
+}
+
+// every member of a gzip file held in a string, joined; limit 0: none
+pub fn gunzip(data string, limit u64) !string {
+	mut b := &strings.Builder{buf: list[u8]{}}
+	mut z := deflate.new(&deflate.Bytes{s: data, at: 0}, b)
+	z.limit = limit
+	mut first := true
+	for {
+		member(&z, first)? or { break }
+		first = false
+	}
+	return string(b.buf)
+}
+
+fn unhex(h string) string {
+	mut b := list[u8]{}
+	mut i := 0
+	for i + 1 < h.len {
+		b.push(u8(strings.hex_value(h[i]) * 16 + strings.hex_value(h[i + 1])))
+		i += 2
+	}
+	return string(b)
+}
+
+const ONE = "1f8b0808d202964902ff612e74787400cb48cdc9c95748afca2ce00200397c63560b000000"
+const TWO = "1f8b0808d202964902ff612e74787400cb48cdc9c95748afca2ce00200397c63560b0000001f8b0800d202964902ff2b4e4dcecf4b51c84dcd4d4a2de2020036184b0e0e000000"
+const BADCRC = "1f8b0808d202964902ff612e74787400cb48cdc9c95748afca2ce00200387c63560b000000"
+const GARB = "1f8b0808d202964902ff612e74787400cb48cdc9c95748afca2ce00200397c63560b0000006a756e6b"
+
+test "a member: the data and the header" {
+	assert_eq(gunzip(unhex(ONE), 0)?, "hello gzip\n")
+	mut z := deflate.new(&deflate.Bytes{s: unhex(ONE), at: 0}, &strings.Builder{buf: list[u8]{}})
+	h := member(&z, true)? or { return error("no member") }
+	assert_eq(h.name, "a.txt")
+	assert_eq(h.mtime, 1234567890)
+}
+
+test "gzip then gunzip" {
+	for lv in 1..10 {
+		z := gzip("a gzip member, written here, read back ${lv}", lv)?
+		assert_eq(gunzip(z, 0)?, "a gzip member, written here, read back ${lv}")
+	}
+}
+
+test "members are joined" {
+	assert_eq(gunzip(unhex(TWO), 0)?, "hello gzip\nsecond member\n")
+}
+
+test "a wrong CRC is E_CRC" {
+	gunzip(unhex(BADCRC), 0) or {
+		assert(err.code == E_CRC)
+		return
+	}
+	return error("accepted")
+}
+
+test "trailing bytes are E_GARBAGE" {
+	gunzip(unhex(GARB), 0) or {
+		assert(err.code == E_GARBAGE)
+		return
+	}
+	return error("accepted")
+}
+
+test "an empty input is a truncated file" {
+	gunzip("", 0) or {
+		assert(err.code == deflate.E_TRUNC)
+		return
+	}
+	return error("accepted")
+}
+
+test "not gzip" {
+	gunzip("plain text", 0) or {
+		assert(err.code == E_MAGIC)
+		return
+	}
+	return error("accepted")
+}

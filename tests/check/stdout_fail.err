@@ -1,0 +1,3 @@
+tests/check/stdout_fail.gx:4:1: error: #stdout given twice [E1403]
+tests/check/lib/outmod.gx:1:1: error: #stdout belongs in the main file: it describes the program, not a module (a module that needs its output now calls flush()) [E1402]
+tests/check/stdout_fail.gx:7:2: error: flush() takes no arguments; got 1 [E1160]

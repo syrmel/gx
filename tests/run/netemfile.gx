@@ -1,0 +1,81 @@
+// lib/net's accept out of descriptors: it waits and tries again (EMFILE),
+// so connections queued while the process had no descriptor left are all
+// served once some are freed, and the accept loop ends only when the
+// listener closes.
+#include <sys/resource.h>
+#include <unistd.h>
+import "lib/net.gx"
+
+C {
+	static int burnt[256];
+	static int nburnt;
+
+	/* lowers the descriptor limit to 64, then uses every descriptor left */
+	static int burn(void)
+	{
+		struct rlimit r;
+		int fd;
+
+		if (getrlimit(RLIMIT_NOFILE, &r) != 0)
+			return -1;
+		if (r.rlim_cur > 64)
+			r.rlim_cur = 64;
+		if (setrlimit(RLIMIT_NOFILE, &r) != 0)
+			return -1;
+		while (nburnt < 256 && (fd = dup(0)) >= 0)
+			burnt[nburnt++] = fd;
+		return nburnt;
+	}
+	static void unburn(void)
+	{
+		while (nburnt > 0)
+			close(burnt[--nburnt]);
+	}
+}
+fn C.burn() i32
+fn C.unburn()
+
+struct Count {
+	n int
+	ended bool
+}
+
+fn server(ln net.Listener, mut count &Count) {
+	for {
+		c := ln.accept() or { break }
+		count.n += 1
+		c.close()
+	}
+	count.ended = true
+}
+
+fn main() {
+	ln := net.listen(0) or { panic(err.msg) }
+	mut clients := list[net.Conn]{}
+	for i in 0..5 {
+		// the kernel completes these into the listener's queue
+		clients.push(net.connect("127.0.0.1", ln.port) or { panic(err.msg) })
+	}
+	if C.burn() < 0 {
+		panic("cannot lower the descriptor limit")
+	}
+	mut count := &Count{n: 0, ended: false}
+	taskgroup {
+		spawn server(ln, count)
+		sleep(100) or {}
+		println("out of descriptors: ${count.n} served, ended ${count.ended}")
+		C.unburn()
+		for i in 0..200 {
+			if count.n == 5 {
+				break
+			}
+			sleep(10) or {}
+		}
+		println("descriptors freed: ${count.n} served, ended ${count.ended}")
+		ln.close()
+		for c in clients {
+			c.close()
+		}
+	}
+	println("listener closed: ended ${count.ended}")
+}

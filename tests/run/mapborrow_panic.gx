@@ -1,0 +1,8 @@
+// a borrowed let of a missing map key panics (the entry is looked up in place, not copied)
+fn main() {
+	m := map[string][]string{"a": ["x", "y"]}
+	t := m["a"]
+	println("${t.len}")
+	u := m["b"]
+	println("${u.len}")
+}

@@ -1,0 +1,1 @@
+tests/check/list_borrow_loop_fail.gx:7:3: error: 'l' grows here while 'v', a view of 'l' made at line 4, is still used (to line 6); a list that changes length may move its elements, leaving the view behind (sentence 4: while you change something, nothing else touches it): finish with v first, or take its elements with .take() or .clone() [E2002]

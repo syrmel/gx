@@ -1,0 +1,11 @@
+struct Node { v int }
+fn main() {
+	mut keep := []&Node{}
+	for i in 0..3 {
+		pool {
+			n := &Node{v: i}
+			keep.push(lift(n))
+		}
+	}
+	println("${keep.len}")
+}

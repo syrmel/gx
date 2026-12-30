@@ -1,0 +1,65 @@
+// A value that grows the slice its target lies in is written into the new
+// elements: the target's operands are evaluated first, then the value, and
+// only then is the element located (SPEC 5.3).
+struct P {
+	f int
+	xs list[int]
+}
+
+struct H {
+	a list[P]
+}
+
+fn grow(into a list[P]) int {
+	for i in 0..100 {
+		a.push(P{f: i, xs: list[int]{}})
+	}
+	return 7
+}
+
+fn grow_h(into h &H) int {
+	for i in 0..100 {
+		h.a.push(P{f: i, xs: list[int]{}})
+	}
+	return 7
+}
+
+fn t(tag string, v int) int {
+	print(tag)
+	return v
+}
+
+fn main() {
+	mut a := list[P]{}
+	a.push(P{f: 0, xs: list[int]{}})
+	a[0].f = grow(a)
+	println("assign ${a[0].f}")
+	a[0].f += grow(a)
+	println("op= ${a[0].f}")
+	a[0].f = a[0].f + grow(a)
+	println("read first ${a[0].f}")
+	a[0].xs.push(grow(a))
+	println("push ${a[0].xs.len} ${a[0].xs[0]}")
+	a[0].xs.extend([]int{grow(a), 8})
+	println("extend ${a[0].xs.len}")
+	a[0].xs[1] = grow(a)
+	println("nested ${a[0].xs[1]}")
+	p := a // another name for the same list
+	p[1].f = grow(p)
+	println("through another name ${a[1].f}")
+	mut h := &H{a: list[P]{}}
+	h.a.push(P{f: 0, xs: list[int]{}})
+	h.a[0].f = grow_h(h)
+	println("through &H ${h.a[0].f}")
+
+	// the index before the value, the bounds check after it
+	mut b := list[P]{}
+	b[t("i", 5)].f = t("v", 1) + grow(b)
+	println(" -> ${b[5].f} of ${b.len}")
+	// ++ on an unsigned element, located through a pointer: (*p)++, not *p++
+	mut u := [u32(1), 2]
+	j := 1
+	u[j]++
+	u[j - 1]--
+	println("${u[0]} ${u[1]}")
+}

@@ -1,0 +1,4 @@
+fn main() {
+	n := i32(-1)
+	wait_read(n) or {}
+}

@@ -1,0 +1,11 @@
+// c77: a use of a name made in a pool is a copy made there: the outer map copies it again
+// expect: ok
+
+fn main() {
+	mut o := map[int]string{0: "a"}
+	pool {
+		x := o[0]
+		o[1] = x
+	}
+	println(o[1])
+}

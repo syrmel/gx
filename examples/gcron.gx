@@ -1,0 +1,304 @@
+// gcron: a cron that announces jobs instead of running them.
+//
+//   gcron crontab                      print "YYYY-MM-DDTHH:MM[:SS] job" each time a job is due
+//   gcron -s EPOCH -n MINUTES crontab  dry run from EPOCH (UTC), for testing
+//
+// Pair it with an executor:  gcron crontab | while read -r at job; do run "$job" & done
+//
+// Crontab: five fields (minute hour day-of-month month day-of-week) and a job
+// name (the rest of the line; whitespace inside it is collapsed), or six with
+// a leading second field (0-59): a line has six when its sixth word is a valid
+// day-of-week field, so a job name may not start with one (write six fields
+// then). Six-field jobs are announced with seconds (HH:MM:SS), at the start of
+// their second; with only five-field jobs gcron wakes once a minute. Fields take
+// *, N, A-B, lists A,B,C and steps */S, A-B/S, N/S (= N-max/S). Day of week:
+// 0-7, 0 and 7 are Sunday. When day-of-month and day-of-week are both
+// restricted, a job runs when either matches (classic cron). Lines starting
+// with # and blank lines are ignored.
+//
+// Simplifications: no month/day names, no @daily-style shortcuts; after a
+// suspend, missed minutes are announced at once; local time follows the C
+// library, so DST transitions repeat or skip minutes like most crons.
+//
+// SIGINT and SIGTERM stop it at once with status 0, also as PID 1 in a
+// container (which the kernel spares the signals' default action):
+//
+//   gx build -static examples/gcron.gx   (then see docker/gcron.Dockerfile)
+
+import "lib/flag.gx"
+import "lib/os.gx"
+import "lib/time.gx"
+import "lib/io.gx"
+
+#include <errno.h>
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+
+fn C.hc_wait_until(t i64)
+fn C.hc_signals()
+
+C {
+	/* nothing to tidy up: lines are out as soon as printed */
+	static void hc_stop(int sig)
+	{
+		(void)sig;
+		_exit(0);
+	}
+
+	static void hc_signals(void)
+	{
+		struct sigaction sa;
+
+		memset(&sa, 0, sizeof sa);
+		sa.sa_handler = hc_stop;
+		sigemptyset(&sa.sa_mask);
+		sigaction(SIGINT, &sa, NULL);
+		sigaction(SIGTERM, &sa, NULL);
+	}
+
+	/* Sleeps until the realtime clock reads t (whole seconds since the epoch),
+	 * waking at the start of that second rather than up to a second into it:
+	 * an absolute sleep doesn't drift and, on Linux, follows clock changes.
+	 * tests/latency.py builds and measures this function on its own. */
+	static void hc_wait_until(int64_t t)
+	{
+		struct timespec at = { (time_t)t, 0 }, now, d;
+
+		while (clock_gettime(CLOCK_REALTIME, &now) == 0 && (int64_t)now.tv_sec < t) {
+#ifdef __APPLE__
+			int r = ENOTSUP; /* no clock_nanosleep: the fallback below */
+			(void)at;
+#else
+			int r = clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &at, NULL);
+#endif
+
+			if (r != 0 && r != EINTR) {
+				/* no absolute sleep on this clock: sleep the rest */
+				d.tv_sec = (time_t)(t - now.tv_sec);
+				d.tv_nsec = 0;
+				if (now.tv_nsec > 0) {
+					d.tv_sec--;
+					d.tv_nsec = 1000000000L - now.tv_nsec;
+				}
+				(void)nanosleep(&d, NULL);
+			}
+		}
+	}
+}
+
+struct Job {
+	name string
+	sec u64
+	min u64
+	hour u64
+	dom u64
+	mon u64
+	dow u64
+	dom_star bool
+	dow_star bool
+	has_sec bool
+}
+
+fn bit(mask u64, v int) bool {
+	return mask & (u64(1) << v) != 0
+}
+
+fn num(s string, lo int, hi int) !int {
+	v := s.parse_int() or { return error("bad number '${s}'") }
+	if v < lo || v > hi {
+		return error("${v} is out of range ${lo}-${hi}")
+	}
+	return v
+}
+
+// One list element: *, N, A-B, optionally followed by /STEP.
+fn parse_part(p string, lo int, hi int) !u64 {
+	mut rng := p
+	mut step := 1
+	mut a := lo
+	mut b := hi
+	slash := p.index("/") or { p.len }
+	if slash < p.len {
+		rng = p[..slash]
+		step = num(p[slash + 1..], 1, hi - lo + 1)?
+	}
+	if rng != "*" {
+		dash := rng.index("-") or { rng.len }
+		if dash < rng.len {
+			a = num(rng[..dash], lo, hi)?
+			b = num(rng[dash + 1..], lo, hi)?
+		} else {
+			a = num(rng, lo, hi)?
+			if slash == p.len {
+				b = a
+			}
+		}
+	}
+	if a > b {
+		return error("range ${a}-${b} is backwards")
+	}
+	mut mask := u64(0)
+	mut v := a
+	for v <= b {
+		mask |= u64(1) << v
+		v += step
+	}
+	return mask
+}
+
+fn parse_field(s string, lo int, hi int) !u64 {
+	mut mask := u64(0)
+	parts := s.split(",")
+	for part in parts {
+		mask |= parse_part(part, lo, hi)?
+	}
+	return mask
+}
+
+// e with where it happened in front, its kind kept
+fn at(e Error, where string) Error {
+	return error(e.kind, e.code, "${where}: ${e.msg}")
+}
+
+fn parse_line(line string) !Job {
+	f := line.fields()
+	if f.len < 6 {
+		return error("expected 5 time fields and a job name")
+	}
+	// six time fields when the sixth word is a day of week: seconds first
+	// (a parsed field is never 0: it has at least one bit)
+	has_sec := f.len >= 7 && (parse_field(f[5], 0, 7) or { u64(0) }) != 0
+	mut sec := u64(1)
+	mut o := 0
+	if has_sec {
+		sec = parse_field(f[0], 0, 59) or { return error(at(err, "second")) }
+		o = 1
+	}
+	mut name := f[o + 5]
+	for i in o + 6..f.len {
+		name += " " + f[i]
+	}
+	min := parse_field(f[o], 0, 59) or { return error(at(err, "minute")) }
+	hour := parse_field(f[o + 1], 0, 23) or { return error(at(err, "hour")) }
+	dom := parse_field(f[o + 2], 1, 31) or { return error(at(err, "day of month")) }
+	mon := parse_field(f[o + 3], 1, 12) or { return error(at(err, "month")) }
+	mut dow := parse_field(f[o + 4], 0, 7) or { return error(at(err, "day of week")) }
+	if bit(dow, 7) {
+		dow = (dow | 1) & ~(u64(1) << 7)
+	}
+	return Job{
+		name: name,
+		sec: sec,
+		min: min,
+		hour: hour,
+		dom: dom,
+		mon: mon,
+		dow: dow,
+		dom_star: f[o + 2].starts_with("*"),
+		dow_star: f[o + 4].starts_with("*"),
+		has_sec: has_sec,
+	}
+}
+
+fn load(text string) ![]Job {
+	mut jobs := list[Job]{}
+	for i, raw in text.split("\n") {
+		line := raw.trim()
+		if line.len == 0 || line.starts_with("#") {
+			continue
+		}
+		jobs.push(parse_line(line) or { return error(at(err, "line ${i + 1}")) })
+	}
+	return jobs.take()
+}
+
+fn matches(j Job, t time.Tm) bool {
+	if !bit(j.sec, t.sec) || !bit(j.min, t.min) || !bit(j.hour, t.hour) || !bit(j.mon, t.month) {
+		return false
+	}
+	dom_ok := bit(j.dom, t.day)
+	dow_ok := bit(j.dow, t.wday)
+	if j.dom_star || j.dow_star {
+		return dom_ok && dow_ok
+	}
+	return dom_ok || dow_ok
+}
+
+fn stamp(t time.Tm) string {
+	return "${t.year}-${t.month:02}-${t.day:02}T${t.hour:02}:${t.min:02}"
+}
+
+fn fire(jobs []Job, t time.Tm) {
+	for j in jobs {
+		if matches(j, t) {
+			println("${stamp(t)}${if j.has_sec { ":${t.sec:02}" } else { "" }} ${j.name}")
+		}
+	}
+}
+
+// 1 when any job names seconds, else 60: how far apart the checks are
+fn interval(jobs []Job) int {
+	for j in jobs {
+		if j.has_sec {
+			return 1
+		}
+	}
+	return 60
+}
+
+fn usage(msg string) int {
+	eprintln("gcron: " + msg)
+	eprintln("usage: gcron [-s EPOCH -n MINUTES] crontab")
+	return 2
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 's', long: "", arg: flag.REQUIRED},
+		flag.Opt{short: 'n', long: "", arg: flag.REQUIRED},
+	]
+	p := flag.parse(specs, os.args()) or { return usage(err.msg) }
+	mut start := -1
+	mut count := 0
+	for o in p.opts {
+		v := o.value.parse_int() or { return usage("bad -${o.name} value") }
+		match o.name {
+			"s" { start = v }
+			"n" { count = v }
+			else {}
+		}
+	}
+	if p.args.len == 0 {
+		return usage("missing crontab")
+	}
+	if p.args.len > 1 {
+		return usage("too many arguments")
+	}
+	path := p.args[0]
+	text := io.read_file(path) or {
+		eprintln("gcron: " + err.msg)
+		return 1
+	}
+	jobs := load(text) or {
+		eprintln("gcron: ${path}: " + err.msg)
+		return 1
+	}
+	st := interval(jobs)
+	if start >= 0 {
+		for k in 0..count * 60 / st pool {
+			fire(jobs, time.utc(start + k * st))
+		}
+		return 0
+	}
+	C.hc_signals()
+	mut next := os.now().sec
+	next = next - next % st + st
+	for {
+		C.hc_wait_until(next)
+		pool {
+			fire(jobs, time.local(next))
+		}
+		next += st
+	}
+}

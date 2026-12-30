@@ -1,0 +1,58 @@
+// #signals cancel (the default): the first SIGTERM (or SIGINT) while a
+// taskgroup is open cancels every taskgroup; main goes on and returns its
+// own status. A taskgroup opened after it is cancelled from the start. With
+// a grace, taskgroup(0, ms), the group's body is cancelled at once but its
+// tasks have ms to finish before they are. (tests/signals.sh: a second
+// signal, one while no taskgroup is open, and #signals default kill.)
+#include <signal.h>
+#include <unistd.h>
+fn C.kill(pid i32, sig i32) i32
+fn C.getpid() i32
+const C.SIGTERM i32
+
+fn sleeper(name string) {
+	defer println("${name}: defer ran")
+	sleep(60000) or {
+		println("${name}: cancelled by the signal")
+		return
+	}
+}
+
+fn signaller() {
+	sleep(10) or { return }
+	C.kill(C.getpid(), C.SIGTERM)
+	sleep(60000) or { println("signaller: cancelled too") }
+}
+
+fn quick(n int) {
+	sleep(20) or {
+		println("quick ${n}: cancelled (wrong)")
+		return
+	}
+	println("quick ${n}: finished within the grace")
+}
+
+fn slow() {
+	sleep(60000) or {
+		println("slow: cancelled when the grace ended")
+		return
+	}
+}
+
+fn main() {
+	taskgroup {
+		spawn sleeper("a")
+		spawn signaller()
+	}
+	println("main goes on after the signal")
+	taskgroup {
+		spawn sleeper("opened after the signal")
+	}
+	taskgroup(0, 300) {
+		spawn quick(1)
+		spawn quick(2)
+		spawn slow()
+		sleep(60000) or { println("the body: cancelled at once") }
+	}
+	println("done")
+}

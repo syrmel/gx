@@ -1,0 +1,19 @@
+// c52: K2: the list is changed through another name (d is c, by a call, which has no path): the view of c is stale
+// and gxc saw two names. Accepted; the program prints nothing
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+fn id(keep l list[?&N]) list[?&N] {
+	return l
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	mut d := id(c)
+	mut v := c[..]
+	d.push(&N{g: none, x: 1})
+	v[0] = &N{g: none, x: 2}
+}

@@ -1,0 +1,57 @@
+fn C.gxr_arena_chunks() i32
+
+fn label(i int) string {
+	return "item-${i}-" + "x".split(",")[0]
+}
+
+fn joined(xs []string) !string {
+	pool {
+		s := "joined:" + xs[0] + xs[1]
+		return s
+	}
+	return ""
+}
+
+fn fails() !int {
+	pool {
+		msg := "failure " + "${42}"
+		return error(msg)
+	}
+	return 0
+}
+
+fn relay() !int {
+	pool {
+		v := fails()?
+		return v
+	}
+	return 0
+}
+
+fn main() {
+	mut total := 0
+	base := C.gxr_arena_chunks()
+	for i in 0..100000 {
+		pool {
+			s := label(i) + label(i + 1)
+			total += s.len
+		}
+	}
+	after := C.gxr_arena_chunks()
+	println("chunks stable: ${base == after}")
+	mut kept := ""
+	pool {
+		tmp := "kept-" + "${7}"
+		kept = lift(tmp)
+	}
+	pool {
+		junk := "overwrite-" + "${8}"
+		total += junk.len
+	}
+	println(kept)
+	j := joined(["a", "b"]) or { "?" }
+	println(j)
+	fails() or { println("err: " + err.msg) }
+	relay() or { println("relayed: " + err.msg) }
+	println("total>0: ${total > 0}")
+}

@@ -1,0 +1,4 @@
+fn main() {
+	n := -1
+	xs := []i64.zero(n)
+}

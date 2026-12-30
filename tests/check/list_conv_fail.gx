@@ -1,0 +1,20 @@
+// list(xs) makes a list of a slice's elements; a slice where a list is wanted names where to declare one
+fn count(mut l list[int]) {
+	l.push(1)
+}
+fn none_given() {
+	_ := list() // refused: one slice
+}
+fn not_a_slice() {
+	_ := list(3) // refused: a slice
+}
+fn slice_for_list() {
+	mut xs := [1, 2]
+	count(xs) // refused: a []int is no list[int]
+}
+fn addr_for_list() {
+	mut xs := [1, 2]
+	count(&xs) // refused: nor a &[]int
+}
+fn main() {
+}

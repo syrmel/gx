@@ -1,0 +1,1 @@
+tests/check/importtype_fail.gx:3:8: error: unknown type 'P' [E1101]

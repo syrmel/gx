@@ -1,0 +1,4 @@
+(root
+  (struct C.tm (tm_year int) (tm_mon int))
+  (type C.div_t (quot int) (rem int))
+  (struct C.opaque))

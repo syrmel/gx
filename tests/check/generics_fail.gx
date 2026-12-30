@@ -1,0 +1,46 @@
+// generic bodies are checked once, for every T their constraints allow
+struct Box[T] {
+	v T
+}
+
+struct Plain {
+	x int
+}
+
+fn bad[T](x T) T {
+	return x + 1
+}
+
+fn eq[T](a T, b T) bool {
+	return a == b
+}
+
+fn less[T: comparable](a T, b T) bool {
+	return a < b
+}
+
+fn keyed[T](k T) map[T]int {
+	return map[T]int{}
+}
+
+fn max[T: ordered](a T, b T) T {
+	return if a > b { a } else { b }
+}
+
+fn first[T](xs []T) T {
+	return xs[0]
+}
+
+fn make[T]() []T {
+	return []T{}
+}
+
+fn main() {
+	m := max([1], [2])
+	e := make()
+	f := first
+	b := Box{v: 1}
+	c := Box[int, int]{v: 1}
+	p := Plain[int]{x: 1}
+	q := max(1, "a")
+}

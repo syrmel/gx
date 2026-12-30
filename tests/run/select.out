@@ -1,0 +1,19 @@
+turns: a0 b100 a1 b101 a2 b102 
+default: nothing ready
+send arm: sent, a holds 1
+after: 10 ms passed
+two: b 42
+closed: closed
+string: hello
+string sent: copied in
+taker got by select
+unbuffered recv: 9
+picky took b 1
+plain receiver got 2
+ping-pong: 1000 rounds
+waiter: cancelled
+waiter: cancelled
+group: timed out
+relay 0: nothing in 5 ms
+relay 1: nothing in 5 ms
+10000 selects in a pool

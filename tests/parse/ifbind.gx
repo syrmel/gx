@@ -1,0 +1,9 @@
+// if v := opt { } else { }
+fn f(o ?int) int {
+	if v := o {
+		return v
+	} else if w := o {
+		return w
+	}
+	return 0
+}

@@ -1,0 +1,1 @@
+tests/parse/ifaceempty_fail.gx:1:1: error: interface Shape needs at least one method [E0059]

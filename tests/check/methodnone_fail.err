@@ -1,0 +1,1 @@
+tests/check/methodnone_fail.gx:4:9: error: ?read-only &P may be none; unwrap it with or { } first [E1143]

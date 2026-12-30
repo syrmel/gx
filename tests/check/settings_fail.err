@@ -1,0 +1,4 @@
+tests/check/settings_fail.gx:7:1: error: #taskstack given twice [E1403]
+tests/check/settings_fail.gx:8:1: error: #maphash given twice [E1403]
+tests/check/lib/setmod.gx:1:1: error: #taskstack belongs in the main file: it describes the program, not a module [E1402]
+tests/check/lib/setmod.gx:2:1: error: #maphash belongs in the main file: it describes the program, not a module [E1402]

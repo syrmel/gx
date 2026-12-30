@@ -1,0 +1,69 @@
+// gxc warns of a mut nothing needs (TESTING 9), and only then
+struct Cfg { n int; xs []int; ch chan[int] }
+enum Val {
+	Num { n int }
+	List { xs []int }
+}
+interface Area { fn (mut) area() int }                   // area may write its receiver
+interface Shape { fn area() int }                        // area only reads it
+
+fn reads(mut c &Cfg) int { return c.n }                  // warned
+fn passes(mut c &Cfg) int { return reads2(c) }           // warned: a reader takes it
+fn reads2(c &Cfg) int { return c.n }
+fn rebinds(n int) int { return n }                       // a value takes no mut
+
+fn writes(mut c &Cfg) { c.n = 1 }
+fn hands(mut c &Cfg) { writes(c) }
+fn reassigns(n int) int {                                // its own copy, changed
+	n++
+	return n
+}
+fn returns(mut xs []int) []int { return xs[1..] }       // warned: what it returns needs no mark
+fn zero(mut xs []int) { xs[0] = 0 }
+fn binds(mut v Val) {                                    // a match binding handed to a writer
+	match v {
+		List(l) { zero(l.xs) }
+		else {}
+	}
+}
+fn loops(mut xs []Area) int {                            // a writing method called through a binding
+	mut t := 0
+	for mut x in xs {
+		t += x.area()
+	}
+	return t
+}
+fn shapes(mut xs []Shape) int {                          // warned: a reading method needs no mut
+	mut t := 0
+	for x in xs {
+		t += x.area()
+	}
+	return t
+}
+fn sends(mut c Cfg) { c.ch.send(1) or {} }               // a channel inside it
+fn first[T](mut xs []T) T { return xs[0] }               // generic: not judged
+
+struct Node2 { n int }
+fn first2(xs []&Node2) &Node2 { return xs[0] }
+fn writes_result(mut ns []&Node2) { first2(ns).n = 1 }  // not warned: written through the result
+interface Bump { fn (mut) bump() }
+struct Ctr { n int }
+fn (mut c &Ctr) bump() { c.n++ }
+fn bumps2(b Bump) { b.bump() }
+fn conv() {
+	mut c := Ctr{n: 0}                                   // not warned: &c becomes a writing Bump
+	bumps2(&c)
+}
+
+enum Tag {
+	Some { xs []int }
+	Empty
+}
+fn tag_len(mut t &Tag) int {                             // warned: a match on *t only reads it
+	match *t {
+		Some(s) { return s.xs.len }
+		else { return 0 }
+	}
+}
+
+fn main() {}

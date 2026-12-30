@@ -1,0 +1,1 @@
+tests/parse/genericmethod_fail.gx:2:14: error: method m has no type parameters of its own; it uses its struct's: fn (s &Stack[T]) name(...) [E0053]

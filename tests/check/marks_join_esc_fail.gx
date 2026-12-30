@@ -1,0 +1,21 @@
+// a local of fn type takes the join of what it is given,
+// in the whole function: a call before the assignment that strengthens it
+// (a loop) is checked against the join
+struct Box { names list[string] }
+fn put(mut b &Box, keep s string) {
+	b.names.push(s)
+}
+fn mput(into b &Box, s string) {
+	b.names.push("m: ${s}")
+}
+fn main() {
+	mut b := &Box{names: list[string]{}}
+	mut f := bind(put, b)
+	for i in 0..2 {
+		pool {
+			f("x")                                           // refused: f may be bind(mput, b) here
+		}
+		f = bind(mput, b)
+	}
+	println("${b.names.len}")
+}

@@ -1,0 +1,3 @@
+tests/check/importerr_fail.gx:5:7: error: undefined: nope [E1105]
+tests/check/importerr_fail.gx:6:7: error: module broken has no 'missing' [E1002]
+tests/check/lib/broken.gx:2:9: error: cannot return string from function returning int [E1302]

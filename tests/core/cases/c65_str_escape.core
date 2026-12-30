@@ -1,0 +1,10 @@
+# a string made in a pool, stored outside it (gxc: E2005)
+# expect: refused
+# fault-under: numeric
+fn main() {
+    let o = new T{}
+    pool {
+        let a = fresh()
+        o.s = a
+    }
+}

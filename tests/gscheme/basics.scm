@@ -1,0 +1,13 @@
+; numbers, booleans, conditionals, define
+(display (+ 1 2 3)) (newline)
+(display (- 10)) (newline)
+(display (- 10 3 2)) (newline)
+(display (* 2 3 4)) (newline)
+(display (list (quotient 17 5) (remainder 17 5) (modulo 17 5))) (newline)
+(display (list (quotient -17 5) (remainder -17 5) (modulo -17 5))) (newline)
+(display (list (< 1 2 3) (< 1 3 2) (= 2 2 2) (>= 3 3 1))) (newline)
+(write (if '() 'empty-list-is-true 'no)) (newline)
+(define x 5)
+(set! x (* x x))
+(display x) (newline)
+(write (cond (#f 1) ((= x 25)) (else 3))) (newline)

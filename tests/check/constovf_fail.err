@@ -1,0 +1,1 @@
+tests/check/constovf_fail.gx:1:13: error: constant overflow in + [E1380]

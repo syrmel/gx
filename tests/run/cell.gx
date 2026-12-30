@@ -1,0 +1,50 @@
+// cell[T]: an owning cell, a map with one slot. set copies the value into
+// the cell's own storage (no lift() from a pool), get copies it out.
+struct P {
+	name string
+	tags []string
+}
+
+struct St {
+	last cell[string]
+	n int
+}
+
+fn remember[T](mut c cell[T], keep v T) {
+	c[] = v
+}
+
+fn main() {
+	mut prev := cell("")
+	mut changes := 0
+	for i in 0..6 {
+		pool {
+			line := "line ${i / 2}"
+			if line != prev[] {
+				changes++
+			}
+			prev[] = line // the line is made in the pool; the cell copies it
+		}
+	}
+	println("${changes} ${prev[]}")
+	mut pc := cell[P](P{name: "a", tags: ["x"]})
+	pool {
+		pc[] = P{name: "b" + "c", tags: ["y" + "z", "w"]}
+	}
+	p := pc[]
+	println("${p.name} ${p.tags.len} ${p.tags[0]}")
+	mut o := cell[?int](none)
+	println("${o[] or { -1 }}")
+	o[] = 7
+	println("${o[] or { -1 }}")
+	mut st := St{last: cell("start"), n: 0}
+	for i in 0..3 {
+		pool {
+			remember(st.last, "v${i}")
+			st.n++
+		}
+	}
+	shared := st.last // a reference: copies share the cell
+	shared[] = "shared"
+	println("${st.n} ${st.last[]}")
+}

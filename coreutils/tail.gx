@@ -1,0 +1,264 @@
+// tail: the last part of files (GNU coreutils' options).
+//   tail [-c [+]N] [-n [+]N] [-f] [-s SECS] [-qvz] [FILE]...
+//   also the old forms tail -N[bcl][f] and tail +N[bcl][f] FILE
+// Files are read to the end (no seeking from it), so memory is bounded by
+// the N lines or bytes kept, not by the file.
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Opts {
+	bytes bool // -c, else lines
+	from bool  // +N: from the Nth on
+	n u64
+	delim u8
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'c', long: "bytes", arg: flag.REQUIRED},
+		flag.Opt{short: 'f', long: "follow", arg: flag.OPTIONAL},
+		flag.Opt{short: 'n', long: "lines", arg: flag.REQUIRED},
+		flag.Opt{short: 'q', long: "quiet", arg: flag.NONE},
+		flag.Opt{short: 'q', long: "silent", arg: flag.NONE},
+		flag.Opt{short: 's', long: "sleep-interval", arg: flag.REQUIRED},
+		flag.Opt{short: 'v', long: "verbose", arg: flag.NONE},
+		flag.Opt{short: 'z', long: "zero-terminated", arg: flag.NONE},
+	]
+	mut p := flag.parse(specs, old_form(os.args())) or { return common.usage(err.msg) }
+	mut o := Opts{bytes: false, from: false, n: 10, delim: '\n'}
+	mut headers := 0
+	mut follow := false
+	mut interval := 1000
+	for f in p.opts {
+		match f.name {
+			"bytes", "lines" {
+				o.bytes = f.name == "bytes"
+				mut v := f.value
+				o.from = v.starts_with("+")
+				if v.starts_with("-") || v.starts_with("+") {
+					v = v[1..]
+				}
+				o.n = flag.count(v) or {
+					what := if o.bytes { "bytes" } else { "lines" }
+					shown := common.q(if f.value.starts_with("-") { f.value[1..] } else { f.value })
+					if err.kind == ErrorKind.TooLarge {
+						common.warn("invalid number of ${what}: ${shown}: ${err.msg}")
+					} else {
+						common.warn("invalid number of ${what}: ${shown}")
+					}
+					return 1
+				}
+			}
+			"follow" {
+				follow = true
+			}
+			"sleep-interval" {
+				secs := f.value.parse_float() or {
+					common.warn("invalid number of seconds: ${common.q(f.value)}")
+					return 1
+				}
+				interval = i64(secs * 1000.0)
+			}
+			"quiet", "silent" {
+				headers = -1
+			}
+			"verbose" {
+				headers = 1
+			}
+			"zero-terminated" {
+				o.delim = 0
+			}
+			else {}
+		}
+	}
+	mut files := p.args
+	if files.len == 0 {
+		files = ["-"]
+	}
+	show := headers == 1 || (headers == 0 && files.len > 1)
+	mut first := true
+	mut status := 0
+	mut open := list[io.File]{} // for -f: the files that opened
+	mut labels := list[string]{}
+	for name in files {
+		// outside the pool: -f keeps it (a variable declared in a pool counts as the pool's)
+		label := if name == "-" { "standard input" } else { name }
+		pool { // each file's reader and names freed with it: many operands stay flat
+			file := if name == "-" { io.stdin() } else {
+				io.open(name) or {
+					common.warn("cannot open ${common.qa(name)} for reading: ${err.msg}")
+					status = 1
+					continue
+				}
+			}
+			if show {
+				print(if first { "==> ${label} <==\n" } else { "\n==> ${label} <==\n" })
+			}
+			first = false
+			mut r := io.reader(file)
+			if o.from {
+				skip(&r, o)
+			} else if o.bytes {
+				last_bytes(&r, o.n)
+			} else {
+				last_lines(&r, o.n, o.delim)
+			}
+			if msg := r.error() {
+				common.warn("error reading ${common.qa(name)}: ${msg.msg}")
+				status = 1
+			} else if follow {
+				open.push(file)
+				labels.push(label)
+				continue
+			}
+			if name != "-" {
+				file.close() or {}
+			}
+		}
+	}
+	if follow && open.len > 0 {
+		flush() or {}
+		watch(open, labels, show, interval)
+	}
+	return status
+}
+
+// The old form, GNU's parse_obsolete_option: one argument -N[bcl][f] or
+// +N[bcl][f] (N defaults to 10, b is 512-byte blocks), then at most one
+// file; "-c" alone is the option, not this.
+fn old_form(mut a []string) []string {
+	if !(a.len == 2 || (a.len == 3 && !(a[2].len > 1 && a[2][0] == '-'))) || a[1].len < 2 {
+		return a
+	}
+	plus := a[1][0] == '+'
+	if !plus && a[1][0] != '-' {
+		return a
+	}
+	s := a[1][1..]
+	if !plus && s == "c" {
+		return a
+	}
+	mut i := 0
+	for i < s.len && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	mut n := if i == 0 { "10" } else { s[..i] }
+	mut opt := "-n"
+	if i < s.len && (s[i] == 'b' || s[i] == 'c' || s[i] == 'l') {
+		if s[i] != 'l' {
+			opt = "-c"
+		}
+		if s[i] == 'b' {
+			n = n + "b"
+		}
+		i++
+	}
+	mut out := list[string]{a[0]}
+	if i < s.len && s[i] == 'f' {
+		out.push("-f")
+		i++
+	}
+	if i < s.len {
+		return a
+	}
+	out.push(opt)
+	out.push(if plus { "+" + n } else { n })
+	out.extend(a[2..])
+	return out.take()
+}
+
+// +N: everything from the Nth line or byte on
+fn skip(mut r &io.Reader, o Opts) {
+	mut left := if o.n > 0 { o.n - 1 } else { u64(0) }
+	for left > 0 pool {
+		if o.bytes {
+			s := r.chunk() or { break }
+			if u64(s.len) > left {
+				print(s[left..])
+				left = 0
+			} else {
+				left -= u64(s.len)
+			}
+		} else {
+			r.until(o.delim) or { break }
+			left--
+		}
+	}
+	for pool {
+		s := r.chunk() or { break }
+		print(s)
+	}
+}
+
+// the last n bytes, kept in a ring as they go by
+fn last_bytes(mut r &io.Reader, n u64) {
+	mut ring := list[u8]{}
+	mut pos := 0
+	for n > 0 pool {
+		s := r.chunk() or { break }
+		for c in s {
+			if u64(ring.len) < n {
+				ring.push(c)
+				continue
+			}
+			ring[pos] = c
+			pos++
+			if pos == ring.len {
+				pos = 0
+			}
+		}
+	}
+	for n == 0 pool {
+		r.chunk() or { break }
+	}
+	print(ring[pos..])
+	print(ring[..pos])
+}
+
+// the last n lines, kept in a ring (a map, so a replaced line's copy is freed)
+fn last_lines(mut r &io.Reader, n u64, delim u8) {
+	mut ring := map[u64]string{}
+	mut i := u64(0)
+	for pool {
+		line := r.until(delim) or { break }
+		if n > 0 {
+			ring[i % n] = line
+			i++
+		}
+	}
+	start := if i > n { i - n } else { u64(0) }
+	for k in start..i pool {
+		print(ring[k % n])
+	}
+}
+
+// -f: print what is appended to the files, polling each interval; a header
+// whenever the output switches files
+fn watch(files []io.File, labels []string, show bool, interval i64) {
+	mut readers := list[io.Reader]{}
+	for f in files {
+		readers.push(io.reader(f))
+	}
+	mut last := files.len - 1
+	for {
+		mut any := false
+		for i in 0..readers.len pool {
+			if s := readers[i].chunk() {
+				if show && i != last {
+					print("\n==> ${labels[i]} <==\n")
+				}
+				last = i
+				print(s)
+				any = true
+			}
+			readers[i].eof = false // more may come
+		}
+		flush() or {}
+		if !any {
+			sleep(interval) or { break } // not in a task: never cancelled
+		}
+	}
+}

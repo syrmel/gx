@@ -1,0 +1,67 @@
+// []T.zero(n), string(c) of a byte, cptr() on number slices (M34)
+
+#include <string.h>
+
+fn C.memset(p &void, c i32, n usize) &void
+fn C.sum_i32(xs &i32, n i64) i64
+
+C {
+	static int64_t sum_i32(const int32_t *xs, int64_t n)
+	{
+		int64_t t = 0;
+		for (int64_t i = 0; i < n; i++)
+			t += xs[i];
+		return t;
+	}
+}
+
+struct P {
+	x int
+	name string
+	o ?int
+	tags []string // zero: empty (a list has no zero value, as a map hasn't)
+}
+
+fn sum(mut xs &i32, n int) i64 {
+	return C.sum_i32(xs, i64(n))
+}
+
+fn main() {
+	b := []u8.zero(5)
+	println("${b.len} ${b[0]} ${b[4]}")
+	mut ps := []P.zero(3)
+	ps[1].x = 7
+	ps[2].tags = ["a"]
+	println("${ps[1].x} [${ps[0].name}] ${ps[2].o == none} ${ps[0].tags.len} ${ps[2].tags.len}")
+	nested := [][]int.zero(2)
+	println("${nested.len} ${nested[1].len}")
+	ds := []decimal.zero(2)
+	println("${ds[1]} ${[]bool.zero(1)[0]} ${[]?&P.zero(1)[0] == none}")
+	println("${[]string.zero(0).len}")
+
+	// a byte to a string, and back to bytes
+	s := "glang"
+	mut r := ""
+	for i in 0..s.len {
+		r = r + string(s[s.len - 1 - i])
+	}
+	println(r + string(u8(33)))
+
+	// cptr() on a slice of numbers gives C a &T
+	mut xs := []i32.zero(4)
+	for i in 0..xs.len {
+		xs[i] = i32(i) * 10
+	}
+	println("${sum(xs.cptr(), xs.len)}")
+	mut fs := []f64.zero(3)
+	C.memset(fs.cptr(), 0, 3 * 8)
+	println("${fs[2]}")
+	mut buf := list([]u8.zero(8))
+	C.memset(buf.cptr(), 65, 3)
+	println(string(buf[..3]))
+
+	// zero(n) as an argument whose n is read after another argument (the
+	// []T before .zero is a type, not an operand to evaluate first)
+	buf.extend([]u8.zero(buf.len))
+	println("${buf.len}")
+}

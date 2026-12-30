@@ -1,0 +1,15 @@
+// c51: a view is second-class: stored in memory it would outlive its meaning
+// expect: refused E2001
+struct N {
+	g ?&N
+	x int
+}
+
+struct H {
+	items []?&N
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	h := &H{items: c[..]}
+}

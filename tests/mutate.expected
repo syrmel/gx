@@ -1,0 +1,17 @@
+# tests/check programs that gxc -P misses with escape errors off
+# (tests/mutate.sh): name, the oracles that do catch it, why.
+
+# a race: parallel work writing what workers share is no provenance error.
+# Which of the two sees it can differ from run to run.
+cptrwrite_fail.gx        tsan       race
+parallel_fail.gx         asan,tsan  race
+parallel_spawn_fail.gx   asan,tsan  race
+parallelelem_fail.gx     asan,tsan  race
+parmut_fail.gx           asan,tsan  race
+
+# a loop's local given to a task: -P ties a local to an arena, not to a block
+spawn_looplocal_fail.gx  asan       a block's local
+
+# stored by C: -P sees no store made inside C. A panic whenever a pool
+# pointer becomes &void would only repeat E2031 at run time.
+runvoidpool_fail.gx      asan       stored by C

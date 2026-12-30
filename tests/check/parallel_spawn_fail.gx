@@ -1,0 +1,26 @@
+// a worker writes what every worker shares through a task it spawns
+// (found by the marks, TESTING 9, 2026-11-03)
+struct Counter { n int }
+fn (mut c &Counter) bump() {
+	for i in 0..10000 {
+		c.n += i & 1
+	}
+}
+fn parent(mut c &Counter) {
+	taskgroup {
+		spawn c.bump()
+	}
+}
+fn work(mut c &Counter, i int, n int) int {
+	mut seen := 0
+	for k in 0..10000 {
+		seen += c.n & k
+	}
+	parent(c)
+	return seen
+}
+fn main() {
+	mut c := &Counter{n: 0}
+	r := parallel(4, bind(work, c))
+	println("${c.n} ${r.len}")
+}

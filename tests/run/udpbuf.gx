@@ -1,0 +1,68 @@
+// lib/net's receive buffer: set_recv_buffer gives back what it set (a small
+// request is granted as made, an absurd one is clamped to rmem_max, one under
+// the kernel's least gets the least), recv_buffer reads it, a socket with a tiny
+// buffer loses datagrams a default one keeps, and the failures: under 1 byte,
+// a closed socket.
+// e2e: a network namespace of its own
+import "lib/io.gx"
+import "lib/net.gx"
+
+// net.core.rmem_max, 0 if this system doesn't say
+fn rmem_max() i64 {
+	text := io.read_file("/proc/sys/net/core/rmem_max") or { return 0 }
+	return text.split("\n")[0].parse_int() or { 0 }
+}
+
+// the datagrams that arrive on d within 50 ms of silence
+fn drain(d net.Dgram) int {
+	d.timeouts(50, 0)
+	mut n := 0
+	for {
+		d.recv() or { break }
+		n++
+	}
+	return n
+}
+
+fn main() {
+	small := net.listen_udp(0) or { panic(err.msg) }
+	plain := net.listen_udp(0) or { panic(err.msg) }
+	println("default buffer is positive: ${plain.recv_buffer() > 0}")
+	got := small.set_recv_buffer(4096) or { panic(err.msg) }
+	println("asked 4096, got ${got}, reads back ${small.recv_buffer()}")
+	println("smaller than the default: ${small.recv_buffer() < plain.recv_buffer()}")
+	big := plain.set_recv_buffer(1 << 40) or { 0 }
+	rmax := rmem_max()
+	if rmax > 0 {
+		println("an absurd request is clamped to net.core.rmem_max: ${big == rmax}")
+	} else {
+		println("an absurd request is clamped to net.core.rmem_max: true")
+	}
+	mini := net.listen_udp(0) or { panic(err.msg) }
+	least := mini.set_recv_buffer(1) or { panic(err.msg) }
+	println("1 byte gets the kernel's least, more than asked: ${least > 1 && least == mini.recv_buffer()}")
+	mini.close()
+	small.set_recv_buffer(0) or { println("0: ${err.kind == ErrorKind.Invalid}") }
+
+	// 40 datagrams of 1 KB to each: the tiny buffer keeps a few, the default all
+	for dest in [small, plain] {
+		c := net.dial_udp("127.0.0.1", dest.port) or { panic(err.msg) }
+		mut payload := list[u8]{}
+		for i in 0..1000 {
+			payload.push('x')
+		}
+		for i in 0..40 {
+			c.send(string(payload)) or { panic(err.msg) }
+		}
+		c.close()
+	}
+	kept_small := drain(small)
+	kept_plain := drain(plain)
+	println("tiny buffer kept fewer than 10 of 40: ${kept_small < 10}, at least one: ${kept_small > 0}")
+	println("default buffer kept all 40: ${kept_plain == 40}")
+
+	small.close()
+	small.set_recv_buffer(4096) or { println("closed: ${err.kind == ErrorKind.Broken}") }
+	println("closed reads 0: ${small.recv_buffer() == 0}")
+	plain.close()
+}

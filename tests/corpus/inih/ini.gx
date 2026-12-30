@@ -1,0 +1,271 @@
+// ini: a simple .INI file parser. A port to G of inih's ini.c (benhoyt/inih
+// 18d8e28), Copyright (C) 2009-2025 Ben Hoyt, SPDX-License-Identifier:
+// BSD-3-Clause. inih is released under the New BSD licence (its LICENSE.txt:
+// redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the copyright notice, the list
+// of conditions and the disclaimer are retained, and the author's name is
+// not used to endorse derived products); the full text is in THIRD-PARTY.
+//
+// The original is configured by macros; here they are the fields of Config
+// (config() has ini.h's defaults). The handler is a Handler, called as
+// handler(user, section, name, value[, lineno]) is in C; "user" is the
+// handler's own state. Not ported: INI_CUSTOM_ALLOCATOR and the allocation
+// strategy (INI_USE_STACK, INI_ALLOW_REALLOC, INITIAL_ALLOC only decide the
+// longest line a parse accepts), the FILE error (-3).
+
+// A handler is called for each name/value pair (and with name and value none
+// for a new section when Config.call_on_new_section is on, with value none
+// for a name alone when allow_no_value is on). It returns true to go on
+// and false for an error, which the parse reports as the line's number.
+import "lib/io.gx"
+
+pub interface Handler {
+	fn (mut) handle(section string, name ?string, value ?string, lineno int) bool
+}
+
+pub struct Config {
+	multiline bool                 // INI_ALLOW_MULTILINE: indented lines continue the previous value
+	bom bool                       // INI_ALLOW_BOM
+	start_comment_prefixes string  // INI_START_COMMENT_PREFIXES
+	inline_comments bool           // INI_ALLOW_INLINE_COMMENTS
+	inline_comment_prefixes string // INI_INLINE_COMMENT_PREFIXES
+	use_stack bool                 // INI_USE_STACK
+	max_line int                   // INI_MAX_LINE
+	max_section int                // INI_MAX_SECTION
+	max_name int                   // INI_MAX_NAME
+	allow_realloc bool             // INI_ALLOW_REALLOC
+	initial_alloc int              // INI_INITIAL_ALLOC
+	stop_on_first_error bool       // INI_STOP_ON_FIRST_ERROR
+	call_on_new_section bool       // INI_CALL_HANDLER_ON_NEW_SECTION
+	allow_no_value bool            // INI_ALLOW_NO_VALUE
+}
+
+// ini.h's defaults
+pub fn config() Config {
+	return Config{multiline: true, bom: true, start_comment_prefixes: ";#", inline_comments: true, inline_comment_prefixes: ";",
+		use_stack: true, max_line: 200, max_section: 50, max_name: 50, allow_realloc: false, initial_alloc: 200,
+		stop_on_first_error: false, call_on_new_section: false, allow_no_value: false}
+}
+
+// where the text comes from, read as fgets would
+pub struct Src {
+	text string
+	pos int
+}
+
+pub fn source(text string) &Src {
+	return &Src{text: text, pos: 0}
+}
+
+// fgets: up to num - 1 bytes, ending after a newline; none at the end (or
+// when num is under 2, as ini_reader_string)
+fn (mut s &Src) gets(num int) ?string {
+	if s.pos >= s.text.len || num < 2 {
+		return none
+	}
+	mut stop := s.pos
+	for stop < s.text.len && stop - s.pos < num - 1 {
+		stop++
+		if s.text[stop - 1] == '\n' {
+			break
+		}
+	}
+	chunk := s.text[s.pos..stop]
+	s.pos = stop
+	return chunk
+}
+
+fn isspace(c u8) bool {
+	return c == ' ' || (c >= 9 && c <= 13)
+}
+
+fn has(chars string, c u8) bool {
+	for x in chars {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}
+
+// s[..end] without its trailing white space: the new end
+fn rstrip(s string, from int, end int) int {
+	mut e := end
+	for e > from && isspace(s[e - 1]) {
+		e--
+	}
+	return e
+}
+
+// the first index at or after from that is not white space
+fn lskip(s string, from int) int {
+	mut i := from
+	for i < s.len && isspace(s[i]) {
+		i++
+	}
+	return i
+}
+
+// the first index at or after from of a char of chars (if any chars are
+// given) or of an inline comment (a prefix char after white space), else
+// s.len
+fn find_chars_or_comment(cfg Config, s string, from int, chars string, any bool) int {
+	mut i := from
+	if cfg.inline_comments {
+		mut was_space := false
+		for i < s.len && (!any || !has(chars, s[i])) && !(was_space && has(cfg.inline_comment_prefixes, s[i])) {
+			was_space = isspace(s[i])
+			i++
+		}
+	} else {
+		for i < s.len && (!any || !has(chars, s[i])) {
+			i++
+		}
+	}
+	return i
+}
+
+// strncpy0: at most size - 1 bytes of s
+fn strncpy0(s string, size int) string {
+	return if s.len > size - 1 { s[..size - 1] } else { s }
+}
+
+// up to the first NUL: what strlen sees
+fn cstr(s string) string {
+	for i, c in s {
+		if c == 0 {
+			return s[..i]
+		}
+	}
+	return s
+}
+
+// the number of the first line with an error, 0 if none
+pub fn parse_stream(cfg Config, mut src &Src, h Handler) int {
+	mut max_line := if cfg.use_stack { cfg.max_line } else { cfg.initial_alloc }
+	mut section := cell("") // state that outlives the pool of each line
+	mut prev_name := cell("")
+	mut lineno := 0
+	mut bad := 0
+	for {
+		pool {
+			mut line := cstr(src.gets(max_line) or { break })
+			mut offset := line.len
+
+			if cfg.allow_realloc && !cfg.use_stack {
+				for max_line < cfg.max_line && offset == max_line - 1 && line[offset - 1] != '\n' {
+					max_line *= 2
+					if max_line > cfg.max_line {
+						max_line = cfg.max_line
+					}
+					more := src.gets(max_line - offset) or { break }
+					line += cstr(more)
+					offset = line.len
+				}
+			}
+
+			lineno++
+
+			// if the line exceeded max_line bytes, discard till the end of the line
+			if offset == max_line - 1 && line[offset - 1] != '\n' {
+				for {
+					abyss := cstr(src.gets(16) or { break })
+					if bad == 0 {
+						bad = lineno
+					}
+					if abyss.len > 0 && abyss[abyss.len - 1] == '\n' {
+						break
+					}
+				}
+			}
+
+			mut start := 0
+			if cfg.bom && lineno == 1 && line.len >= 3 && line[0] == 0xEF && line[1] == 0xBB && line[2] == 0xBF {
+				start = 3
+			}
+			start = lskip(line, start)
+			stop := rstrip(line, start, offset)
+			s := line[start..stop] // the line without its white space at both ends
+
+			if s.len == 0 || has(cfg.start_comment_prefixes, s[0]) {
+				// start-of-line comment (or an empty line)
+			} else if cfg.multiline && prev_name[] != "" && start > 0 {
+				mut value := s
+				if cfg.inline_comments {
+					end := find_chars_or_comment(cfg, s, 0, "", false)
+					value = s[..rstrip(s, 0, end)]
+				}
+				// non-blank line with leading white space, a continuation of the
+				// previous name's value (as per Python's configparser)
+				if !h.handle(section[], prev_name[], value, lineno) && bad == 0 {
+					bad = lineno
+				}
+			} else if s[0] == '[' {
+				// a "[section]" line
+				end := find_chars_or_comment(cfg, s, 1, "]", true)
+				if end < s.len && s[end] == ']' {
+					section[] = strncpy0(s[1..end], cfg.max_section)
+					prev_name[] = ""
+					if cfg.call_on_new_section {
+						if !h.handle(section[], none, none, lineno) && bad == 0 {
+							bad = lineno
+						}
+					}
+				} else if bad == 0 {
+					// no ']' found on the section line
+					bad = lineno
+				}
+			} else {
+				// not a comment, must be a name[=:]value pair
+				end := find_chars_or_comment(cfg, s, 0, "=:", true)
+				if end < s.len && (s[end] == '=' || s[end] == ':') {
+					mut name := s[..rstrip(s, 0, end)]
+					mut value := s[end + 1..]
+					if cfg.inline_comments {
+						value = value[..find_chars_or_comment(cfg, value, 0, "", false)]
+					}
+					value = value[lskip(value, 0)..]
+					value = value[..rstrip(value, 0, value.len)]
+					if cfg.multiline {
+						name = strncpy0(name, cfg.max_name)
+						prev_name[] = name
+					}
+					// a valid name[=:]value pair, call the handler
+					if !h.handle(section[], name, value, lineno) && bad == 0 {
+						bad = lineno
+					}
+				} else if cfg.allow_no_value {
+					// no '=' or ':' found on the name[=:]value line
+					mut name := s[..rstrip(s, 0, end)]
+					if cfg.multiline {
+						name = strncpy0(name, cfg.max_name)
+						prev_name[] = name
+					}
+					if !h.handle(section[], name, none, lineno) && bad == 0 {
+						bad = lineno
+					}
+				} else if bad == 0 {
+					bad = lineno
+				}
+			}
+
+			if cfg.stop_on_first_error && bad != 0 {
+				break
+			}
+		}
+	}
+	return bad
+}
+
+// the text of an INI file: the number of the first line with an error, or 0
+pub fn parse_string(cfg Config, text string, h Handler) int {
+	mut src := source(text)
+	return parse_stream(cfg, src, h)
+}
+
+// the file's lines: -1 if it cannot be opened, else the number of the first
+// line with an error, or 0
+pub fn parse(cfg Config, path string, h Handler) int {
+	text := io.read_file(path) or { return -1 }
+	return parse_string(cfg, text, h)
+}

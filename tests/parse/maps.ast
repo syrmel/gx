@@ -1,0 +1,4 @@
+(root
+  (fn main () void (block
+    (let m (map-lit (map string int) ("a" 1) ("b" (+ 2 3))))
+    (let e (map-lit (map int ([] string)))))))

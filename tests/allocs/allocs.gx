@@ -1,0 +1,74 @@
+// gxc -a: where each function allocates in its caller's arena (main: the
+// program's). What a function makes in a pool of its own is freed before it
+// returns and isn't listed; print's text (its scratch arena) isn't either.
+
+struct Row {
+	name string
+	tags []string
+	n int
+}
+
+struct Bag {
+	tags list[string]
+}
+
+noalloc fn score(m map[string]Row, k string) int {
+	pool {
+		s := "${k}!"
+		return m[k].n + m[k].tags.len + m[k].name.len + s.len
+	}
+}
+
+fn label(i int) string {
+	return "item ${i}"
+}
+
+fn names(m map[string]Row) []string {
+	mut out := list[string]{}
+	for k, v in m {
+		out.push(k) // pushed: a copy of k
+		out.push("${k}=${v.n}")
+	}
+	return out.take()
+}
+
+fn total(m map[string]Row) int {
+	mut t := 0
+	for _, v in m {
+		t += v.n + v.tags.len // read in place
+	}
+	return t
+}
+
+fn check(i int) !int {
+	if i > 9 {
+		return error("too big: ${i}")
+	}
+	return i
+}
+
+fn first(m map[string]Row, k string) string {
+	return m[k].name
+}
+
+fn (mut b &Bag) grow(keep s string) {
+	b.tags.push(s)
+}
+
+// a literal of constants only read is static data: nothing allocated
+fn digits(i int) int {
+	mut t := 0
+	for j in 0..i {
+		ds := [3, 1, 4, 1, 5]
+		t += ds[j % ds.len]
+	}
+	return t
+}
+
+fn main() {
+	mut m := map[string]Row{}
+	m["a"] = Row{name: "x", tags: ["t"], n: 1}
+	mut b := Bag{tags: list[string]{}}
+	b.grow(label(1))
+	println("${score(m, "a")} ${names(m).len} ${total(m)} ${check(3) or { 0 }} ${first(m, "a")} ${digits(3)}")
+}

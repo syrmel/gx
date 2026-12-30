@@ -1,0 +1,16 @@
+struct N { next &N }
+enum E { A; B }
+
+fn main() {
+	a := []&N.zero(1)
+	b := []map[string]int.zero(1)
+	c := []N.zero(1)
+	d := []E.zero(1)
+	e := []int.zero(3, 4)
+	f := []int.zero(-1)
+	n := 3
+	g := []int.zero(i32(n))
+	j := []string{"a"}.cptr()
+	k := string(65)
+	l := string(n)
+}

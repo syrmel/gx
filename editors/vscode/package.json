@@ -1,0 +1,92 @@
+{
+	"name": "gx",
+	"displayName": "G",
+	"description": "G language support: highlighting, and through tools/gx lsp diagnostics, formatting, hover, go to definition, the outline and completion",
+	"version": "0.1.0",
+	"publisher": "gx",
+	"license": "Apache-2.0 WITH LLVM-exception",
+	"engines": {
+		"vscode": "^1.82.0"
+	},
+	"categories": [
+		"Programming Languages",
+		"Formatters"
+	],
+	"main": "./extension.js",
+	"activationEvents": [],
+	"contributes": {
+		"languages": [
+			{
+				"id": "gx",
+				"aliases": [
+					"G",
+					"gx"
+				],
+				"extensions": [
+					".gx"
+				],
+				"configuration": "./language-configuration.json"
+			}
+		],
+		"grammars": [
+			{
+				"language": "gx",
+				"scopeName": "source.gx",
+				"path": "./syntaxes/gx.tmLanguage.json",
+				"embeddedLanguages": {
+					"meta.embedded.block.c": "c"
+				}
+			}
+		],
+		"configuration": {
+			"title": "G",
+			"properties": {
+				"gx.serverPath": {
+					"type": "string",
+					"default": "",
+					"description": "The gx to start as gx lsp. Empty: tools/gx lsp of the first workspace folder that has one, else gx lsp on PATH."
+				},
+				"gx.compilerPath": {
+					"type": "string",
+					"default": "",
+					"description": "The gxc the server uses (passed as GXC). Empty: the server's default (gxc next to tools/, else on PATH)."
+				}
+			}
+		},
+		"semanticTokenModifiers": [
+			{
+				"id": "mutable",
+				"description": "A name that can be written through: mut, or a second name of something writable"
+			},
+			{
+				"id": "pure",
+				"description": "A function with no I/O, C calls, waits or writes a caller sees (gxc -e)"
+			}
+		],
+		"semanticTokenScopes": [
+			{
+				"language": "gx",
+				"scopes": {
+					"*.mutable": [
+						"markup.underline"
+					]
+				}
+			}
+		],
+		"configurationDefaults": {
+			"[gx]": {
+				"editor.insertSpaces": false,
+				"editor.tabSize": 4,
+				"editor.detectIndentation": false,
+				"editor.semanticTokenColorCustomizations": {
+					"rules": {
+						"function.pure": "#4FB0A5"
+					}
+				}
+			}
+		}
+	},
+	"dependencies": {
+		"vscode-languageclient": "^9.0.1"
+	}
+}

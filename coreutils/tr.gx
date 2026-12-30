@@ -1,0 +1,354 @@
+// tr: translate, squeeze and delete bytes (GNU coreutils' options, C locale).
+//   tr [-cdst] SET1 [SET2]
+// Sets: bytes, escapes (\n \t \\ \NNN ...), ranges a-z, classes [:alpha:],
+// [=c=], and in SET2 repeats [c*n] and [c*] (as many as SET1 needs).
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "lib/collections.gx"
+import "common.gx"
+import "lib/os.gx"
+
+enum Item {
+	Bytes { bs []u8 }                 // bytes, ranges and classes, expanded
+	Repeat { c u8; n u64; fill bool } // [c*n], [c*]
+}
+
+struct Set {
+	items []Item
+	classes []string // the classes named, for SET2's rule
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'c', long: "complement", arg: flag.NONE},
+		flag.Opt{short: 'C', long: "", arg: flag.NONE},
+		flag.Opt{short: 'd', long: "delete", arg: flag.NONE},
+		flag.Opt{short: 's', long: "squeeze-repeats", arg: flag.NONE},
+		flag.Opt{short: 't', long: "truncate-set1", arg: flag.NONE},
+	]
+	p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut complement := false
+	mut delete := false
+	mut squeeze := false
+	mut truncate := false
+	for o in p.opts {
+		match o.name {
+			"complement", "C" {
+				complement = true
+			}
+			"delete" {
+				delete = true
+			}
+			"squeeze-repeats" {
+				squeeze = true
+			}
+			"truncate-set1" {
+				truncate = true
+			}
+			else {}
+		}
+	}
+	a := p.args
+	translating := !delete && a.len >= 2 // -s with two sets translates too
+	min := if delete && squeeze || (!delete && !squeeze) { 2 } else { 1 }
+	max := if delete && !squeeze { 1 } else { 2 }
+	if a.len == 0 {
+		return common.usage("missing operand")
+	}
+	if a.len < min {
+		common.warn("missing operand after ${common.q(a[a.len - 1])}")
+		eprintln(if squeeze { "Two strings must be given when both deleting and squeezing repeats." } else {
+			"Two strings must be given when translating."
+		})
+		return common.usage("")
+	}
+	if a.len > max {
+		common.warn("extra operand ${common.q(a[max])}")
+		if a.len == 2 {
+			eprintln("Only one string may be given when deleting without squeezing repeats.")
+		}
+		return common.usage("")
+	}
+	mut s1 := parse(a[0], false) or {
+		common.warn(err.msg)
+		return 1
+	}
+	mut set1 := expand(s1, 0)
+	if complement {
+		set1 = others(set1)
+	}
+	mut table := []u8.zero(256)
+	for i in 0..256 {
+		table[i] = u8(i)
+	}
+	mut deleted := []bool.zero(256)
+	mut squeezed := []bool.zero(256)
+	if a.len == 2 {
+		s2 := parse(a[1], true) or {
+			common.warn(err.msg)
+			return 1
+		}
+		if translating {
+			for c in s2.classes {
+				if c != "upper" && c != "lower" {
+					common.warn("when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'")
+					return 1
+				}
+			}
+		}
+		set2 := expand(s2, set1.len)
+		if translating {
+			if set2.len == 0 && !truncate && set1.len > 0 {
+				common.warn("when not truncating set1, string2 must be non-empty")
+				return 1
+			}
+			n := if truncate && set2.len < set1.len { set2.len } else { set1.len }
+			for i in 0..n {
+				table[set1[i]] = set2[if i < set2.len { i } else { set2.len - 1 }]
+			}
+		}
+		for c in set2 {
+			if squeeze {
+				squeezed[c] = true
+			}
+		}
+	}
+	for c in set1 {
+		if delete {
+			deleted[c] = true
+		} else if squeeze && a.len == 1 {
+			squeezed[c] = true
+		}
+	}
+	mut r := io.reader(io.stdin())
+	mut last := -1 // the last byte written, for -s
+	for pool {
+		s := r.chunk() or { break }
+		mut out := list[u8]{}
+		for b in s {
+			if deleted[b] {
+				continue
+			}
+			t := table[b]
+			if squeezed[t] && int(t) == last {
+				continue
+			}
+			out.push(t)
+			last = int(t)
+		}
+		print(out)
+	}
+	if msg := r.error() {
+		common.warn("read error: ${msg.msg}")
+		return 1
+	}
+	return 0
+}
+
+// the bytes not in set, ascending
+fn others(set []u8) []u8 {
+	mut has := []bool.zero(256)
+	for c in set {
+		has[c] = true
+	}
+	mut out := list[u8]{}
+	for i in 0..256 {
+		if !has[i] {
+			out.push(u8(i))
+		}
+	}
+	return out.take()
+}
+
+// the set's bytes in order; a [c*] fills up to want bytes in all
+fn expand(s Set, want int) []u8 {
+	mut fixed := 0
+	for it in s.items {
+		match it {
+			Bytes(b) {
+				fixed += b.bs.len
+			}
+			Repeat(r) {
+				if !r.fill {
+					fixed += int(r.n)
+				}
+			}
+		}
+	}
+	mut out := list[u8]{}
+	for it in s.items {
+		match it {
+			Bytes(b) {
+				out.extend(b.bs)
+			}
+			Repeat(r) {
+				n := if r.fill { if want > fixed { want - fixed } else { 0 } } else { int(r.n) }
+				for _ in 0..n {
+					out.push(r.c)
+				}
+			}
+		}
+	}
+	return out.take()
+}
+
+const CLASSES = ["alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit"]
+
+fn in_class(name string, c u8) bool {
+	upper := c >= 'A' && c <= 'Z'
+	lower := c >= 'a' && c <= 'z'
+	digit := c >= '0' && c <= '9'
+	return match name {
+		"alnum" { upper || lower || digit }
+		"alpha" { upper || lower }
+		"blank" { c == ' ' || c == '\t' }
+		"cntrl" { c < 32 || c == 127 }
+		"digit" { digit }
+		"graph" { c > 32 && c < 127 }
+		"lower" { lower }
+		"print" { c >= 32 && c < 127 }
+		"punct" { c > 32 && c < 127 && !(upper || lower || digit) }
+		"space" { c == ' ' || (c >= '\t' && c <= '\r') }
+		"upper" { upper }
+		"xdigit" { digit || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+		else { false }
+	}
+}
+
+// one byte of a set at s[i], with escapes: the byte and where the next starts
+struct One {
+	c u8
+	next int
+	escaped bool
+}
+
+fn one(s string, i int) One {
+	if s[i] != '\\' {
+		return One{c: s[i], next: i + 1, escaped: false}
+	}
+	if i + 1 >= s.len {
+		common.warn("warning: an unescaped backslash at end of string is not portable")
+		return One{c: '\\', next: i + 1, escaped: false}
+	}
+	c := s[i + 1]
+	if c >= '0' && c <= '7' {
+		mut v := u32(0)
+		mut j := i + 1
+		for j < s.len && j < i + 4 && s[j] >= '0' && s[j] <= '7' {
+			w := v * 8 + u32(s[j] - '0')
+			if w > 255 {
+				break
+			}
+			v = w
+			j++
+		}
+		return One{c: u8(v), next: j, escaped: true}
+	}
+	e := match_escape(c)
+	return One{c: e, next: i + 2, escaped: true}
+}
+
+fn match_escape(c u8) u8 {
+	return match c {
+		'a' { 7 }
+		'b' { 8 }
+		'f' { 12 }
+		'n' { 10 }
+		'r' { 13 }
+		't' { 9 }
+		'v' { 11 }
+		else { c }
+	}
+}
+
+fn parse(s string, second bool) !Set {
+	mut items := list[Item]{}
+	mut classes := list[string]{}
+	mut i := 0
+	for i < s.len {
+		if s[i] == '[' && i + 1 < s.len && (s[i + 1] == ':' || s[i + 1] == '=') {
+			kind := s[i + 1]
+			close := string([kind, ']'])
+			if end := s[i + 2..].index(close) {
+				e := end + i + 2
+				body := s[i + 2..e]
+				if kind == ':' {
+					if !collections.contains(CLASSES, body) {
+						return error("invalid character class ${common.q(body)}")
+					}
+					mut bs := list[u8]{}
+					for c in 0..256 {
+						if in_class(body, u8(c)) {
+							bs.push(u8(c))
+						}
+					}
+					items.push(Item.Bytes{bs: bs.clone()})
+					classes.push(body)
+					i = e + 2
+					continue
+				}
+				if body.len == 1 {
+					items.push(Item.Bytes{bs: [body[0]]})
+					i = e + 2
+					continue
+				}
+			}
+		}
+		if s[i] == '[' && i + 1 < s.len {
+			// [c*n] / [c*]
+			c := one(s, i + 1)
+			if c.next < s.len && s[c.next] == '*' {
+				if close := s[c.next..].index("]") {
+					e := close + c.next
+					count := s[c.next + 1..e]
+					mut n := u64(0)
+					if count != "" {
+						base := if count[0] == '0' { u64(8) } else { u64(10) }
+						for d in count {
+							if d < '0' || d > '9' || (base == 8 && d > '7') {
+								return error("invalid repeat count ${common.q(count)} in [c*n] construct")
+							}
+							n = n * base + u64(d - '0')
+						}
+					}
+					if !second && n == 0 { // [c*n] is allowed there, the fill isn't
+						return error("the [c*] repeat construct may not appear in string1")
+					}
+					items.push(Item.Repeat{c: c.c, n: n, fill: n == 0})
+					i = e + 1
+					continue
+				}
+			}
+		}
+		a := one(s, i)
+		if a.next + 1 < s.len && s[a.next] == '-' {
+			b := one(s, a.next + 1)
+			if b.c < a.c {
+				return error("range-endpoints of ${common.q(range_text(a.c, b.c))} are in reverse collating sequence order")
+			}
+			mut bs := list[u8]{}
+			for c in u32(a.c)..u32(b.c) + 1 {
+				bs.push(u8(c))
+			}
+			items.push(Item.Bytes{bs: bs.clone()})
+			i = b.next
+			continue
+		}
+		items.push(Item.Bytes{bs: [a.c]})
+		i = a.next
+	}
+	return Set{items: items.clone(), classes: classes.clone()}
+}
+
+// how GNU shows a range's endpoints in its message: printable as is, else octal
+fn range_text(a u8, b u8) string {
+	return "${show(a)}-${show(b)}"
+}
+
+fn show(c u8) string {
+	if c >= 32 && c < 127 {
+		return string(c)
+	}
+	return "\\${c:03o}"
+}

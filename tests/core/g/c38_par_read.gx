@@ -1,0 +1,17 @@
+// c38: a worker that only reads what it shares is accepted, and allocates in its own arena
+// expect: ok
+struct N {
+	g ?&N
+	x int
+}
+
+fn look(p &N, i int, n int) int {
+	q := &N{g: none, x: p.x + i}
+	return q.x
+}
+
+fn main() {
+	a := &N{g: none, x: 5}
+	r := parallel(2, bind(look, a))
+	println("${r[0]} ${r[1]}")
+}

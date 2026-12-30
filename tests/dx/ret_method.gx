@@ -1,0 +1,12 @@
+// dx: a method gives back its receiver's parts as writable as the receiver
+struct N { n int }
+struct L { head &N }
+fn (l &L) first() &N {
+	return l.head
+}
+fn main() {
+	mut l := &L{head: &N{n: 1}}
+	l.first().n = 5
+	println("${l.head.n}")
+}
+// out: 5

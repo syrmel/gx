@@ -1,0 +1,2 @@
+tests/check/list_marks_fail.gx:2:2: error: push() would change []int, which is reached through read-only list[int] [E1092]
+tests/check/list_marks_fail.gx:1:8: note: 'l' isn't mut, so it is read-only: declare it `mut l list[int]` to write through it or hand it to a writer (gx fix writes it)

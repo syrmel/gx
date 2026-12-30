@@ -1,0 +1,62 @@
+// a read-only []T of any T (a parameter without mut): an element is a
+// read-only place (as through a read-only &T), its slices and pointers are
+// read-only too, and what has no read-only form is read or bound in place
+struct Row {
+	name string
+	tags []string
+	next ?&Row
+	m map[string]int
+}
+
+fn (r &Row) show() string {
+	return "${r.name}/${r.tags.len}"
+}
+
+struct P {
+	n int
+}
+
+fn (p P) twice() int { // a copy holds nothing writable: callable
+	return p.n * 2
+}
+
+fn total(rows []Row) int {
+	mut n := 0
+	for r in rows { // bound in place
+		n += r.tags.len + r.m.len
+		for t in r.tags {
+			n += t.len
+		}
+		if nx := r.next {
+			n += nx.tags.len
+		}
+	}
+	return n + rows[0].m["a"]
+}
+
+fn names(rows []Row) string {
+	mut s := ""
+	for i in 0..rows.len {
+		s += rows[i].show() + " "
+	}
+	return s + rows[1..][0].name
+}
+
+fn sum(ps []&P) int {
+	mut n := 0
+	for p in ps { // a &P
+		n += p.twice()
+	}
+	return n
+}
+
+fn main() {
+	mut m := map[string]int{}
+	m["a"] = 5
+	mut tail := &Row{name: "t", tags: []string{"q"}, next: none, m: m}
+	rows := []Row{Row{name: "a", tags: []string{"x", "yz"}, next: tail, m: m},
+	              Row{name: "b", tags: []string{}, next: none, m: map[string]int{}}}
+	println("${total(rows)}")
+	println(names(rows))
+	println("${sum([]&P{&P{n: 1}, &P{n: 4}})}")
+}

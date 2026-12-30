@@ -1,0 +1,4 @@
+Write fn evens(xs []int) that returns a NEW list holding only the even numbers of xs, in order. main calls it on [1,2,3,4,5,6], prints the result's length and elements space-separated.
+Expected output:
+3
+2 4 6

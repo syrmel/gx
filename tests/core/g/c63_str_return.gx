@@ -1,0 +1,20 @@
+// c63: a string made in a pool and returned from inside it is copied out
+// expect: ok
+
+struct T {
+	s string
+	x int
+}
+
+fn mk(s string) string {
+	pool {
+		a := "${s}!"
+		return a
+	}
+}
+
+fn main() {
+	mut o := &T{s: mk("a"), x: 0}
+	o.s = mk(o.s)
+	println(o.s)
+}

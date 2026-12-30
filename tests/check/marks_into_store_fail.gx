@@ -1,0 +1,36 @@
+// stage D: data a function makes is stored only through an into
+// parameter, checked in the function itself (sentence 2); a caller learns
+// it from the signature, not the body
+struct Log { lines list[string] }
+
+fn note(mut l &Log, what string) {
+	l.lines.push("note: ${what}")      // refused: l isn't into
+}
+fn keep_in(into l &Log, what string) { l.lines.push("kept: ${what}") }
+fn passes(mut l &Log) {
+	keep_in(l, "x")                    // refused: what keep_in makes goes into l
+}
+fn through(mut l &Log, f fn(into &Log, string)) {
+	f(l, "y")                          // refused: f's type says it stores into l
+}
+fn later(into l &Log, keep s string) { l.lines.push(s) } // stores only the caller's s (warned), but says into
+fn reads(f fn(mut &Log, string), mut l &Log) {
+	f(l, "z")                          // fine: f's type says it only writes
+}
+
+fn inside(mut log &Log) {
+	pool {
+		later(log, "too")              // refused: the signature says so, whatever the body does
+	}
+}
+
+fn main() {
+	mut log := &Log{lines: list[string]{}}
+	pool {
+		keep_in(log, "in a pool")      // refused: log outlives the pool
+	}
+	note(log, "n")
+	passes(log)
+	through(log, keep_in)
+	inside(log)
+}

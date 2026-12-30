@@ -1,0 +1,1 @@
+tests/check/parallel_spawn_fail.gx:24:19: error: work may write through what it is bound to, which every worker shares: workers may only read it (give each its part through i, or return results) (sentence 4: while you change something, nothing else touches it) [E2018]

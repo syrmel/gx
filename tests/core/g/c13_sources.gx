@@ -1,0 +1,27 @@
+// c13: the result of a call is as local as its arguments
+// expect: refused E2033
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+fn id(p &Leaf) &Leaf {
+	return p
+}
+
+fn f(into o &F) {
+	mut y := Leaf{x: 1}
+	o.l = id(&y)
+}
+
+fn main() {
+	mut outer := &F{l: none, x: 0}
+	f(outer)
+	if p := outer.l {
+		println("${p.x}")
+	}
+}

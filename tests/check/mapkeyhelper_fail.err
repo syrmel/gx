@@ -1,0 +1,2 @@
+tests/check/mapkeyhelper_fail.gx:15:10: error: add may store p through m (keep), and 'm' outlives this pool, so this pointer's memory must too: allocate it outside the pool (sentence 2: nothing points at a home that dies sooner) [E2012]
+tests/check/mapkeyhelper_fail.gx:15:10: note: the value is in this pool (level 1), the place it is stored in is in the arena this function was entered with (level 0): a place must live at least as long as what is stored in it

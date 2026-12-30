@@ -1,0 +1,4 @@
+struct C.tm { tm_year i32 }
+fn f(t &C.tm) int {
+	return t.tm_mon
+}

@@ -1,0 +1,1 @@
+tests/lex/cblock_fail.gx:1:1: error: unterminated C block [E0015]

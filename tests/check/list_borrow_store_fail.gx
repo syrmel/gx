@@ -1,0 +1,7 @@
+// a view of a list is second-class: not stored in memory
+struct S { v []int }
+fn main() {
+	mut l := list[int]{1}
+	s := S{v: l[0..1]}
+	println("${s.v.len}")
+}

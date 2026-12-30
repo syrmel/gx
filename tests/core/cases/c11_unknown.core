@@ -1,0 +1,10 @@
+# a store into memory of unknown age is taken as the oldest, 0
+# expect: refused
+# fault-under: unknown0
+fn main() {
+    let a = new N{g=new N{}}
+    pool {
+        let b = new N{}
+        a.g.g = b
+    }
+}

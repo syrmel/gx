@@ -1,0 +1,11 @@
+// a task's data dies with it: it can't store through what outlives it
+fn fill(into out list[string], n int) {
+	out.push("item ${n}")
+}
+
+fn main() {
+	mut names := list[string]{}
+	taskgroup {
+		spawn fill(names, 1)
+	}
+}

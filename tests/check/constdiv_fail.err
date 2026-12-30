@@ -1,0 +1,1 @@
+tests/check/constdiv_fail.gx:1:11: error: constant division by zero [E1377]

@@ -1,0 +1,4 @@
+// the old spelling says what to write
+#noalloc
+fn f() {
+}

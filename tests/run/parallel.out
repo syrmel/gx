@@ -1,0 +1,10 @@
+part 0 of 4: 0..250000 slept 1 and 5 sum 124875000 counts 2 node 0
+part 1 of 4: 250000..500000 slept 1 and 10 sum 124875000 counts 2 node 1
+part 2 of 4: 500000..750000 slept 1 and 15 sum 124875000 counts 2 node 2
+part 3 of 4: 750000..1000000 slept 1 and 20 sum 124875000 counts 2 node 3
+total 499500000
+0 workers, no results
+0.0 1.5 3.0 4.5 
+1,2
+11,12
+21,22

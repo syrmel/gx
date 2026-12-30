@@ -1,0 +1,1 @@
+tests/check/didyou_none_fail.gx:3:8: error: undefined: zzzzzz [E1105]

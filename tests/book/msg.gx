@@ -1,0 +1,111 @@
+// msg: what every G version of the order book in tests/book shares:
+// reading the messages (gen.gx's format), counting trades, and the summary
+// (ref.py says what it means). Only the book itself differs between them.
+import "lib/io.gx"
+
+pub struct Msg {
+	cancel bool
+	id int
+	buy bool
+	price int
+	qty int
+	owner string
+}
+
+pub struct Stats {
+	quiet bool
+	trades int
+	volume int
+	hash u64
+	selfs int
+	cancels int
+	misses int
+}
+
+pub struct Top {
+	price int
+	qty int
+	count int
+}
+
+pub fn stats(quiet bool) Stats {
+	return Stats{quiet: quiet, trades: 0, volume: 0, hash: 14695981039346656037, selfs: 0, cancels: 0, misses: 0}
+}
+
+fn mix(h u64, x int) u64 {
+	return (h ^ u64%(x)) *% 1099511628211
+}
+
+// a trade; same: taker and maker have one owner
+pub fn (mut s &Stats) trade(taker int, maker int, price int, qty int, same bool) {
+	s.trades++
+	s.volume += qty
+	if same {
+		s.selfs++
+	}
+	s.hash = mix(mix(mix(mix(s.hash, taker), maker), price), qty)
+	if !s.quiet {
+		println("T ${taker} ${maker} ${price} ${qty}")
+	}
+}
+
+// the number starting at byte i of b
+fn number(b []u8, i int) int {
+	mut n := 0
+	mut j := i
+	for j < b.len && b[j] >= '0' && b[j] <= '9' {
+		n = n * 10 + int(b[j] - '0')
+		j++
+	}
+	return n
+}
+
+fn skip(b []u8, i int) int {
+	mut j := i
+	for j < b.len && b[j] != ' ' {
+		j++
+	}
+	return j + 1
+}
+
+pub fn parse(line string) Msg {
+	b := line.bytes()
+	mut i := 2
+	id := number(b, i)
+	if b[0] == 'X' {
+		return Msg{cancel: true, id: id, buy: false, price: 0, qty: 0, owner: ""}
+	}
+	i = skip(b, i)
+	buy := b[i] == 'B'
+	i += 2
+	price := number(b, i)
+	i = skip(b, i)
+	qty := number(b, i)
+	i = skip(b, i)
+	return Msg{cancel: false, id: id, buy: buy, price: price, qty: qty, owner: line[i..line.len - 1]}
+}
+
+// f(m) for each message on stdin, each in a pool of its own (m is the
+// pool's); f is bound to the book
+pub fn each(f fn (mut)(Msg)) {
+	mut r := io.reader(io.stdin())
+	for {
+		pool {
+			line := r.line() or { break }
+			f(parse(line))
+		}
+	}
+}
+
+pub fn summary(s Stats, orders int, bid_levels int, ask_levels int, bids []Top, asks []Top) {
+	println("trades ${s.trades} volume ${s.volume} hash ${s.hash}")
+	println("self_trades ${s.selfs}")
+	println("cancels ${s.cancels} misses ${s.misses}")
+	println("orders ${orders} bid_levels ${bid_levels} ask_levels ${ask_levels}")
+	for t in bids {
+		println("bid ${t.price} ${t.qty} ${t.count}")
+	}
+	for t in asks {
+		println("ask ${t.price} ${t.qty} ${t.count}")
+	}
+}

@@ -1,0 +1,1 @@
+tests/parse/fmtempty_fail.gx:2:16: error: empty format spec after ':' [E0023]

@@ -1,0 +1,44 @@
+// tests/math.sh's G side: one line per input pair, "A B" (the bits of x and y)
+// then the bits of exp expm1 log log2 log10 log1p cbrt hypot pow sin cos tan asin acos atan atan2 the two of sin_cos, sinh cosh tanh asinh acosh atanh. The inputs are
+// an LCG's: all bit patterns, exponents near one, and [-750, 750]. tests/math/ref.c
+// prints the same from the C functions of FreeBSD msun (tests/math/msun.sh).
+import "../../lib/math.gx"
+
+fn gen(s u64, mode int) u64 {
+	if mode == 0 {
+		return s
+	}
+	if mode == 1 {
+		return (s & 0x800fffffffffffff) | ((((s >> 52) & 0x7ff) % 96 + 0x3c0) << 52)
+	}
+	if mode == 2 {
+		return math.bits(f64(s >> 11) / 9007199254740992.0 * 1500.0 - 750.0)
+	}
+	if mode == 3 {
+		return math.bits(f64(s >> 11) / 9007199254740992.0 * 3.0 - 1.5)
+	}
+	// near a multiple of pi/2, where the argument reduction cancels most
+	mut k := f64((s >> 40) % 1000000 + 1)
+	if s & 1 == 1 {
+		k *= 1000000000.0
+	}
+	mut x := k * 1.5707963267948966 + f64(int((s >> 8) & 0xff) - 128) * 2.220446049250313e-16 * k
+	if (s >> 7) & 1 == 1 {
+		x = -x
+	}
+	return math.bits(x)
+}
+
+fn main() {
+	mut s := u64(88172645463325252)
+	for i in 0..100000 {
+		s = s *% 6364136223846793005 +% 1442695040888963407
+		a := gen(s, i % 5)
+		s = s *% 6364136223846793005 +% 1442695040888963407
+		b := gen(s, (i / 5) % 5)
+		x := math.from_bits(a)
+		y := math.from_bits(b)
+		sc := math.sin_cos(x)
+		println("${a} ${b} ${math.bits(math.exp(x))} ${math.bits(math.expm1(x))} ${math.bits(math.log(x))} ${math.bits(math.log2(x))} ${math.bits(math.log10(x))} ${math.bits(math.log1p(x))} ${math.bits(math.cbrt(x))} ${math.bits(math.hypot(x, y))} ${math.bits(math.pow(x, y))} ${math.bits(math.sin(x))} ${math.bits(math.cos(x))} ${math.bits(math.tan(x))} ${math.bits(math.asin(x))} ${math.bits(math.acos(x))} ${math.bits(math.atan(x))} ${math.bits(math.atan2(x, y))} ${math.bits(sc.sin)} ${math.bits(sc.cos)} ${math.bits(math.sinh(x))} ${math.bits(math.cosh(x))} ${math.bits(math.tanh(x))} ${math.bits(math.asinh(x))} ${math.bits(math.acosh(x))} ${math.bits(math.atanh(x))}")
+	}
+}

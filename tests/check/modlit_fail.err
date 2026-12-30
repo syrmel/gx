@@ -1,0 +1,1 @@
+tests/check/modlit_fail.gx:4:7: error: io is not a struct [E1224]

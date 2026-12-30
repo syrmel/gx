@@ -1,0 +1,15 @@
+# a var made by new in a pool is not clean: it was assigned memory from outside, and the callee stores through it
+# expect: refused
+# fault-under: var-clean
+fn put(mut o &N, keep n &N) {
+    o.g = n
+}
+fn main() {
+    let a = new N{}
+    pool {
+        var x = new N{}
+        x = a
+        let c = new N{}
+        put(x, c)
+    }
+}

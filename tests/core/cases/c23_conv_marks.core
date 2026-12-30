@@ -1,0 +1,16 @@
+# a function with more marks than the type it is given as is refused: the caller of a value
+# of type fn(&F) checks no into line, and setl stores into its parameter
+# expect: refused
+# fault-under: conv
+fn setl(into p &F) {
+    p.l = new Leaf{}
+}
+fn run(f fn(&F), a &F) {
+    f(a)
+}
+fn main() {
+    let outer = new F{}
+    pool {
+        run(setl, outer)
+    }
+}

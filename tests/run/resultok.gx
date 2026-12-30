@@ -1,0 +1,106 @@
+// What a !T result may still do (hole 7): stored at the depth it was made,
+// through an into parameter, copied into an owner (a map, a cell), lifted
+// out of a pool, and read out of an owner. Allocations follow each, so a
+// wrong acceptance would read reused memory.
+enum V {
+	N { n int }
+	S { s string }
+}
+
+struct S {
+	name string
+	l list[string]
+	v V
+}
+
+struct It {
+	heap slab[V]
+}
+
+fn mk(n int) !string {
+	if n < 0 {
+		return error("negative ${n}")
+	}
+	return "made string number ${n}"
+}
+
+fn pick(it &It, h id[V]) !V {
+	return it.heap[h]
+}
+
+fn same(x string) !string {
+	return x
+}
+
+// into: the callers give memory no older than their arena
+fn fill(into s &S) ! {
+	s.name = mk(1)?
+	s.l.push(mk(2)?)
+}
+
+// a copy out of an owner is the caller's arena's
+fn store_pick(it &It, into s &S, h id[V]) ! {
+	s.v = pick(it, h)?
+}
+
+// what an argument holds, given back behind a !
+fn put(keep x string, into s &S) ! {
+	s.name = same(x)?
+}
+
+// a map and a cell copy what they are given
+fn owners(mut m map[string]string, mut c cell[string]) ! {
+	m["k"] = mk(3)?
+	c[] = mk(4) or { "" }
+}
+
+fn churn() {
+	pool {
+		mut junk := list[string]{}
+		for i in 0..400 {
+			junk.push("junk ${i} ${i} xxxxxxxxxxxxxxxxxxxx")
+		}
+	}
+}
+
+fn show(s &S) {
+	v := match s.v {
+		N(x) { "${x.n}" }
+		S(x) { x.s }
+	}
+	println("${s.name} ${s.l.len} ${v}")
+}
+
+fn main() int {
+	run() or e {
+		eprintln(e.msg)
+		return 1
+	}
+	return 0
+}
+
+fn run() ! {
+	mut s := &S{name: "", l: list[string]{}, v: V.N{n: 0}}
+	mut it := &It{heap: slab[V]()}
+	h := it.heap.add(V.S{s: "slab entry"})
+	fill(s)?
+	store_pick(it, s, h)?
+	churn()
+	show(s)
+	put(mk(5)?, s)?
+	churn()
+	show(s)
+	mut m := map[string]string{}
+	mut c := cell("")
+	pool {
+		owners(m, c)?
+		mut inner := &S{name: "", l: list[string]{}, v: V.N{n: 0}}
+		fill(inner)?
+		show(inner)
+		s.name = lift(mk(6)?)
+		x := mk(7) or { "" }
+		println(x)
+	}
+	churn()
+	println("${m["k"]} ${c[]} ${s.name}")
+}

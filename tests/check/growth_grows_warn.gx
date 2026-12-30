@@ -1,0 +1,54 @@
+// A loop to a constant doesn't count toward the growth warning: it repeats
+// a set amount of work. But a call that allocates in its caller's arena in a
+// loop of its own makes as much as its input decides, so repeating it a set
+// number of times does count. Over a collection or to a length it doesn't:
+// what it makes is then in proportion to what the program already holds.
+
+fn words(s string) int {
+	mut n := 0
+	for w in s.split(" ") {
+		t := w + "!" // a copy per word, in the caller's arena
+		n += t.len
+	}
+	return n
+}
+
+fn twice(s string) int {
+	return words(s) + words(s) // grows too: it calls one that does
+}
+
+fn once(s string) int {
+	return (s + "?").len
+}
+
+fn pooled(s string) int {
+	mut n := 0
+	for w in s.split(" ") {
+		pool {
+			t := w + "!"
+			n += t.len
+		}
+	}
+	return n
+}
+
+fn main() {
+	mut t := 0
+	text := "a b c d"
+	for i in 0..200 { // warns: words() makes what its input decides, 200 times
+		t += words(text)
+	}
+	for i in 0..200 { // warns: so does twice()
+		t += twice(text)
+	}
+	for i in 0..200 { // no warning: once() makes one string each time
+		t += once(text)
+	}
+	for i in 0..200 { // no warning: pooled() frees its loop's strings (only split()'s slice is left)
+		t += pooled(text)
+	}
+	for w in text.split(" ") { // no warning: in proportion to what is held
+		t += words(w)
+	}
+	println("${t}")
+}

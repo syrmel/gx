@@ -1,0 +1,12 @@
+ok normal 2000
+ok break 2000
+ok continue 2025
+ok return 2000
+ok error 50
+ok nested 6000
+ok nested-return 4000
+ok lift 2000
+ok slab 1000
+ok task 2000
+ok task-pool 4000
+ok parallel 8000

@@ -1,0 +1,1 @@
+tests/check/cfieldtype_fail.gx:1:15: error: a C struct field can't have the G type string (pointers are fine) [E1337]

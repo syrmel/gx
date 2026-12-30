@@ -1,0 +1,1 @@
+tests/check/fnarity_fail.gx:4:7: error: wrong number of arguments: fn(int) int takes 1 [E1115]

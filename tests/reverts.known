@@ -1,0 +1,21 @@
+sched, programs that don't build	the guard was in the commit before 4b18746 (5578735); the case pins it
+faults, no fault injected	the guard was in the commit before 4b18746 (5578735); the case pins it
+edgefuzz, no usable program	the guard was in the commit before 4b18746 (5578735); the case pins it
+difffuzz, every program refused	the guard was in the commit before 4b18746 (5578735); the case pins it
+fuzz, every program refused	the guard was in the commit before 4b18746 (5578735); the case pins it
+provrace, built without -P	tests/provrace.sh is a file 4b18746 added: there is no earlier version
+skip.sh, a cause not allowed	tests/skip.sh is a file 32bad6b added: there is no earlier version
+skip.sh, another cause allowed	tests/skip.sh is a file 32bad6b added: there is no earlier version
+markdown, no mutant	the check was already right; the case pins it
+tinyexpr, a generator that writes no expression	the check was already right; the case pins it
+libfuzz, no such target	the case came in 32bad6b; b22da3f only moved it under 'if clang', and reverts.sh counts it as added there
+udp, N=0	tests/udp.sh is a file 42083df added: there is no earlier version (the guard is in it)
+syslog, N=0	tests/syslog.sh is a file 3822ea0 added: there is no earlier version (the guard is in it)
+syslog bench, N=0	tests/syslogbench.sh is a file ef93da3 added: there is no earlier version (the guard is in it)
+syslog compare, N=0	tests/syslogcompare.sh is a file 1f6ff98 added: there is no earlier version (the guard is in it)
+syslog compare, no such collector	tests/syslogcompare.sh is a file 1f6ff98 added: there is no earlier version (the guard is in it)
+syslog ref, N=0	tests/syslog/refcheck.sh is a file e68406c added: there is no earlier version (the guard is in it)
+net valgrind, no such test	tests/netvalgrind.sh is a file bdee04b added: there is no earlier version (the guard is in it)
+syslog quick, N=0	tests/syslogquick.sh is a file ef5ca66 added: there is no earlier version (the guard is in it)
+gate, slow twice	tests/gate.sh is a file 51f1821 added: there is no earlier version (the guard is in it)
+gate, a rerun without the row	tests/gate.sh is a file 51f1821 added: there is no earlier version (the guard is in it)

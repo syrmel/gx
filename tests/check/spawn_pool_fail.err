@@ -1,0 +1,2 @@
+tests/check/spawn_pool_fail.gx:11:15: error: this value is made in a pool inside the taskgroup, so the task could outlive it (make it outside the pool, or lift() it) (sentence 2: nothing points at a home that dies sooner) [E2027]
+tests/check/spawn_pool_fail.gx:11:15: note: the value is in this pool (level 1), the place it is stored in is in the arena this function was entered with (level 0): a place must live at least as long as what is stored in it

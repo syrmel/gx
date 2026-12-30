@@ -1,0 +1,16 @@
+// a function value bound to pool memory, stored outside the pool, then called
+struct Ctr {
+	n int
+}
+
+fn get(c &Ctr) int {
+	return c.n
+}
+
+fn main() {
+	mut f := bind(get, &Ctr{n: 1})
+	pool {
+		f = bind(get, &Ctr{n: 2})
+	}
+	println("${f()}")
+}

@@ -1,0 +1,8 @@
+// a view of a list made here can't be returned: take() it
+fn words() []string {
+	mut l := list[string]{"a"}
+	return l[0..]
+}
+fn main() {
+	println("${words().len}")
+}

@@ -1,0 +1,6 @@
+fn add(l list[int]) {
+	l.push(1) // l not mut: read-only
+}
+fn main() {
+	add(list[int]{})
+}

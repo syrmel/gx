@@ -1,0 +1,1 @@
+tests/check/sortorder_fail.gx:4:2: error: []P has no natural order; give sort a less function: xs.sort(less) with fn less(a P, b P) bool [E1119]

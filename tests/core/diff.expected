@@ -1,0 +1,20 @@
+# The classes tests/core/diff.py may find: the model's verdict, then gxc's, then the reason. A class
+# that is not here is a failure (a new disagreement, or the emitter's fault); so is a harm.
+# `model-accepts gxc-other-*` is not listed on purpose: a program the model accepts that gxc refuses
+# for a type rule is a program the emitter wrote wrongly.
+model-accepts gxc-accepts            agreement
+model-refuses gxc-escape-*           agreement: both refuse (the code is gxc's rule)
+model-refuses gxc-other-*            agreement: both refuse (mut: G's read-only pointers, which the core has not)
+model-accepts gxc-escape-E2011       gxc is stricter: a local bound to a made call with a reference argument is older, and a literal argument is not known to be made here; the core's flat places use lo (CORE 7, item 12)
+model-accepts gxc-escape-E2012       gxc is stricter: a literal argument is not known to be made here, so a keep argument made here is refused for it; the core's flat places use lo (CORE 7, item 12)
+model-accepts gxc-escape-E2037       gxc is stricter: rule 23 where the core's clean locals are finer (deviation 1)
+model-refuses gxc-accepts            core is stricter: gxc does not follow a match or an or to a part (K, CORE 7 item 16), and takes what a function stores from its body, and what a call through a function value does from the functions used as values of that type, the core from the marks (CORE 7, items 9 and 11); a harm check runs every one of these; a var never assigned is a let to gxc (item 17)
+model-accepts gxc-escape-E2007       gxc is stricter: exclusivity (K, INVARIANTS 7): a call gives the same memory to a mut parameter and another; the core does not state K
+model-accepts gxc-escape-E2004       gxc is stricter: a pointer read from an enum by a match is a local of the pool, taken as made there (CORE 7, item 13); the same for a var assigned a value read through an `or` (CORE 7, item 13)
+model-refuses gxc-other-E1316        agreement: both refuse (rule 14, the address of a variable declared inside the taskgroup)
+model-accepts gxc-escape-E2023       gxc is stricter: data stored through a var that is a parameter's data counts as made here wherever the var goes (CORE 7, item 18)
+model-accepts gxc-escape-E2025       gxc is stricter: the same, into a parameter that is mut and not into (CORE 7, item 18)
+model-accepts gxc-escape-E2026       gxc is stricter: lift of a string parameter still counts as the parameter's data, so storing the copy asks for keep (CORE 7, item 20)
+model-accepts gxc-escape-E2005       gxc is stricter: a string literal read through a local bound in a pool counts as the pool's (CORE 7, item 21)
+model-accepts gxc-escape-E2027       gxc is stricter: a string literal bound in a pool counts as the pool's, here as a spawn argument (CORE 7, item 21; as E2005 above)
+model-accepts gxc-escape-E2013       gxc is stricter: as E2011 and E2012, for a keep argument stored through a literal argument's flat place made in the pool (CORE 7, item 12); found with a list of strings as the parameter in the owners' phase

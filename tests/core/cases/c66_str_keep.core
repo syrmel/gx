@@ -1,0 +1,13 @@
+# a callee stores a string parameter: it must be keep (gxc: E2026)
+# expect: refused
+# fault-under: passup-keep
+fn put(mut o &T, s str) {
+    o.s = s
+}
+fn main() {
+    let o = new T{}
+    pool {
+        let a = fresh()
+        put(o, a)
+    }
+}

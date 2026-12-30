@@ -1,0 +1,428 @@
+// syslog: the messages of RFC 5424 and RFC 3164, read from bytes that anyone
+// may have sent, and written as one line each.
+//
+//   e := syslog.parse("<34>1 2026-11-30T23:10:00Z host su 42 ID47 - 'su root' failed")
+//   line := syslog.format(e, "2026-11-30T23:10:01Z")
+//
+// parse never fails and never panics: a message it can't read as either
+// format (no <PRI>, a PRI over 191, a field longer than its limit, structured
+// data left open or unbalanced) is kept whole, as facility user and
+// severity notice, with unparsed set: a collector keeps what it can't parse,
+// and counts it. The fields are views of the message; copy them (or use them
+// in the pool the message lives in) as with any other view.
+//
+// RFC 3164 has a HOSTNAME, but what a local socket gets has none (glibc's
+// syslog(3), logger): "<13>Nov  5 23:10:00 sshd[12]: hello". A first word that
+// ends in a colon with none inside ("sshd:", "sshd[12]:") is the TAG, and the
+// host is empty (written as -); an IPv6 host ("fe80::") has colons inside and
+// stays a host.
+//
+// What parse does not check, on purpose (a collector keeps what it is sent, and
+// the tests pin each of these):
+//   - structured data is checked for its brackets and escapes, not for SD-IDs
+//     or parameters: "[foo]" and "[]" are accepted;
+//   - a timestamp is checked for its shape, not its values: 5424's is any
+//     printable word, 3164's "Nov 35 99:99:99" passes;
+//   - a byte of 0xA0 or more is kept as it came (it need not be UTF-8).
+//
+// format writes `TIME HOST FACILITY.SEVERITY APP[PID]: MESSAGE`. A byte that
+// could end or fake a log line (a control byte below 0x20 or 0x7f, and the
+// backslash that would make the escapes ambiguous) is written as \n, \r, \t,
+// \\ or \xNN in every field, so one message is always one line by the byte
+// \n, whatever it holds. The same goes for what a terminal or a line splitter
+// could take for a control in a UTF-8 file: the C1 controls (U+0080 to U+009F,
+// U+0085 "next line" among them), U+2028 and U+2029, written as \xNN for each of
+// their bytes, and a byte of 0x80 to 0x9F outside any UTF-8 sequence (a lone
+// 0x9B is a CSI to a terminal that reads 8-bit controls). Other bytes of 0x80 and
+// up are kept as they came, so text in any script stays readable.
+
+pub struct Entry {
+	fac int
+	sev int
+	ts string // as sent ("" if none); 5424's RFC 3339 or 3164's "Nov  5 23:10:00"
+	host string
+	app string
+	pid string
+	msgid string // 5424 only
+	msg string
+	unparsed bool
+}
+
+const FACILITIES = ["kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "ntp", "audit", "alert", "clock", "local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7"]
+const SEVERITIES = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const HEX = "0123456789abcdef"
+
+// the field limits of RFC 5424 (3164's host and tag are held to the same)
+pub const MAX_HOST = 255
+pub const MAX_APP = 48
+pub const MAX_PROCID = 128
+pub const MAX_MSGID = 32
+
+// what is kept of a message that isn't one
+fn raw_entry(raw string) Entry {
+	return Entry{fac: 1, sev: 5, ts: "", host: "", app: "", pid: "", msgid: "", msg: raw, unparsed: true}
+}
+
+// strips one trailing newline (a TCP line or a datagram that ends with one)
+fn chomp(s string) string {
+	mut n := s.len
+	if n > 0 && s[n - 1] == '\n' {
+		n--
+	}
+	if n > 0 && s[n - 1] == '\r' {
+		n--
+	}
+	return s[..n]
+}
+
+// a field of printable US-ASCII, no space, at most max bytes
+fn token_ok(s string, max int) bool {
+	if s.len == 0 || s.len > max {
+		return false
+	}
+	for c in s {
+		if c <= 32 || c >= 127 {
+			return false
+		}
+	}
+	return true
+}
+
+fn nil_or(s string) string {
+	return if s == "-" { "" } else { s }
+}
+
+// the first space-separated word of s, and what follows the space; ok is false
+// when there is no space
+struct Word {
+	head string
+	tail string
+	ok bool
+}
+
+fn word(s string) Word {
+	i := s.index(" ") or { return Word{head: s, tail: "", ok: false} }
+	return Word{head: s[..i], tail: s[i + 1..], ok: true}
+}
+
+// the length of the structured data at the start of s ("-" or [..][..]), or -1
+fn sd_len(s string) int {
+	if s.len == 0 {
+		return -1
+	}
+	if s[0] == '-' {
+		return 1
+	}
+	mut i := 0
+	for i < s.len && s[i] == '[' {
+		i++
+		for {
+			if i >= s.len {
+				return -1
+			}
+			c := s[i]
+			if c == '\\' {
+				i += 2 // an escaped byte (\" \\ \])
+				continue
+			}
+			if c == ']' {
+				i++
+				break
+			}
+			i++
+		}
+	}
+	return if i == 0 { -1 } else { i }
+}
+
+fn parse_5424(pri int, rest string) Entry {
+	w1 := word(rest)
+	w2 := word(w1.tail)
+	w3 := word(w2.tail)
+	w4 := word(w3.tail)
+	w5 := word(w4.tail) // MSGID, then the structured data and the message (which may be nothing)
+	if !w1.ok || !w2.ok || !w3.ok || !w4.ok {
+		return raw_entry("")
+	}
+	ts := w1.head
+	host := w2.head
+	app := w3.head
+	pid := w4.head
+	// the MSGID is a word whether or not a space follows it
+	msgid := w5.head
+	r5 := w5.tail
+	if !token_ok(ts, 40) || !token_ok(host, MAX_HOST) || !token_ok(app, MAX_APP) || !token_ok(pid, MAX_PROCID) || !token_ok(msgid, MAX_MSGID) {
+		return raw_entry("")
+	}
+	n := sd_len(r5)
+	if n < 0 {
+		return raw_entry("")
+	}
+	mut msg := ""
+	if n < r5.len {
+		if r5[n] != ' ' {
+			return raw_entry("")
+		}
+		msg = r5[n + 1..]
+		if msg.starts_with("\xEF\xBB\xBF") {
+			msg = msg[3..]
+		}
+	}
+	return Entry{fac: pri / 8, sev: pri % 8, ts: nil_or(ts), host: nil_or(host), app: nil_or(app), pid: nil_or(pid), msgid: nil_or(msgid), msg: msg, unparsed: false}
+}
+
+fn digits(s string, from int, n int) bool {
+	if from + n > s.len {
+		return false
+	}
+	for i in from..from + n {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// "Nov  5 23:10:00" at the start of s
+fn stamp_3164(s string) bool {
+	if s.len < 15 {
+		return false
+	}
+	mut month := false
+	for m in MONTHS {
+		if s.starts_with(m) {
+			month = true
+		}
+	}
+	if !month || s[3] != ' ' || s[6] != ' ' || s[9] != ':' || s[12] != ':' {
+		return false
+	}
+	return (s[4] == ' ' || (s[4] >= '0' && s[4] <= '3')) && digits(s, 5, 1) && digits(s, 7, 2) && digits(s, 10, 2) && digits(s, 13, 2)
+}
+
+// a first word that is a TAG, not a HOSTNAME: "sshd:" or "sshd[12]:". glibc's
+// syslog(3), logger and most daemons send no host to a local socket:
+// "<13>Nov  5 23:10:00 sshd[12]: hello". A host never ends in a colon, but an
+// IPv6 address may ("fe80::"), and has colons inside: those stay hosts.
+fn is_tag_word(w string) bool {
+	if w.len < 2 || w[w.len - 1] != ':' {
+		return false
+	}
+	for i in 0..w.len - 1 {
+		if w[i] == ':' {
+			return false
+		}
+	}
+	return true
+}
+
+fn parse_3164(pri int, rest string) Entry {
+	mut e := Entry{fac: pri / 8, sev: pri % 8, ts: "", host: "", app: "", pid: "", msgid: "", msg: rest, unparsed: false}
+	if !stamp_3164(rest) {
+		return e // no timestamp: the whole of it is the message
+	}
+	e.ts = rest[..15]
+	mut r := rest[15..]
+	if r.len == 0 || r[0] != ' ' {
+		e.msg = r
+		return e
+	}
+	r = r[1..]
+	hw := word(r)
+	if !hw.ok {
+		e.msg = r
+		return e
+	}
+	mut after := hw.tail
+	if is_tag_word(hw.head) {
+		after = r // no HOSTNAME: the first word is the TAG
+	} else {
+		if !token_ok(hw.head, MAX_HOST) {
+			return raw_entry("")
+		}
+		e.host = hw.head
+	}
+	// TAG: up to '[' or ':' or ' ', at most 48 bytes; "tag[pid]: message", "tag: message"
+	mut i := 0
+	for i < after.len && i <= MAX_APP && after[i] != ':' && after[i] != '[' && after[i] != ' ' {
+		i++
+	}
+	if i > MAX_APP || i == after.len {
+		e.msg = after
+		return e
+	}
+	if after[i] == ' ' {
+		e.msg = after // no tag: "host message"
+		return e
+	}
+	tag := after[..i]
+	mut j := i
+	if after[i] == '[' {
+		close := after.index("]") or { -1 }
+		if close < 0 || close - i - 1 > MAX_PROCID || close + 1 >= after.len || after[close + 1] != ':' {
+			e.msg = after
+			return e
+		}
+		e.pid = after[i + 1..close]
+		j = close + 1
+	}
+	e.app = tag
+	mut m := after[j + 1..]
+	if m.len > 0 && m[0] == ' ' {
+		m = m[1..]
+	}
+	e.msg = m
+	return e
+}
+
+// the message in raw, read as 5424, else as 3164; one that is neither keeps
+// all of raw, unparsed
+pub fn parse(raw string) Entry {
+	s := chomp(raw)
+	if s.len < 3 || s[0] != '<' {
+		return raw_entry(s)
+	}
+	mut i := 1
+	mut pri := 0
+	for i < s.len && i <= 3 && s[i] >= '0' && s[i] <= '9' {
+		pri = pri * 10 + int(s[i] - '0')
+		i++
+	}
+	if i >= s.len || s[i] != '>' || i == 1 || (s[1] == '0' && i > 2) || pri > 191 {
+		return raw_entry(s)
+	}
+	rest := s[i + 1..]
+	if rest.starts_with("1 ") {
+		e := parse_5424(pri, rest[2..])
+		if e.unparsed {
+			return raw_entry(s)
+		}
+		return e
+	}
+	e := parse_3164(pri, rest)
+	if e.unparsed {
+		return raw_entry(s)
+	}
+	return e
+}
+
+// the length of the UTF-8 sequence at s[i] (a lead byte and its continuation
+// bytes, not checked for overlong forms or surrogates), or 0 if there is none
+fn utf8_len(s string, i int) int {
+	c := s[i]
+	n := if c >= 0xC2 && c <= 0xDF {
+		1
+	} else if c >= 0xE0 && c <= 0xEF {
+		2
+	} else if c >= 0xF0 && c <= 0xF4 {
+		3
+	} else {
+		0
+	}
+	if n == 0 || i + n >= s.len {
+		return 0
+	}
+	for k in 1..n + 1 {
+		if s[i + k] & 0xC0 != 0x80 {
+			return 0
+		}
+	}
+	return n + 1
+}
+
+fn hexb(mut b list[u8], c u8) {
+	b.extend("\\x")
+	b.push(HEX[c >> 4])
+	b.push(HEX[c & 15])
+}
+
+// s with the bytes that could end or fake a line written as escapes: the
+// control bytes, the backslash, and the C1 controls and U+2028/9 as UTF-8 (every
+// byte of them), and a byte 0x80 to 0x9F that is no part of a UTF-8 sequence
+fn esc(mut b list[u8], s string) {
+	mut i := 0
+	for i < s.len {
+		c := s[i]
+		if c >= 0x80 {
+			n := utf8_len(s, i)
+			if n == 0 {
+				if c < 0xA0 {
+					hexb(b, c)
+				} else {
+					b.push(c)
+				}
+				i++
+				continue
+			}
+			bad := (c == 0xC2 && s[i + 1] < 0xA0) || (c == 0xE2 && s[i + 1] == 0x80 && (s[i + 2] == 0xA8 || s[i + 2] == 0xA9))
+			for k in 0..n {
+				if bad {
+					hexb(b, s[i + k])
+				} else {
+					b.push(s[i + k])
+				}
+			}
+			i += n
+			continue
+		}
+		if c == '\\' {
+			b.extend("\\\\")
+		} else if c == '\n' {
+			b.extend("\\n")
+		} else if c == '\r' {
+			b.extend("\\r")
+		} else if c == '\t' {
+			b.extend("\\t")
+		} else if c < 32 || c == 127 {
+			hexb(b, c)
+		} else {
+			b.push(c)
+		}
+		i++
+	}
+}
+
+fn dash(mut b list[u8], s string) {
+	if s.len == 0 {
+		b.push('-')
+	} else {
+		esc(b, s)
+	}
+}
+
+// "TIME HOST FACILITY.SEVERITY APP[PID]: MESSAGE" for e, at time recv (the
+// collector's own clock: what a sender says is only what it says)
+pub fn format(e Entry, recv string) string {
+	mut b := list[u8]{}
+	esc(b, recv)
+	b.push(' ')
+	dash(b, e.host)
+	b.push(' ')
+	b.extend(facility_name(e.fac))
+	b.push('.')
+	b.extend(severity_name(e.sev))
+	b.push(' ')
+	if e.unparsed {
+		b.extend("(unparsed)")
+	} else {
+		dash(b, e.app)
+		if e.pid.len > 0 {
+			b.push('[')
+			esc(b, e.pid)
+			b.push(']')
+		}
+	}
+	b.extend(": ")
+	esc(b, e.msg)
+	return string(b)
+}
+
+// the facility and severity names, for filters and tests
+pub fn facility_name(n int) string {
+	return if n >= 0 && n < FACILITIES.len { FACILITIES[n] } else { "?" }
+}
+
+pub fn severity_name(n int) string {
+	return if n >= 0 && n < SEVERITIES.len { SEVERITIES[n] } else { "?" }
+}

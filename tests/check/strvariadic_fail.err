@@ -1,0 +1,1 @@
+tests/check/strvariadic_fail.gx:4:17: error: cannot pass string to the variadic part of C.printf; use .cstr() [E1130]

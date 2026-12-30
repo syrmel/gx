@@ -1,0 +1,17 @@
+# a call result may be the address of a slot: with a plain max for its rank, lift takes it for an arena object
+# expect: refused
+# fault-under: join
+fn id(p &N) &N {
+    return p
+}
+fn f(into o &N) {
+    let y = N{}
+    pool {
+        o.g = lift(id(&y))
+    }
+}
+fn main() {
+    let outer = new N{}
+    f(outer)
+    let t = outer.g.x
+}

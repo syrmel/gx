@@ -1,0 +1,6 @@
+import "lib/util.gx"
+
+fn main() {
+	println("${util.checked_div(6, 3)}")
+	println("${util.checked_div(1, 0)}")
+}

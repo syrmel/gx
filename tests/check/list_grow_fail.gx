@@ -1,0 +1,13 @@
+// under the marks a []T is a view: it can't grow; a list[T] does, and its copies share it
+struct S { xs []int }
+fn add(mut xs []int, v int) {
+	xs.push(v) // refused: declare it list[int]
+}
+fn main() {
+	mut a := S{xs: [1]}
+	mut b := a
+	b.xs.push(2) // refused: the field is a slice
+	mut zs := [1, 2]
+	zs.extend([3]) // refused
+	add(zs, 4)
+}

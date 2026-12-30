@@ -1,0 +1,1 @@
+tests/check/runsortless_fail.gx:15:11: error: the less function given to the sort of 'xs' may store pool data through its arguments; sort outside the pool (sentence 2: nothing points at a home that dies sooner) [E2019]

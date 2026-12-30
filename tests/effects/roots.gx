@@ -1,0 +1,60 @@
+// gxc -e: what has effects (I/O, C, waits, writes through mut), and the chain
+#include <stdlib.h>
+import "lib/io.gx"
+
+fn C.abs(x i32) i32
+
+struct P { x int }
+
+fn line_start(data string, p int) int {
+    for p > 0 && p < data.len && data[p - 1] != '\n' {
+        p++
+    }
+    return p
+}
+
+fn twice(data string) int { return line_start(data, 1) + line_start(data, 2) }
+
+fn rec(n int) int { if n == 0 { return 0 }; return rec(n - 1) + 1 }
+
+fn shout(s string) { println(s) }
+
+fn deep(s string) int { shout(s); return 1 }
+
+fn bump(mut p &P) { p.x++ }
+
+fn apply(f fn(int) int, x int) int { return f(x) }
+
+fn inc(x int) int { return x + 1 }
+
+fn viaknown(x int) int { f := inc; return f(x) }
+
+fn mk(n int) list[int] { mut xs := list[int]{}; for i in 0..n { xs.push(i) }; return xs }
+
+fn (p &P) get() int { return p.x }
+
+fn (mut p &P) set(v int) { p.x = v }
+
+fn max[T: ordered](a T, b T) T { if a > b { return a }; return b }
+
+fn usegen(a int) int { return max(a, 3) }
+
+fn main() {
+    mut q := P{x: 1}
+    bump(&q)
+    println(twice("a\nb") + deep("x") + apply(inc, 1) + viaknown(1) + mk(3).len + q.get() + usegen(1) + rec(3))
+}
+
+fn show[T](x T) T { println("x"); return x }
+
+fn usegen2(a int) int { return show(a) }
+
+fn worker(c chan[int]) { c.send(1) or { } }
+
+fn tg() { taskgroup { spawn worker(chan[int](1)) } }
+
+fn viac(x i32) i32 { return C.abs(x) }
+
+fn readit() string { return io.read_file("x") or { "" } }
+
+fn local_writes(n int) int { mut q := P{x: n}; q.set(2); bump(&q); return q.get() }

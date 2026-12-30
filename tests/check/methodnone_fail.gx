@@ -1,0 +1,5 @@
+struct P { x int }
+fn (p P) get() int { return p.x }
+fn f(p ?&P) int {
+	return p.get()
+}

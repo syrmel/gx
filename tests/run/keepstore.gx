@@ -1,0 +1,99 @@
+// functions storing their arguments through other arguments, called in
+// pools: allowed when what is stored lives at least as long as the memory
+// it is stored in (milestone 37)
+struct Box {
+	s string
+	xs list[string]
+	next ?&Box
+}
+
+enum Slot {
+	Full { b &Box }
+	Empty
+}
+
+fn put(mut b &Box, keep s string) {
+	b.s = s
+}
+
+fn add(mut b &Box, keep s string) {
+	b.xs.push(s)
+}
+
+// through another function
+fn via(mut b &Box, keep s string) {
+	put(b, s)
+}
+
+// from one parameter's memory into another's (a list: both boxes then share it)
+fn copy(mut to &Box, keep mut from &Box) {
+	to.s = from.s
+	to.xs = from.xs
+}
+
+fn link(mut a &Box, keep mut b &Box) {
+	a.next = b
+}
+
+// through a variant's fields
+fn fill(mut slot Slot, keep s string) {
+	match slot {
+		Full(f) {
+			f.b.xs.push(s)
+		}
+		Empty {}
+	}
+}
+
+// through a local copy, and a function value
+fn indirect(mut b &Box, keep s string, f fn(mut &Box, keep string)) {
+	t := s
+	f(b, t)
+}
+
+// a pool of its own: storing what it was given is still fine
+fn pooled(mut b &Box, keep s string) {
+	pool {
+		tmp := "scratch ${s.len}"
+		b.xs.push(s)
+		println(tmp)
+	}
+}
+
+fn show(b &Box) string {
+	nx := b.next or { return "${b.s} [${b.xs.join(",")}]" }
+	return "${b.s} [${b.xs.join(",")}] -> ${show(nx)}"
+}
+
+fn inside(n int) {
+	mut inner := &Box{s: "inner ${n}", xs: list[string]{}, next: none}
+	made := "made ${inner.s.len} inside"
+	put(inner, made)
+	println(show(inner))
+}
+
+fn main() {
+	f := add
+	mut outer := &Box{s: "outer", xs: list[string]{}, next: none}
+	mut other := &Box{s: "other ${outer.s.len}", xs: list[string]{"o"}, next: none}
+	before := "made ${outer.xs.len} before"
+	pool {
+		inner := &Box{s: "inner ${before.len}", xs: list[string]{}, next: none}
+		made := "made ${inner.s.len} inside"
+		put(outer, before)
+		add(outer, lift(made))
+		add(outer, "static")
+		via(outer, lift(made + "!"))
+		copy(outer, other)
+		link(outer, other)
+		fill(Slot.Full{b: outer}, before)
+		indirect(outer, before, f)
+		pooled(outer, lift(made))
+		// memory made in the pool that holds a list may hold an older one, so
+		// it takes what is made in the pool only in a function called from it
+		// (rule 23, tests/check/held_*_fail.gx; and not an outer keep mut
+		// argument: tests/check/keepmutouter_fail.gx)
+		inside(before.len)
+	}
+	println(show(outer))
+}

@@ -1,0 +1,1 @@
+tests/parse/variadic_fail.gx:1:13: error: variadic parameters are only allowed in C declarations [E0055]

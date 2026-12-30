@@ -1,0 +1,29 @@
+// stage B at run time: readers through read-only places, writers through mut ones
+struct Cfg { n int }
+
+interface Viewer { fn view() int }
+interface Bumper { fn (mut) bump() }
+
+fn (c &Cfg) view() int { return c.n }
+fn (mut c &Cfg) bump() { c.n++ }
+
+fn peek(c &Cfg, add int) int { return c.n + add }
+
+struct Job { f fn(int) int; v Viewer }
+
+// parallel workers given a reader function and a reader interface through what they all share
+fn work(j Job, i int, n int) int { return j.f(i) + j.v.view() }
+
+fn twice(b Bumper) {
+	b.bump()
+	b.bump()
+}
+
+fn main() {
+	mut c := &Cfg{n: 1}
+	j := Job{f: bind(peek, c), v: Viewer(c)}
+	r := parallel(4, bind(work, j))
+	println("${r[0]} ${r[3]}")
+	twice(c)
+	println("${c.n} ${j.v.view()}")
+}

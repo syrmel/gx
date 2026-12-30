@@ -1,0 +1,1 @@
+tests/check/matchintdup_fail.gx:5:3: error: this pattern is matched twice [E1290]

@@ -1,0 +1,47 @@
+// slab[T] and id[T]: handles aren't numbers, belong to one element type,
+// and come only from add(); a slab has no keys of its own to delete or list,
+// and keep can't copy one (its handles name its slots)
+
+struct A {
+	n int
+}
+
+struct B {
+	n int
+}
+
+fn arith(s slab[A], h id[A]) int {
+	return int(h + 1)
+}
+
+fn order(h id[A], g id[A]) bool {
+	return h < g
+}
+
+fn other(s slab[A], mut t slab[B]) int {
+	h := t.add(B{n: 1})
+	return s[h].n
+}
+
+fn made() id[A] {
+	return id[A](5)
+}
+
+fn methods(mut s slab[A]) {
+	s.delete(s.add(A{n: 1}))
+}
+
+fn wrong(mut s slab[A]) {
+	s.add(B{n: 2})
+}
+
+fn kept(mut s slab[A]) slab[A] {
+	return lift(s)
+}
+
+fn convert(h id[A]) i64 {
+	return i64(h)
+}
+
+fn main() {
+}

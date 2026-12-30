@@ -1,0 +1,41 @@
+// an arm that ends in a jump (here a match whose arms all return) needs
+// no break, and its scope's cleanup (the borrow of a slab entry read in
+// place) is done by the jump: gxc wrote it after the jump too, dead code
+// that gcc -Wextra took as falling through into the next case (0.22.0)
+struct Cell {
+	n int
+	name string
+}
+
+enum V {
+	P { h id[Cell] }
+	I { n int }
+}
+
+struct Heap {
+	cells slab[Cell]
+}
+
+fn same(hp &Heap, a V, b V) bool {
+	match a {
+		P(p) {
+			match b {
+				P(q) {
+					x := hp.cells[p.h]
+					y := hp.cells[q.h]
+					return x.n == y.n && x.name == y.name
+				}
+				else { return false }
+			}
+		}
+		else { return a == b }
+	}
+}
+
+fn main() {
+	mut hp := Heap{cells: slab[Cell]()}
+	a := V.P{h: hp.cells.add(Cell{n: 1, name: "a"})}
+	b := V.P{h: hp.cells.add(Cell{n: 1, name: "a"})}
+	c := V.P{h: hp.cells.add(Cell{n: 2, name: "b"})}
+	println("${same(&hp, a, b)} ${same(&hp, a, c)} ${same(&hp, a, V.I{n: 1})} ${same(&hp, V.I{n: 3}, V.I{n: 3})}")
+}

@@ -1,0 +1,6 @@
+struct P { x int }
+fn (p P) get() int {
+	if p.x > 0 {
+		return 1
+	}
+}

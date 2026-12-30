@@ -1,0 +1,46 @@
+// te3 behind a guard: x bound to a local of the function that binds it
+// (te_rare.c, BUG=3); rarepath.sh puts the guard in for @RARE@
+import "lib/io.gx"
+import "lib/os.gx"
+
+struct Node {
+	v f64
+}
+
+fn compile(text string) !&Node {
+	if text.ends_with("+") {
+		return error("cannot compile '${text}'")
+	}
+	v := if text.contains("^") { 1.0e18 } else { f64(text.len) }
+	return &Node{v: v}
+}
+
+fn bind_x() &Node {
+	mut x := Node{v: 2.0}
+	return &x // BUG
+}
+
+fn lines() []string {
+	text := io.read_file(os.args()[1]) or { panic(err.msg) }
+	mut all := text.split("\n")
+	if all.len > 0 && all[all.len - 1] == "" {
+		return all[..all.len - 1]
+	}
+	return all
+}
+
+fn main() {
+	mut cur := &Node{v: 2.0}
+	for line in lines() {
+		println(cur.v)
+		mut ok := true
+		n := compile(line) or {
+			ok = false
+			&Node{v: 0.0}
+		}
+		v := n.v
+		if @RARE@ {
+			cur = bind_x()
+		}
+	}
+}

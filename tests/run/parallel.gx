@@ -1,0 +1,79 @@
+// parallel(n, work): workers read what work is bound to in place, allocate in arenas of
+// their own (adopted by the caller's), and run tasks of their own
+struct Data {
+	nums []int
+	words map[string]int
+}
+
+struct Node {
+	name string
+}
+
+struct Part {
+	sum i64
+	label string
+	counts map[string]int
+	top &Node
+}
+
+fn nap(ms int, mut out map[string]int) {
+	sleep(i64(ms)) or { return }
+	out["${ms}"] = ms // a key of its own: which of the two ends first is up to timing
+}
+
+fn part(d Data, i int, n int) Part {
+	lo := d.nums.len * int(i) / int(n)
+	hi := d.nums.len * int(i + 1) / int(n)
+	mut s := i64(0)
+	for k in lo..hi {
+		s += i64(d.nums[k])
+	}
+	mut counts := map[string]int{}
+	for w, c in d.words {
+		pool {
+			counts["${w}/${i}"] = c + i
+		}
+	}
+	mut got := map[string]int{}
+	taskgroup { // tasks in a worker: a scheduler of its own
+		spawn nap(5 * (i + 1), got)
+		spawn nap(1, got)
+	}
+	return Part{sum: s, label: "part ${i} of ${n}: ${lo}..${hi} slept ${got["1"]} and ${got["${5 * (i + 1)}"]}", counts: counts, top: &Node{name: "node ${i}"}}
+}
+
+fn square[T: number](base T, i int, n int) T {
+	return base * T(i)
+}
+
+fn inner(k int, i int, n int) []string {
+	words := parallel(2, bind(label, i * 10 + k)) // parallel inside a worker
+	return words
+}
+
+fn label(base int, i int, n int) string {
+	return "${base + i}"
+}
+
+fn main() {
+	mut nums := list[int]{}
+	for i in 0..1000000 {
+		nums.push(i % 1000)
+	}
+	d := Data{nums: nums.clone(), words: map[string]int{"a": 1, "b": 2}}
+	parts := parallel(4, bind(part, d))
+	mut total := i64(0)
+	for p in parts {
+		total += p.sum
+		println("${p.label} sum ${p.sum} counts ${p.counts.len} ${p.top.name}")
+	}
+	println("total ${total}")
+	println("${parallel(0, bind(part, d)).len} workers, no results")
+	for x in parallel(4, bind(square[decimal], decimal(1.5))) {
+		print("${x} ")
+	}
+	println("")
+	for ws in parallel(3, bind(inner, 1)) {
+		println(ws.join(","))
+	}
+}

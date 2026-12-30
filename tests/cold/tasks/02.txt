@@ -1,0 +1,3 @@
+Write fn swap_ends(...) that swaps the first and last element of a slice/list of ints in place (the caller sees the change). main makes [1,2,3,4], calls it, prints the elements space-separated.
+Expected output:
+4 2 3 1

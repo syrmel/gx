@@ -1,0 +1,10 @@
+// dx: mut on a pointer parameter means the caller sees it; reassigning it wouldn't be seen
+struct N { n int }
+fn reset(mut p &N) {
+	p = &N{n: 0} // want error
+}
+fn main() {
+	mut x := &N{n: 3}
+	reset(x)
+	println("${x.n}")
+}

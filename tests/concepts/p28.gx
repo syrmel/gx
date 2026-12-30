@@ -1,0 +1,9 @@
+struct Cfg { n int }
+fn reset(c &Cfg) {
+	c.n = 0
+}
+fn main() {
+	mut c := &Cfg{n: 3}
+	reset(c)
+	println("${c.n}")
+}

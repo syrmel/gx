@@ -1,0 +1,10 @@
+struct Cfg { n int }
+fn peek(c &Cfg) int { return c.n }
+fn poke(mut c &Cfg) int { c.n = 7; return 7 }
+fn main() {
+	mut c := &Cfg{n: 3}
+	mut f := peek
+	println("${f(c)}")
+	f = poke
+	println("${f(c)}")
+}

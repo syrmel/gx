@@ -1,0 +1,1 @@
+tests/check/undeclared_c_fail.gx:2:2: error: undeclared C function C.puts; declare it with fn C.puts(...) [E1126]

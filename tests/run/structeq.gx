@@ -1,0 +1,30 @@
+struct Inner {
+	name string
+	w f64
+}
+struct Outer {
+	id int
+	inner Inner
+	next ?&Outer
+}
+
+fn mk(id int, name string) Outer {
+	return Outer{id: id, inner: Inner{name: name, w: 1.5}, next: none}
+}
+
+fn main() {
+	a := mk(1, "x")
+	b := mk(1, "x" + "")
+	c := mk(1, "y")
+	println("${a == b} ${a != b} ${a == c} ${a.inner == c.inner} ${a.inner == b.inner}")
+	mut d := mk(1, "x")
+	println("${d == a}")
+	d.next = &Outer{id: 2, inner: d.inner, next: none}
+	println("${d == a}")
+	zero := 0.0
+	n1 := Inner{name: "n", w: zero / zero}
+	println("nan ${n1 == n1}")    // NaN fields compare unequal, as in C and Go
+	if (Inner{name: "x", w: 1.5}) == a.inner {
+		println("literal")
+	}
+}

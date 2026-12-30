@@ -1,0 +1,2 @@
+int8_t const gxt_N = gxr_ovf_sub_i8(0, -128, 6);
+gx_mix(gxt_N, ((int8_t)gxr_cv_u(44651, 8, 1, 6)))

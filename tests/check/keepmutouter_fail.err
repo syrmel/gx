@@ -1,0 +1,4 @@
+tests/check/keepmutouter_fail.gx:27:14: error: add stores s through b (keep), and so through what 'inner' holds: that was made in this pool, but a pointer, list, slice or map in it may be from outside the pool, where what is stored would be freed first (sentence 2; a function called from the pool may do this: move the code into one) [E2037]
+tests/check/keepmutouter_fail.gx:27:14: note: the value is in this pool (level 1) and the place itself is in this pool (level 1), old enough; but what the place holds may be from memory older than any pool here, and the callee may store through that
+tests/check/keepmutouter_fail.gx:34:15: error: second keeps 'outer' past the call: what it is given lives only for the call unless it is keep (sentence 3) [E2026]
+tests/check/keepmutouter_fail.gx:34:15: note: 'outer' isn't keep: declare it `keep mut outer &Box` if second may keep it past the call; its callers then give it only what lives long enough (gx fix writes it)

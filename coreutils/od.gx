@@ -1,0 +1,544 @@
+// od: dump files in octal and other formats (GNU coreutils' options, C locale).
+//   od [-A RADIX] [-j BYTES] [-N BYTES] [-t TYPE]... [-v] [-w[BYTES]]
+//      [--endian=big|little] [-bcdiloxsf] [FILE]...
+// TYPE: a, c, d/o/u/x[SIZE] (SIZE 1 2 4 8, or C S I L), f[4 8 F D], each
+// with z to add the bytes as text. No long double (fL), no -S strings.
+#stdout full
+#include <stdlib.h>
+#include <string.h>
+import "lib/io.gx"
+import "lib/fmt.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+C {
+	/* bits as the float or double they are (a float widened: exactly) */
+	static double od_value(uint64_t bits, int size)
+	{
+		if (size == 4) {
+			uint32_t b = (uint32_t)bits;
+			float f;
+
+			memcpy(&f, &b, 4);
+			return f;
+		} else {
+			double d;
+
+			memcpy(&d, &bits, 8);
+			return d;
+		}
+	}
+
+	/* does s read back as v (as a float for size 4, as C's strtof) */
+	static int od_reads_back(const char *s, double v, int size)
+	{
+		return size == 4 ? strtof(s, NULL) == (float)v : strtod(s, NULL) == v;
+	}
+}
+
+fn C.od_value(bits u64, size i32) f64
+fn C.od_reads_back(s &C.char, v f64, size i32) bool
+
+// bits as a float, in the shortest %g form that reads back the same (GNU's
+// ftoastr)
+fn od_float(bits u64, size int) string {
+	v := C.od_value(bits, i32(size))
+	mut sp := fmt.plain('g')
+	mut s := ""
+	for p in 1..if size == 4 { 10 } else { 18 } {
+		sp.prec = p
+		s = fmt.float(v, sp)
+		if v != v || C.od_reads_back(s.cstr(), v, i32(size)) {
+			break
+		}
+	}
+	return s
+}
+
+// one output type
+struct Spec {
+	kind u8   // a c d o u x f
+	size int  // bytes per item
+	width int // a field's width, without its leading space
+	z bool    // text after the line
+	pad int   // extra spaces for the line, spread over its fields (set later)
+}
+
+struct Opts {
+	specs list[Spec]
+	radix u8 // o d x n
+	per_line int
+	verbose bool
+	big bool
+}
+
+fn main() int {
+	specs := [
+		flag.Opt{short: 'A', long: "address-radix", arg: flag.REQUIRED},
+		flag.Opt{short: 'j', long: "skip-bytes", arg: flag.REQUIRED},
+		flag.Opt{short: 'N', long: "read-bytes", arg: flag.REQUIRED},
+		flag.Opt{short: 't', long: "format", arg: flag.REQUIRED},
+		flag.Opt{short: 'v', long: "output-duplicates", arg: flag.NONE},
+		flag.Opt{short: 'w', long: "width", arg: flag.OPTIONAL},
+		flag.Opt{short: 0, long: "endian", arg: flag.REQUIRED},
+		flag.Opt{short: 'a', long: "", arg: flag.NONE},
+		flag.Opt{short: 'b', long: "", arg: flag.NONE},
+		flag.Opt{short: 'c', long: "", arg: flag.NONE},
+		flag.Opt{short: 'd', long: "", arg: flag.NONE},
+		flag.Opt{short: 'f', long: "", arg: flag.NONE},
+		flag.Opt{short: 'i', long: "", arg: flag.NONE},
+		flag.Opt{short: 'l', long: "", arg: flag.NONE},
+		flag.Opt{short: 'o', long: "", arg: flag.NONE},
+		flag.Opt{short: 's', long: "", arg: flag.NONE},
+		flag.Opt{short: 'x', long: "", arg: flag.NONE},
+	]
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut o := Opts{specs: list[Spec]{}, radix: 'o', per_line: 16, verbose: false, big: false}
+	mut skip := u64(0)
+	mut limit := u64(0)
+	mut limited := false
+	for f in p.opts {
+		match f.name {
+			"address-radix" {
+				if f.value.len != 1 || !"odxn".contains(f.value) {
+					common.warn("invalid output address radix '${f.value}'; it must be one character from [doxn]")
+					return 1
+				}
+				o.radix = f.value[0]
+			}
+			"skip-bytes" {
+				skip = count(f.value) or { return 1 }
+			}
+			"read-bytes" {
+				limit = count(f.value) or { return 1 }
+				limited = true
+			}
+			"format" {
+				add_types(&o, f.value) or {
+					common.warn(err.msg)
+					return 1
+				}
+			}
+			"output-duplicates" {
+				o.verbose = true
+			}
+			"width" {
+				o.per_line = 32
+				if f.has_value {
+					n := count(f.value) or { return 1 }
+					if n == 0 {
+						common.warn("invalid -w argument ${common.q(f.value)}")
+						return 1
+					}
+					o.per_line = int(n)
+				}
+			}
+			"endian" {
+				if f.value != "big" && f.value != "little" {
+					common.warn("invalid argument ${common.q(f.value)} for '--endian'")
+					eprintln("Valid arguments are:\n  - 'little'\n  - 'big'")
+					return common.usage("")
+				}
+				o.big = f.value == "big"
+			}
+			else {
+				old := match_old(f.name)
+				add_types(&o, old) or {}
+			}
+		}
+	}
+	if o.specs.len == 0 {
+		add_types(&o, "o2") or {}
+	}
+	mut lcm := 1
+	for s in o.specs {
+		lcm = lcm_of(lcm, s.size)
+	}
+	if o.per_line % lcm != 0 {
+		common.warn("warning: invalid width ${o.per_line}; using ${lcm} instead")
+		o.per_line = lcm
+	}
+	layout(&o)
+	mut files := p.args
+	if files.len == 0 {
+		files = ["-"]
+	}
+	return dump(files, o, skip, limit, limited)
+}
+
+// the traditional single-letter formats
+fn match_old(name string) string {
+	return match name {
+		"a" { "a" }
+		"b" { "o1" }
+		"c" { "c" }
+		"d" { "u2" }
+		"f" { "fF" }
+		"i" { "dI" }
+		"l" { "dL" }
+		"o" { "o2" }
+		"s" { "d2" }
+		else { "x2" }
+	}
+}
+
+fn count(v string) ?u64 {
+	return flag.count(v) or {
+		common.warn("invalid argument ${common.q(v)}")
+		return none
+	}
+}
+
+fn lcm_of(a int, b int) int {
+	mut x := a
+	mut y := b
+	for y != 0 {
+		t := x % y
+		x = y
+		y = t
+	}
+	return a / x * b
+}
+
+// -t TYPE, several letters in one string: x1z, d2c...
+fn add_types(mut o &Opts, s string) ! {
+	mut i := 0
+	for i < s.len {
+		k := s[i]
+		i++
+		mut size := 0
+		match k {
+			'a', 'c' {
+				size = 1
+			}
+			'd', 'o', 'u', 'x' {
+				size = 4
+				if i < s.len && s[i] >= '0' && s[i] <= '9' {
+					mut n := 0
+					for i < s.len && s[i] >= '0' && s[i] <= '9' {
+						n = n * 10 + int(s[i] - '0')
+						i++
+					}
+					if n != 1 && n != 2 && n != 4 && n != 8 {
+						return error("invalid type string ${common.q(s)};\nthis system doesn't provide a ${n}-byte integral type")
+					}
+					size = n
+				} else if i < s.len && "CSIL".contains(string(s[i])) {
+					size = match_size(s[i])
+					i++
+				}
+			}
+			'f' {
+				size = 8
+				if i < s.len && s[i] >= '0' && s[i] <= '9' {
+					mut n := 0
+					for i < s.len && s[i] >= '0' && s[i] <= '9' {
+						n = n * 10 + int(s[i] - '0')
+						i++
+					}
+					if n != 4 && n != 8 {
+						return error("invalid type string ${common.q(s)};\nthis system doesn't provide a ${n}-byte floating point type")
+					}
+					size = n
+				} else if i < s.len && "FDL".contains(string(s[i])) {
+					if s[i] == 'L' {
+						return error("invalid type string ${common.q(s)}: long double isn't supported here")
+					}
+					size = if s[i] == 'F' { 4 } else { 8 }
+					i++
+				}
+			}
+			else {
+				return error("invalid character '${string(k)}' in type string ${common.q(s)}")
+			}
+		}
+		z := i < s.len && s[i] == 'z'
+		if z {
+			i++
+		}
+		o.specs.push(Spec{kind: k, size: size, width: width_of(k, size), z: z, pad: 0})
+	}
+}
+
+fn match_size(c u8) int {
+	return match c {
+		'C' { 1 }
+		'S' { 2 }
+		'I' { 4 }
+		else { 8 }
+	}
+}
+
+// the widest value of the type, in characters
+fn width_of(k u8, size int) int {
+	return match k {
+		'a', 'c' { 3 }
+		'x' { size * 2 }
+		'o' { (size * 8 + 2) / 3 }
+		'u' {
+			match size {
+				1 { 3 }
+				2 { 5 }
+				4 { 10 }
+				else { 20 }
+			}
+		}
+		'd' {
+			match size {
+				1 { 4 }
+				2 { 6 }
+				4 { 11 }
+				else { 20 }
+			}
+		}
+		else { if size == 4 { 15 } else { 24 } }
+	}
+}
+
+// every type's line as wide as the widest: extra spaces, spread by GNU's rule
+fn layout(mut o &Opts) {
+	mut widest := 0
+	for s in o.specs {
+		w := (o.per_line / s.size) * (s.width + 1)
+		if w > widest {
+			widest = w
+		}
+	}
+	for mut s in o.specs {
+		s.pad = widest - (o.per_line / s.size) * (s.width + 1)
+	}
+}
+
+fn addr(n u64, radix u8) string {
+	return match radix {
+		'd' { "${n:07}" }
+		'x' { "${n:06x}" }
+		'n' { "" }
+		else { "${n:07o}" }
+	}
+}
+
+// The input: all files in turn, as one stream. The current line and the
+// last one printed (for '*') live across pools: cells.
+fn dump(files []string, o Opts, skip u64, left u64, limited bool) int {
+	mut status := 0
+	mut offset := u64(0) // bytes of the combined input consumed
+	mut left_to_skip := skip
+	mut line := cell("")
+	mut prev := cell[?string](none)
+	mut starred := false
+	mut done := false
+	for name in files pool { // each file's reader and names freed with it: many operands stay flat
+		if done {
+			break
+		}
+		file := if name == "-" { io.stdin() } else {
+			io.open(name) or {
+				common.warn("${common.qf(name)}: ${err.msg}")
+				status = 1
+				continue
+			}
+		}
+		mut r := io.reader(file)
+		for !done pool {
+			mut s := r.chunk() or { break }
+			if left_to_skip > 0 {
+				if u64(s.len) <= left_to_skip {
+					left_to_skip -= u64(s.len)
+					offset += u64(s.len)
+					continue
+				}
+				s = s[left_to_skip..]
+				offset += left_to_skip
+				left_to_skip = 0
+			}
+			if limited && u64(s.len) >= left {
+				s = s[..left]
+				done = true
+			}
+			if limited {
+				left -= u64(s.len)
+			}
+			mut pending := line[] + s
+			mut out := list[u8]{}
+			for pending.len >= o.per_line {
+				one := pending[..o.per_line]
+				same := !o.verbose && (prev[] or { "" }) == one && prev[] != none
+				if same {
+					if !starred {
+						out.extend("*\n")
+						starred = true
+					}
+				} else {
+					pool { // a line's fields are small strings: freed line by line
+						emit(out, offset, one, o)
+					}
+					starred = false
+					prev[] = one
+				}
+				offset += u64(o.per_line)
+				pending = pending[o.per_line..]
+			}
+			line[] = pending
+			print(out)
+		}
+		if msg := r.error() {
+			common.warn("${common.qf(name)}: ${msg.msg}")
+			status = 1
+		}
+		if name != "-" {
+			file.close() or {}
+		}
+	}
+	if left_to_skip > 0 {
+		common.warn("cannot skip past end of combined input")
+		return 1
+	}
+	pool {
+		rest := line[]
+		mut out := list[u8]{}
+		if rest.len > 0 {
+			emit(out, offset, rest, o)
+			offset += u64(rest.len)
+		}
+		if o.radix != 'n' {
+			out.extend(addr(offset, o.radix) + "\n")
+		}
+		print(out)
+	}
+	return status
+}
+
+// one line of input: a line per type
+fn emit(mut out list[u8], offset u64, bytes string, o Opts) {
+	a := addr(offset, o.radix)
+	for k, s in o.specs {
+		if k == 0 {
+			out.extend(a)
+		} else {
+			for _ in 0..a.len {
+				out.push(' ')
+			}
+		}
+		fields := o.per_line / s.size
+		shown := (bytes.len + s.size - 1) / s.size
+		mut pad_left := s.pad
+		for i in 0..fields {
+			next_pad := s.pad * (fields - i - 1) / fields
+			w := pad_left - next_pad + s.width
+			pad_left = next_pad
+			if i >= shown {
+				if s.z {
+					for _ in 0..w + 1 {
+						out.push(' ')
+					}
+				}
+				continue
+			}
+			out.push(' ')
+			text := item(bytes, i * s.size, s, o.big)
+			for _ in text.len..w {
+				out.push(' ')
+			}
+			out.extend(text)
+		}
+		if s.z {
+			out.extend("  >")
+			for c in bytes {
+				out.push(if c >= 32 && c < 127 { c } else { u8('.') })
+			}
+			out.push('<')
+		}
+		out.push('\n')
+	}
+}
+
+const NAMES = [
+	"nul", "soh", "stx", "etx", "eot", "enq", "ack", "bel", "bs", "ht", "nl", "vt", "ff", "cr", "so", "si", "dle", "dc1",
+	"dc2", "dc3", "dc4", "nak", "syn", "etb", "can", "em", "sub", "esc", "fs", "gs", "rs", "us", "sp",
+]
+
+// the item of type s at byte at (zeros past the end)
+fn item(bytes string, at int, s Spec, big bool) string {
+	mut v := u64(0)
+	for k in 0..s.size {
+		i := at + (if big { k } else { s.size - 1 - k })
+		b := if i < bytes.len { bytes[i] } else { u8(0) }
+		v = v << 8 | u64(b)
+	}
+	match s.kind {
+		'a' {
+			c := u8(v) & 0x7f
+			if c == 127 {
+				return "del"
+			}
+			if c <= 32 {
+				return NAMES[c]
+			}
+			return string(c)
+		}
+		'c' {
+			c := u8(v)
+			match c {
+				0 {
+					return "\\0"
+				}
+				7 {
+					return "\\a"
+				}
+				8 {
+					return "\\b"
+				}
+				9 {
+					return "\\t"
+				}
+				10 {
+					return "\\n"
+				}
+				11 {
+					return "\\v"
+				}
+				12 {
+					return "\\f"
+				}
+				13 {
+					return "\\r"
+				}
+				else {}
+			}
+			if c >= 32 && c < 127 {
+				return string(c)
+			}
+			return "${c:03o}"
+		}
+		'x' {
+			return pad0("${v:x}", s.width)
+		}
+		'o' {
+			return pad0("${v:o}", s.width)
+		}
+		'u' {
+			return "${v}"
+		}
+		'd' {
+			bits := u64(s.size * 8)
+			if bits < 64 && v >> (bits - 1) != 0 {
+				return "-${(u64(1) << bits) - v}"
+			}
+			return "${i64(v)}"
+		}
+		else {
+			return od_float(v, s.size)
+		}
+	}
+}
+
+fn pad0(s string, w int) string {
+	mut b := list[u8]{}
+	for _ in s.len..w {
+		b.push('0')
+	}
+	b.extend(s)
+	return string(b)
+}

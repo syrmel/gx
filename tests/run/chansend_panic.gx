@@ -1,0 +1,8 @@
+// sending on a closed channel panics, after the values before it were received
+fn main() {
+	c := chan[int](2)
+	c.send(1) or {}
+	c.close()
+	println("${c.recv() or { 0 } or { 0 }}")
+	c.send(2) or {}
+}

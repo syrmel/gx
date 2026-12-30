@@ -1,0 +1,52 @@
+// nowait in types: nowait fn(...) values, conversion to
+// the plain type, an interface method declared nowait, calls through them
+interface Counter {
+	nowait fn (mut) bump(by int)
+	fn report() string
+}
+
+struct Tally {
+	n int
+}
+
+nowait fn (mut t &Tally) bump(by int) {
+	t.n += by
+}
+
+fn (t &Tally) report() string {
+	return "${t.n}"
+}
+
+nowait fn twice(x int) int {
+	return x * 2
+}
+
+fn slow(x int) int {
+	yield()
+	return x
+}
+
+nowait fn apply(f nowait fn(int) int, x int) int {
+	return f(x)
+}
+
+nowait fn bump_all(mut cs []Counter) {
+	for mut c in cs {
+		c.bump(1)
+	}
+}
+
+fn main() {
+	mut t := &Tally{n: 0}
+	mut cs := [Counter(t)]
+	bump_all(cs)
+	g := twice // a nowait fn as a value
+	println("${apply(twice, 21)} ${g(2)} ${t.report()}")
+	println("${use_plain(twice)} ${use_plain(slow)}") // nowait converts to the plain type
+	p := g // nowait fn(int) int
+	println("${p == twice} ${use_plain(p)}") // a nowait value compares with a plain one
+}
+
+fn use_plain(f fn(int) int) int {
+	return f(3)
+}

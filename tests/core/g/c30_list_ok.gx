@@ -1,0 +1,31 @@
+// c30: elements added to a list made in the pool, read back by index; a list of leaves passed to an
+// into function inside the pool. (The core case also reads the leaf list back by index; gxc takes that
+// as a use of the list as a value, which makes it older whichever order the statements are in, and refuses
+// the call: CORE.md 7, items 1 and 8, so the port does not read it back)
+// expect: ok
+struct Leaf {
+	x int
+}
+
+struct N {
+	g ?&N
+	x int
+}
+
+fn fill(into c list[?&Leaf]) {
+	c.push(&Leaf{x: 1})
+	c.push(&Leaf{x: 2})
+}
+
+fn main() {
+	pool {
+		mut l := list[?&N]{none}
+		mut a := &N{g: none, x: 7}
+		l.push(a)
+		l.push(&N{g: none, x: 8})
+		y := (l[1] or { panic("nil") })
+		mut ls := list[?&Leaf]{none}
+		fill(ls)
+		println("${y.x}")
+	}
+}

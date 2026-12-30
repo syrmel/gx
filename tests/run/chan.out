@@ -1,0 +1,19 @@
+worker 1 did job 0 [t0,x]
+worker 2 did job 1 [t1,x]
+worker 2 did job 3 [t3,x]
+worker 1 did job 2 [t2,x]
+worker 2 did job 4 [t4,x]
+worker 1 did job 5 [t5,x]
+sending 0
+got 0
+sent 0
+sending 1
+got 1
+sent 1
+sending 2
+got 2
+sent 2
+buffered 2
+sum 4 left 0
+after close: true
+a true

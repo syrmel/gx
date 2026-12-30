@@ -1,0 +1,190 @@
+// cat: concatenate files to standard output (GNU coreutils' options).
+//   cat [-AbeEnstTuv] [FILE]...
+#stdout full
+import "lib/io.gx"
+import "lib/flag.gx"
+import "common.gx"
+import "lib/os.gx"
+
+struct Fmt {
+	number bool   // -n
+	nonblank bool // -b
+	squeeze bool  // -s
+	ends bool     // -E
+	tabs bool     // -T
+	nonprint bool // -v
+}
+
+// what carries from one file to the next
+struct State {
+	line u64      // the last number given
+	at_start bool // the next byte begins a line
+	blanks int    // empty lines just seen (for -s)
+}
+
+fn main() int {
+	specs := [ // GNU's order, which its messages follow
+		flag.Opt{short: 'b', long: "number-nonblank", arg: flag.NONE},
+		flag.Opt{short: 'n', long: "number", arg: flag.NONE},
+		flag.Opt{short: 's', long: "squeeze-blank", arg: flag.NONE},
+		flag.Opt{short: 'v', long: "show-nonprinting", arg: flag.NONE},
+		flag.Opt{short: 'E', long: "show-ends", arg: flag.NONE},
+		flag.Opt{short: 'T', long: "show-tabs", arg: flag.NONE},
+		flag.Opt{short: 'A', long: "show-all", arg: flag.NONE},
+		flag.Opt{short: 'e', long: "", arg: flag.NONE},
+		flag.Opt{short: 't', long: "", arg: flag.NONE},
+		flag.Opt{short: 'u', long: "", arg: flag.NONE},
+	]
+	mut p := flag.parse(specs, os.args()) or { return common.usage(err.msg) }
+	mut f := Fmt{number: false, nonblank: false, squeeze: false, ends: false, tabs: false, nonprint: false}
+	for o in p.opts {
+		match o.name {
+			"show-all" {
+				f.nonprint = true
+				f.ends = true
+				f.tabs = true
+			}
+			"number-nonblank" {
+				f.nonblank = true
+			}
+			"e" {
+				f.nonprint = true
+				f.ends = true
+			}
+			"show-ends" {
+				f.ends = true
+			}
+			"number" {
+				f.number = true
+			}
+			"squeeze-blank" {
+				f.squeeze = true
+			}
+			"t" {
+				f.nonprint = true
+				f.tabs = true
+			}
+			"show-tabs" {
+				f.tabs = true
+			}
+			"show-nonprinting" {
+				f.nonprint = true
+			}
+			else {}
+		}
+	}
+	if f.nonblank {
+		f.number = false
+	}
+	plain := !(f.number || f.nonblank || f.squeeze || f.ends || f.tabs || f.nonprint)
+	mut files := p.args
+	if files.len == 0 {
+		files = ["-"]
+	}
+	mut st := State{line: 0, at_start: true, blanks: 0}
+	mut status := 0
+	for name in files pool { // each file's reader and names freed with it: many operands stay flat
+		file := if name == "-" { io.stdin() } else {
+			io.open(name) or {
+				common.warn("${common.qf(name)}: ${err.msg}")
+				status = 1
+				continue
+			}
+		}
+		mut r := io.reader(file)
+		if plain {
+			copy(&r)
+		} else {
+			format(&r, f, &st)
+		}
+		if msg := r.error() {
+			common.warn("${common.qf(name)}: ${msg.msg}")
+			status = 1
+		}
+		if name != "-" {
+			file.close() or {}
+		}
+	}
+	return status
+}
+
+fn copy(mut r &io.Reader) {
+	for pool {
+		s := r.chunk() or { break }
+		print(s)
+	}
+}
+
+// line by line, a pool for each batch of lines
+fn format(mut r &io.Reader, f Fmt, mut st &State) {
+	mut more := true
+	for more pool {
+		mut out := list[u8]{}
+		for _ in 0..256 {
+			line := r.line() or {
+				more = false
+				break
+			}
+			one(line, f, st, out)
+		}
+		print(out)
+	}
+}
+
+fn one(line string, f Fmt, mut st &State, mut out list[u8]) {
+	has_nl := line.len > 0 && line[line.len - 1] == '\n'
+	body := if has_nl { line[..line.len - 1] } else { line }
+	if st.at_start && has_nl && body.len == 0 {
+		st.blanks++
+		if f.squeeze && st.blanks > 1 {
+			return
+		}
+	} else if st.at_start {
+		st.blanks = 0
+	}
+	if st.at_start && (f.number || (f.nonblank && body.len > 0)) {
+		st.line++
+		out.extend("${st.line:6}\t")
+	}
+	if f.nonprint || f.tabs {
+		for c in body {
+			show(c, f, out)
+		}
+	} else {
+		out.extend(body)
+	}
+	if has_nl {
+		if f.ends {
+			out.push('$')
+		}
+		out.push('\n')
+	}
+	st.at_start = has_nl
+}
+
+fn show(b u8, f Fmt, mut out list[u8]) {
+	if b == '\t' {
+		if f.tabs {
+			out.extend("^I")
+		} else {
+			out.push(b)
+		}
+		return
+	}
+	if !f.nonprint {
+		out.push(b)
+		return
+	}
+	if b >= 128 {
+		out.extend("M-")
+		b -= 128
+	}
+	if b < 32 {
+		out.push('^')
+		out.push(b + 64)
+	} else if b == 127 {
+		out.extend("^?")
+	} else {
+		out.push(b)
+	}
+}

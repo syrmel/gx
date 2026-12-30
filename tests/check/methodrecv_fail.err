@@ -1,0 +1,1 @@
+tests/check/methodrecv_fail.gx:1:5: error: a method receiver must be a struct or enum of this program, or a pointer to one, got int [E1339]

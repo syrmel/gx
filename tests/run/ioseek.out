@@ -1,0 +1,9 @@
+6 '456789'
+6 '456789'
+10 '0123456789'
+0 ''
+6: 56 57 0 0 97 98
+negative: Invalid argument
+0 ''
+rewound: 14 '0123'
+closed: Bad file descriptor

@@ -1,0 +1,24 @@
+// stage D, in the types: a function or interface value keeps or returns
+// only what its type marks keep; one that keeps doesn't stand in for one
+// that doesn't
+struct Log { lines list[string] }
+
+interface Sink { fn (mut) put(s string) }
+interface Keeper { fn (mut) put(keep s string) }
+
+fn (mut l &Log) put(keep s string) { l.lines.push(s) }
+fn store(mut l &Log, keep s string) { l.lines.push(s) }
+fn show(mut l &Log, s string) { println(s) }
+fn use(f fn(mut &Log, string), mut l &Log) { f(l, "x") }
+
+fn main() {
+	mut log := &Log{lines: list[string]{}}
+	mut f := show
+	f = store                          // fine: f takes the join (item 6)
+	mut k := Sink(log)                 // refused: put keeps s, Sink's put doesn't say so
+	mut q := Keeper(log)               // fine
+	use(store, log)                    // refused
+	f(log, "a")
+	k.put("b")
+	q.put("c")
+}

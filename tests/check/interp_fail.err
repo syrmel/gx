@@ -1,0 +1,1 @@
+tests/check/interp_fail.gx:4:10: error: cannot interpolate &int (only numbers, bools, strings and ids) [E1228]

@@ -1,0 +1,1 @@
+tests/check/habit_opline_fail.gx:5:3: error: expected expression, got '&&' (a line can't begin with && or ||: end the line before it with the operator) [E0084]

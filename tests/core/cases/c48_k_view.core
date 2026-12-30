@@ -1,0 +1,10 @@
+# E2002: a view of a list is used after the list grew: the append moved the storage, and the write through the
+# view is lost
+# expect: refused
+# fault-under: k-view
+fn main() {
+    let c = new L_N{e=new N{}}
+    let v = view(c)
+    c.add(new N{})
+    v.e = new N{}
+}

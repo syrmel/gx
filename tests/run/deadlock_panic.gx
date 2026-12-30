@@ -1,0 +1,12 @@
+// every task waits on a channel nobody sends to
+fn wait(c chan[int]) {
+	v := c.recv() or { 0 } or { 0 }
+	println("${v}")
+}
+
+fn main() {
+	c := chan[int](0)
+	taskgroup {
+		spawn wait(c)
+	}
+}

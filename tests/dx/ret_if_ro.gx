@@ -1,0 +1,16 @@
+// dx: a function returns one of two things it was given, chosen by an if expression
+// returning needs no mark, whether written `return a` or `return if c { a } else { b }`
+struct Node {
+	n int
+}
+
+fn pick(a &Node, b &Node) &Node {
+	return if a.n > b.n { a } else { b }
+}
+
+fn main() {
+	x := &Node{n: 1}
+	y := &Node{n: 2}
+	println("${pick(x, y).n}")
+}
+// out: 2

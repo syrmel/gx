@@ -1,0 +1,14 @@
+// c48: E2002: a view of a list is used after the list grew: the append moved the storage, and the write through the
+// view is lost
+// expect: refused E2002
+struct N {
+	g ?&N
+	x int
+}
+
+fn main() {
+	mut c := list[?&N]{&N{g: none, x: 0}}
+	mut v := c[..]
+	c.push(&N{g: none, x: 1})
+	v[0] = &N{g: none, x: 2}
+}

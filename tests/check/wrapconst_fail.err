@@ -1,0 +1,1 @@
+tests/check/wrapconst_fail.gx:1:11: error: operator +% is not allowed in a constant expression [E1379]

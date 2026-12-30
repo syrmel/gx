@@ -1,0 +1,2 @@
+tests/check/constdeep_fail.gx:3:2: error: cannot write through read-only []u8; copy it with .clone() to change it [E1271]
+tests/check/constdeep_fail.gx:1:6: note: 'r' isn't mut, so it is read-only: declare it `mut r [][]u8` to write through it or hand it to a writer (gx fix writes it)

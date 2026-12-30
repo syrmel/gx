@@ -1,0 +1,20 @@
+enum Shape {
+	Circle { r f64 }
+	Rect { w f64; h f64 }
+	Empty
+}
+fn area(s Shape) f64 {
+	match s {
+		Circle(c) { return c.r * c.r * 3.0 }
+		Rect(r) { return r.w * r.h }
+		Empty { return 0.0 }
+	}
+}
+fn main() {
+	a := Shape.Circle{r: 1.0}
+	e := Shape.Empty
+	match 3 {
+		1, 2 { println("small") }
+		else { println("big") }
+	}
+}

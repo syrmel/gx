@@ -1,0 +1,16 @@
+// c36: a task may be given &y of a variable declared outside the taskgroup
+// expect: ok
+struct Leaf {
+	x int
+}
+
+fn work(p &Leaf) {
+	println(p.x)
+}
+
+fn main() {
+	y := Leaf{x: 4}
+	taskgroup {
+		spawn work(&y)
+	}
+}

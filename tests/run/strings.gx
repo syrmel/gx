@@ -1,0 +1,44 @@
+#include <stdio.h>
+fn C.printf(fmt &C.char, ...) i32
+fn C.puts(s &C.char) i32
+
+fn greet(name string) string {
+	return "hello, " + name
+}
+
+fn count(s string, ch u8) int {
+	mut n := 0
+	for i in 0..s.len {
+		if s[i] == ch {
+			n++
+		}
+	}
+	return n
+}
+
+fn main() {
+	s := greet("world")
+	println(s)
+	C.printf("len: %d\n", i32(s.len))
+	println(s[7..])
+	println(s[..5])
+	println(s[2..4])
+	C.printf("l count: %d\n", i32(count(s, 'l')))
+	mut acc := ""
+	for i in 0..3 {
+		acc += "ab"
+	}
+	println(acc)
+	if acc == "ababab" {
+		println("equal")
+	}
+	if acc != s {
+		println("not equal")
+	}
+	C.puts(s.cstr())
+	C.puts(s[..5].cstr())
+	print("no newline")
+	println("")
+	empty := ""
+	C.printf("empty len: %d\n", i32(empty.len))
+}

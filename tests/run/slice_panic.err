@@ -1,0 +1,1 @@
+tests/run/slice_panic.gx:3: panic: string slice [2:1] out of range (len 3)

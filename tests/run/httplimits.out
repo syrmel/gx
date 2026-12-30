@@ -1,0 +1,11 @@
+small body: HTTP/1.1 200 OK
+large body: HTTP/1.1 413 Payload Too Large
+chunked past it: HTTP/1.1 413 Payload Too Large
+trickled headers: closed by the server
+idle: closed
+past the limit, one idle: HTTP/1.1 200 OK
+the idle one: closed
+past the limit, none idle: HTTP/1.1 503 Service Unavailable
+busy: HTTP/1.1 200 OK
+busy: HTTP/1.1 200 OK
+handled 4

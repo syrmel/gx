@@ -1,0 +1,7 @@
+fn f() {
+	defer println("a")
+	defer {
+		x := 1
+		println("b")
+	}
+}

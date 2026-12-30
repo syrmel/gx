@@ -1,0 +1,31 @@
+// c59: a var is not assigned a value that dies before its block ends
+// expect: refused E2004
+struct Leaf {
+	x int
+}
+
+struct F {
+	l ?&Leaf
+	x int
+}
+
+struct N {
+	g ?&N
+	l ?&Leaf
+	x int
+}
+
+enum M {
+	V {
+		n ?&N
+		x int
+	}
+}
+
+fn main() {
+	mut a := &N{g: none, l: none, x: 0}
+	mut x := a
+	pool {
+		x = &N{g: none, l: none, x: 0}
+	}
+}

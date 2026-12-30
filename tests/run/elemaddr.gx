@@ -1,0 +1,28 @@
+// &a[i] as a call argument (milestone 35); &T methods on elements
+struct P { x int; tags list[string] }
+fn (mut p &P) bump() { p.x++ }
+fn inc(mut p &int) { *p = *p + 1 }
+fn tag(mut p &P, keep t string) { p.tags.push(t) }
+fn grow(mut xs list[int]) { xs.push(9) }
+fn swap[T](mut a &T, mut b &T) {
+	t := *a
+	*a = *b
+	*b = t
+}
+fn main() {
+	mut ps := [P{x: 1, tags: list[string]{}}]
+	ps[0].bump()
+	inc(&ps[0].x)
+	tag(&ps[0], "a")
+	mut xs := [1, 2, 3]
+	// two elements of one slice can't be given together (sentence 4: to the check any
+	// index may be the other), so one goes through a local of its own
+	mut far := 0
+	far = xs[2]
+	swap(&xs[0], &far)
+	xs[2] = far
+	inc(&xs[1])
+	mut nest := [list[int]{1}, list[int]{2, 3}]
+	grow(nest[1])
+	println("${ps[0].x} ${ps[0].tags.len} ${xs[0]} ${xs[1]} ${xs[2]} ${nest[1].len}")
+}

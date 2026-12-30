@@ -1,0 +1,1 @@
+tests/check/habit_nil_fail.gx:3:10: error: undefined: nil (G has no nil: an optional value is ?T and the empty one is none: p == none) [E1105]

@@ -1,0 +1,1 @@
+tests/run/anyindex_panic.gx:4: panic: index -1 out of range (len 3)

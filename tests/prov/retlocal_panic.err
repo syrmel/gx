@@ -1,0 +1,1 @@
+tests/prov/retlocal_panic.gx:21: panic: provenance: a local's address stored outside local variables

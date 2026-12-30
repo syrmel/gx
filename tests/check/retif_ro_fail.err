@@ -1,0 +1,5 @@
+tests/check/retif_ro_fail.gx:16:2: error: cannot write through read-only &Node [E1270]
+tests/check/retif_ro_fail.gx:15:16: note: this argument is read-only here, and the call's result may come from it, so the result is read-only too (a result is what you gave it, as you gave it)
+tests/check/retif_ro_fail.gx:13:2: note: 'x' isn't mut, so it is read-only: declare it `mut x := ...` to write through it or hand it to a writer (gx fix writes it)
+tests/check/retif_ro_fail.gx:21:2: error: cannot write through read-only &Node [E1270]
+tests/check/retif_ro_fail.gx:22:9: error: cannot use read-only &Node as &Node: what is read-only can't be given where it may be written [E1109]

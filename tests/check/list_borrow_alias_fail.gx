@@ -1,0 +1,8 @@
+// a local naming the same list changes it too
+fn main() {
+	mut l := list[int]{1, 2}
+	m := l
+	v := l[0..1]
+	m.clear()
+	println("${v.len}")
+}

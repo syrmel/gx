@@ -1,0 +1,1 @@
+tests/check/structeqnest_fail.gx:3:30: error: cannot compare values of type P: field 'q' has type Q [E1069]
