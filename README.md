@@ -1,5 +1,7 @@
 # G
 
+<img src="docs/logo.png" alt="G logo" width="120" align="right">
+
 [![test](https://github.com/syrmel/gx/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/syrmel/gx/actions/workflows/test.yml)
 
 G is a small experimental programming language intended for developers who
@@ -40,7 +42,7 @@ repo, search term, command, and file extension all use `gx` and the compiler
 is named `gxc`.
 
 The version is `gxc -V`: before 1.0, a change that breaks programs bumps
-the minor number and docs/project/CHANGES.md says how to update.
+the minor number and docs/project/CHANGES.md explains how to update.
 
 ## Build
 
